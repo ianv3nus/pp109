@@ -38,6 +38,10 @@ assert.ok(
   /operationBeforeStop = this\.activeControlOp;[\s\S]{0,600}while \(this\.activeControlOp !== null/.test(asioManagerSource),
   'ASIO stop must wait for an in-flight control operation instead of racing start/recover'
 );
+assert.ok(
+  /if \(!this\.activeControlOp && !this\.recoveringFromReset && this\.addon\.consumeResetRequested\(\)\)/.test(asioManagerSource),
+  'ASIO reset recovery must not consume the reset flag while another control operation is active'
+);
 assert.ok(/contextIsolation:\s*true/.test(mainCode), 'main.cjs must set contextIsolation: true');
 assert.ok(/nodeIntegration:\s*false/.test(mainCode), 'main.cjs must set nodeIntegration: false');
 assert.ok(/sandbox:\s*true/.test(mainCode), 'main.cjs must set sandbox: true');
