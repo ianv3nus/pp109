@@ -80,6 +80,7 @@ import {
   type ForensicWorkerSnapshot,
   type ForensicWorkletSnapshot,
 } from './ForensicInstrumentation';
+import { collectTransferableBuffersFromMessage } from './workletTransfer';
 import {
   CassetteState,
   createCassetteState,
@@ -721,6 +722,26 @@ export class AudioEngine {
   private signalObservedPerChannel: boolean[] = [false, false, false, false, false, false];
   private lastSignalPeakPerChannel: number[] = [0, 0, 0, 0, 0, 0];
   private pendingTapeSyncResolvers = new Map<string, () => void>();
+  private pendingTapeSyncProgress = new Map<string, { deck: 'primary' | 'secondary'; refresh: () => void }>();
+  private readonly inFlightTapeSync: { primary: boolean; secondary: boolean } = {
+    primary: false,
+    secondary: false,
+  };
+  private readonly queuedTapeSyncContinue: { primary: boolean; secondary: boolean } = {
+    primary: false,
+    secondary: false,
+  };
+  private readonly tapeSyncContinueTimers: {
+    primary: ReturnType<typeof setTimeout> | null;
+    secondary: ReturnType<typeof setTimeout> | null;
+  } = {
+    primary: null,
+    secondary: null,
+  };
+  private readonly tapeSyncInFlightSinceMs: { primary: number; secondary: number } = {
+    primary: 0,
+    secondary: 0,
+  };
   private readonly options: AudioEngineOptions;
   private readonly immutableSources = new Map<string, ImmutableSourceAsset>();
   private performanceProfileState: PerformanceProfileId = DEFAULT_PERFORMANCE_PROFILE;
@@ -875,6 +896,7 @@ export class AudioEngine {
   private syncingExperimentalLabModule = false;
   private readonly previewHeadCoupler = new PhysicalTapeHeadCoupler(PROJECT_SAMPLE_RATE);
   private realtimeMixdownRecording = false;
+  private realtimeMixdownAcceptingTail = false;
   private realtimeMixdownLeftChunks: Float32Array[] = [];
   private realtimeMixdownRightChunks: Float32Array[] = [];
   private realtimeMixdownSampleCount = 0;
@@ -1132,15 +1154,13 @@ export class AudioEngine {
     this.workletMayHavePendingTapeSync = false;
     this.resetWorkletDeckSyncState('primary');
     this.resetWorkletDeckSyncState('secondary');
-    for (const resolve of this.pendingTapeSyncResolvers.values()) {
-      resolve();
-    }
-    this.pendingTapeSyncResolvers.clear();
+    this.clearAllPendingTapeSyncWaiters();
 
     if (this.realtimeMixdownRecording) {
       this.realtimeMixdownRecording = false;
       this.postWorkletMessage({ type: 'setRealtimeMixdownRecording', enabled: false });
     }
+    this.realtimeMixdownAcceptingTail = false;
     this.realtimeMixdownLeftChunks = [];
     this.realtimeMixdownRightChunks = [];
     this.realtimeMixdownSampleCount = 0;
@@ -1811,6 +1831,101 @@ export class AudioEngine {
     for (let t = 0; t < 4; t++) {
       tracker.lastAppliedSeqByTrack[t].clear();
     }
+    this.inFlightTapeSync[deck] = false;
+    this.queuedTapeSyncContinue[deck] = false;
+    this.tapeSyncInFlightSinceMs[deck] = 0;
+    const timer = this.tapeSyncContinueTimers[deck];
+    if (timer !== null) {
+      clearTimeout(timer);
+      this.tapeSyncContinueTimers[deck] = null;
+    }
+  }
+
+  private clearAllPendingTapeSyncWaiters(): void {
+    for (const deck of ['primary', 'secondary'] as const) {
+      this.inFlightTapeSync[deck] = false;
+      this.queuedTapeSyncContinue[deck] = false;
+      this.tapeSyncInFlightSinceMs[deck] = 0;
+      const timer = this.tapeSyncContinueTimers[deck];
+      if (timer !== null) {
+        clearTimeout(timer);
+        this.tapeSyncContinueTimers[deck] = null;
+      }
+    }
+    this.pendingTapeSyncProgress.clear();
+    for (const resolve of this.pendingTapeSyncResolvers.values()) {
+      resolve();
+    }
+    this.pendingTapeSyncResolvers.clear();
+  }
+
+  private resolveTapeSyncRequestIds(primaryId?: string, extraIds?: ReadonlyArray<string>): void {
+    const resolveOne = (id: string | undefined) => {
+      if (!id) return;
+      this.pendingTapeSyncProgress.delete(id);
+      const resolver = this.pendingTapeSyncResolvers.get(id);
+      if (resolver) {
+        this.pendingTapeSyncResolvers.delete(id);
+        resolver();
+      }
+    };
+    resolveOne(primaryId);
+    if (extraIds && extraIds.length > 0) {
+      for (let i = 0; i < extraIds.length; i++) {
+        resolveOne(extraIds[i]);
+      }
+    }
+  }
+
+  private scheduleCoalescedTapeSync(deck: 'primary' | 'secondary', full = false): void {
+    const now = Date.now();
+    if (this.inFlightTapeSync[deck] && now - this.tapeSyncInFlightSinceMs[deck] < 1500) {
+      this.queuedTapeSyncContinue[deck] = true;
+      return;
+    }
+    this.inFlightTapeSync[deck] = true;
+    this.queuedTapeSyncContinue[deck] = false;
+    this.tapeSyncInFlightSinceMs[deck] = now;
+    const pendingTimer = this.tapeSyncContinueTimers[deck];
+    if (pendingTimer !== null) {
+      clearTimeout(pendingTimer);
+      this.tapeSyncContinueTimers[deck] = null;
+    }
+    this.postWorkletMessage({ type: 'requestTapeSync', full, deck });
+  }
+
+  private scheduleTapeSyncContinuation(deck: 'primary' | 'secondary'): void {
+    if (this.tapeSyncContinueTimers[deck] !== null) return;
+    this.tapeSyncContinueTimers[deck] = setTimeout(() => {
+      this.tapeSyncContinueTimers[deck] = null;
+      if (this.disposed) {
+        this.inFlightTapeSync[deck] = false;
+        this.queuedTapeSyncContinue[deck] = false;
+        return;
+      }
+      const hasBackend =
+        Boolean(this.workletNode && this.audioBackend === 'audioworklet') ||
+        Boolean(
+          this.nativeAudioEngaged &&
+            this.nativeBridge &&
+            this.nativeBridge.isConnected() &&
+            typeof this.nativeBridge.sendDspMessage === 'function'
+        );
+      if (!hasBackend) {
+        this.inFlightTapeSync[deck] = false;
+        this.queuedTapeSyncContinue[deck] = false;
+        return;
+      }
+      this.inFlightTapeSync[deck] = true;
+      this.queuedTapeSyncContinue[deck] = false;
+      this.tapeSyncInFlightSinceMs[deck] = Date.now();
+      this.postWorkletMessage({
+        type: 'requestTapeSync',
+        full: false,
+        deck,
+        retryUnacked: false,
+      });
+    }, 0);
   }
 
   private postWorkletMessage(msg: WorkletInboundMessage): void {
@@ -1874,29 +1989,7 @@ export class AudioEngine {
           this.forensicWorkletDupWhileNativeBytes += this.estimateInboundMsgBytes(msg);
         }
         try {
-          const transfers: ArrayBuffer[] = [];
-          if (!hasNativeDsp && (msg.type === 'initState' || msg.type === 'loadTapeChunks')) {
-            if (msg.binaryChunks && msg.binaryChunks.length > 0) {
-              for (let i = 0; i < msg.binaryChunks.length; i++) {
-                const buf = msg.binaryChunks[i].data;
-                if (buf.byteLength > 0) {
-                  transfers.push(buf.buffer as ArrayBuffer);
-                }
-              }
-            }
-            if (
-              msg.type === 'initState' &&
-              msg.secondaryCassette?.binaryChunks &&
-              msg.secondaryCassette.binaryChunks.length > 0
-            ) {
-              for (let i = 0; i < msg.secondaryCassette.binaryChunks.length; i++) {
-                const buf = msg.secondaryCassette.binaryChunks[i].data;
-                if (buf.byteLength > 0) {
-                  transfers.push(buf.buffer as ArrayBuffer);
-                }
-              }
-            }
-          }
+          const transfers = !hasNativeDsp ? collectTransferableBuffersFromMessage(msg) : [];
           if (transfers.length > 0) {
             this.workletNode.port.postMessage(msg, transfers);
           } else {
@@ -2469,8 +2562,12 @@ export class AudioEngine {
           const now = Date.now();
           if (now - this.lastLiveTapeSyncMs >= 450) {
             this.lastLiveTapeSyncMs = now;
-            this.postWorkletMessage({ type: 'requestTapeSync', full: false });
+            this.scheduleCoalescedTapeSync('primary', false);
           }
+        }
+        if (msg.pendingTapeSyncPrimary) {
+          this.workletMayHavePendingTapeSync = true;
+          this.scheduleCoalescedTapeSync('primary', false);
         }
         if (
           this.hardwareConfig.controls.hasSecondaryStereoDeck &&
@@ -2479,8 +2576,12 @@ export class AudioEngine {
           const nowSec = Date.now();
           if (nowSec - this.lastLiveSecondaryTapeSyncMs >= 450) {
             this.lastLiveSecondaryTapeSyncMs = nowSec;
-            this.postWorkletMessage({ type: 'requestTapeSync', full: false, deck: 'secondary' });
+            this.scheduleCoalescedTapeSync('secondary', false);
           }
+        }
+        if (msg.pendingTapeSyncSecondary && this.hardwareConfig.controls.hasSecondaryStereoDeck) {
+          this.workletMayHavePendingTapeSync = true;
+          this.scheduleCoalescedTapeSync('secondary', false);
         }
         this.emitLiveTelemetry();
         return;
@@ -2498,12 +2599,15 @@ export class AudioEngine {
         const deck: 'primary' | 'secondary' = msg.deck === 'secondary' ? 'secondary' : 'primary';
         const activeEpoch = this.workletTapeEpoch[deck];
         if (msg.tapeEpoch !== undefined && msg.tapeEpoch !== activeEpoch) {
-          if (msg.requestId) {
-            const resolver = this.pendingTapeSyncResolvers.get(msg.requestId);
-            if (resolver) {
-              this.pendingTapeSyncResolvers.delete(msg.requestId);
-              resolver();
+          if (!msg.hasMore) {
+            this.inFlightTapeSync[deck] = false;
+            this.queuedTapeSyncContinue[deck] = false;
+            const pendingTimer = this.tapeSyncContinueTimers[deck];
+            if (pendingTimer !== null) {
+              clearTimeout(pendingTimer);
+              this.tapeSyncContinueTimers[deck] = null;
             }
+            this.resolveTapeSyncRequestIds(msg.requestId, msg.resolvedRequestIds);
           }
           return;
         }
@@ -2574,18 +2678,37 @@ export class AudioEngine {
           }
         }
         this.onUpdate?.();
-        if (msg.requestId) {
-          const resolver = this.pendingTapeSyncResolvers.get(msg.requestId);
-          if (resolver) {
-            this.pendingTapeSyncResolvers.delete(msg.requestId);
-            resolver();
+        if (msg.hasMore) {
+          this.inFlightTapeSync[deck] = true;
+          this.tapeSyncInFlightSinceMs[deck] = Date.now();
+          for (const entry of this.pendingTapeSyncProgress.values()) {
+            if (entry.deck === deck) {
+              entry.refresh();
+            }
+          }
+          this.scheduleTapeSyncContinuation(deck);
+        } else {
+          const pendingTimer = this.tapeSyncContinueTimers[deck];
+          if (pendingTimer !== null) {
+            clearTimeout(pendingTimer);
+            this.tapeSyncContinueTimers[deck] = null;
+          }
+          this.resolveTapeSyncRequestIds(msg.requestId, msg.resolvedRequestIds);
+          this.inFlightTapeSync[deck] = false;
+          if (this.queuedTapeSyncContinue[deck]) {
+            this.queuedTapeSyncContinue[deck] = false;
+            this.scheduleTapeSyncContinuation(deck);
           }
         }
         return;
       }
 
       case 'realtimeMixdownChunk': {
-        if (this.realtimeMixdownRecording && msg.left.length > 0 && msg.right.length > 0) {
+        const acceptChunk =
+          (this.realtimeMixdownRecording || (this.realtimeMixdownAcceptingTail && Boolean(msg.final))) &&
+          msg.left.length > 0 &&
+          msg.right.length > 0;
+        if (acceptChunk) {
           const cL =
             msg.left.byteOffset === 0 && msg.left.byteLength === msg.left.buffer.byteLength
               ? msg.left
@@ -2610,6 +2733,9 @@ export class AudioEngine {
             this.realtimeMixdownSumSq += sL * sL + sR * sR;
           }
         }
+        if (msg.final && !this.realtimeMixdownRecording) {
+          this.realtimeMixdownAcceptingTail = false;
+        }
         return;
       }
 
@@ -2620,6 +2746,7 @@ export class AudioEngine {
           this.realtimeMixdownLastError = msg.message;
           this.realtimeMixdownRecording = false;
         }
+        this.realtimeMixdownAcceptingTail = false;
         this.notifyAllListeners();
         return;
 
@@ -2642,14 +2769,36 @@ export class AudioEngine {
       const attempt = async (retryUnacked: boolean): Promise<boolean> => {
         const requestId = `sync-${deck}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         return new Promise<boolean>((resolve) => {
-          const timer = setTimeout(() => {
+          let settled = false;
+          let timer: ReturnType<typeof setTimeout> | null = null;
+          const finish = (ok: boolean) => {
+            if (settled) return;
+            settled = true;
+            if (timer !== null) {
+              clearTimeout(timer);
+              timer = null;
+            }
             this.pendingTapeSyncResolvers.delete(requestId);
-            resolve(false);
-          }, timeoutMs);
-          this.pendingTapeSyncResolvers.set(requestId, () => {
-            clearTimeout(timer);
-            resolve(true);
+            this.pendingTapeSyncProgress.delete(requestId);
+            if (!ok) {
+              this.inFlightTapeSync[deck] = false;
+            }
+            resolve(ok);
+          };
+          const armTimer = () => {
+            if (timer !== null) {
+              clearTimeout(timer);
+            }
+            timer = setTimeout(() => finish(false), timeoutMs);
+          };
+          armTimer();
+          this.pendingTapeSyncProgress.set(requestId, {
+            deck,
+            refresh: armTimer,
           });
+          this.pendingTapeSyncResolvers.set(requestId, () => finish(true));
+          this.inFlightTapeSync[deck] = true;
+          this.tapeSyncInFlightSinceMs[deck] = Date.now();
           this.postWorkletMessage({
             type: 'requestTapeSync',
             requestId,
@@ -4258,10 +4407,7 @@ export class AudioEngine {
       this.workletNode = null;
       this.workletSyncedState = null;
       this.workletMayHavePendingTapeSync = false;
-      for (const resolve of this.pendingTapeSyncResolvers.values()) {
-        resolve();
-      }
-      this.pendingTapeSyncResolvers.clear();
+      this.clearAllPendingTapeSyncWaiters();
       this.clearStaleWorkletTelemetryState();
       this.resetFallbackPerInputAlignmentState();
       if (this.ctx === ctx && !this.fallbackProcessorNode && !this.disposed) {
@@ -5142,7 +5288,7 @@ export class AudioEngine {
     if (wasActivelyRecordingDevice) {
       const exactDisconnectMeters = this.getAudioClockPositionMeters();
       if (this.workletNode && this.audioBackend === 'audioworklet') {
-        this.postWorkletMessage({ type: 'requestTapeSync', full: false });
+        this.scheduleCoalescedTapeSync('primary', false);
       }
       this.finalizeActiveRecordingRegion(exactDisconnectMeters);
       if (this.transport.getSnapshot().state === 'RECORD') {
@@ -6950,10 +7096,7 @@ export class AudioEngine {
     }
     this.workletSyncedState = null;
     this.workletMayHavePendingTapeSync = false;
-    for (const resolve of this.pendingTapeSyncResolvers.values()) {
-      resolve();
-    }
-    this.pendingTapeSyncResolvers.clear();
+    this.clearAllPendingTapeSyncWaiters();
 
     if (this.fallbackProcessorNode) {
       this.fallbackProcessorNode.onaudioprocess = null;
@@ -7626,10 +7769,7 @@ export class AudioEngine {
       this.syncTransportPositionToAudioClock();
       this.clearStaleWorkletTelemetryState();
       this.resetFallbackPerInputAlignmentState();
-      for (const resolve of this.pendingTapeSyncResolvers.values()) {
-        resolve();
-      }
-      this.pendingTapeSyncResolvers.clear();
+      this.clearAllPendingTapeSyncWaiters();
 
       try {
         await this.attachAudioWorkletProcessor(ctx);
@@ -11851,6 +11991,7 @@ export class AudioEngine {
     this.realtimeMixdownHasClipping = false;
     this.realtimeMixdownLastError = null;
     this.realtimeMixdownRecording = true;
+    this.realtimeMixdownAcceptingTail = true;
     this.postWorkletMessage({ type: 'setRealtimeMixdownRecording', enabled: true });
     this.notifyAllListeners();
     return { ok: true };
@@ -11874,6 +12015,7 @@ export class AudioEngine {
     versionRecord?: MixdownVersionRecord;
   } {
     this.realtimeMixdownRecording = false;
+    this.realtimeMixdownAcceptingTail = true;
     this.postWorkletMessage({ type: 'setRealtimeMixdownRecording', enabled: false });
 
     const total = this.realtimeMixdownSampleCount;
@@ -21208,10 +21350,7 @@ export class AudioEngine {
       }
     }
 
-    for (const resolve of this.pendingTapeSyncResolvers.values()) {
-      resolve();
-    }
-    this.pendingTapeSyncResolvers.clear();
+    this.clearAllPendingTapeSyncWaiters();
 
     const safeDisconnect = (node: AudioNode | null) => {
       if (!node) return;

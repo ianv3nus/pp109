@@ -18,6 +18,7 @@ import {
   type ForensicAsioNativeSnapshot,
   type ForensicWorkerSnapshot,
 } from '../src/engine/ForensicInstrumentation';
+import { collectTransferableBuffersFromMessage } from '../src/engine/workletTransfer';
 
 export interface AsioHostInfo {
   platform: 'windows' | 'macos' | 'linux' | 'unknown';
@@ -388,7 +389,7 @@ export class DesktopAsioManager {
         }
         while (this.pendingWorkerCommands.length > 0) {
           const cmd = this.pendingWorkerCommands.shift();
-          if (cmd) worker.postMessage(cmd);
+          if (cmd) this.dispatchWorkerCommand(worker, cmd);
         }
       } else if (ev.type === 'outbound') {
         if (this.forensicEnabled) {
@@ -467,10 +468,21 @@ export class DesktopAsioManager {
     });
   }
 
+  private dispatchWorkerCommand(worker: Worker, cmd: AsioWorkerCommand): void {
+    if (cmd.type === 'dspMessage') {
+      const transfers = collectTransferableBuffersFromMessage(cmd.message);
+      if (transfers.length > 0) {
+        worker.postMessage(cmd, transfers);
+        return;
+      }
+    }
+    worker.postMessage(cmd);
+  }
+
   private postWorker(cmd: AsioWorkerCommand): void {
     if (!this.worker) return;
     if (this.workerReady) {
-      this.worker.postMessage(cmd);
+      this.dispatchWorkerCommand(this.worker, cmd);
     } else {
       this.pendingWorkerCommands.push(cmd);
     }

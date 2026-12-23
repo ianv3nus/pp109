@@ -1,6 +1,7 @@
 import type { MachineId } from '../../machines/Machine';
 import type { PerformanceProfileId } from '../PerformanceProfile';
 import { WorkletInboundMessage, WorkletProcessorCore } from '../WorkletProcessorCore';
+import { collectTransferableBuffersFromMessage } from '../workletTransfer';
 
 // Minimal AudioWorkletProcessor global declarations for TypeScript compilation
 declare class AudioWorkletProcessor {
@@ -36,24 +37,9 @@ class Tascam244WorkletProcessor extends AudioWorkletProcessor {
     this.core = new WorkletProcessorCore(
       sampleRate,
       (outbound) => {
-        if (outbound.type === 'tapeSync' && outbound.binaryChunks && outbound.binaryChunks.length > 0) {
-          const transfers: ArrayBuffer[] = [];
-          for (let i = 0; i < outbound.binaryChunks.length; i++) {
-            const buf = outbound.binaryChunks[i].data;
-            if (buf.byteLength > 0) {
-              transfers.push(buf.buffer as ArrayBuffer);
-            }
-          }
-          if (transfers.length > 0) {
-            this.port.postMessage(outbound, transfers);
-          } else {
-            this.port.postMessage(outbound);
-          }
-        } else if (outbound.type === 'realtimeMixdownChunk') {
-          this.port.postMessage(outbound, [
-            outbound.left.buffer as ArrayBuffer,
-            outbound.right.buffer as ArrayBuffer,
-          ]);
+        const transfers = collectTransferableBuffersFromMessage(outbound);
+        if (transfers.length > 0) {
+          this.port.postMessage(outbound, transfers);
         } else {
           this.port.postMessage(outbound);
         }

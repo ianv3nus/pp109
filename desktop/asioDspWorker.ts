@@ -6,6 +6,7 @@ import {
   type WorkletInboundMessage,
   type WorkletOutboundMessage,
 } from '../src/engine/WorkletProcessorCore';
+import { collectTransferableBuffersFromMessage } from '../src/engine/workletTransfer';
 import {
   ASIO_MAX_BLOCK_FRAMES,
   SAB_CTRL,
@@ -66,10 +67,11 @@ if (initData.addonPath) {
 const nativeWaitAvailable = nativeWaitForCapture !== null;
 
 function postEvent(ev: AsioWorkerEvent): void {
-  if (forensicEnabled && ev.type !== 'forensicSnapshot') {
-    fControlMsgsSent += 1;
-    fControlBytesSent += estimateMessageBytes(ev.type === 'outbound' ? ev.message : ev);
-    if (ev.type === 'outbound') {
+  let transfers: ArrayBuffer[] = [];
+  if (ev.type === 'outbound') {
+    if (forensicEnabled) {
+      fControlMsgsSent += 1;
+      fControlBytesSent += estimateMessageBytes(ev.message);
       const m = ev.message as { type?: string; binaryChunks?: Array<{ data?: { byteLength?: number } }> } | undefined;
       if (m && m.type === 'tapeSync' && Array.isArray(m.binaryChunks)) {
         fTapeSyncCount += 1;
@@ -79,8 +81,16 @@ function postEvent(ev: AsioWorkerEvent): void {
         }
       }
     }
+    transfers = collectTransferableBuffersFromMessage(ev.message);
+  } else if (forensicEnabled && ev.type !== 'forensicSnapshot') {
+    fControlMsgsSent += 1;
+    fControlBytesSent += estimateMessageBytes(ev);
   }
-  port!.postMessage(ev);
+  if (transfers.length > 0) {
+    port!.postMessage(ev, transfers);
+  } else {
+    port!.postMessage(ev);
+  }
 }
 
 // Single authoritative TEAC 144 DSP engine — zero duplicate or simplified DSP implementation.
@@ -94,6 +104,7 @@ let core = new WorkletProcessorCore(
   {
     projectSampleRate: initData.projectSampleRate,
     performanceProfile: 'balanced',
+    deferAuxToHost: true,
   }
 );
 
@@ -124,6 +135,27 @@ let timingMaxUs = 0;
 let processedBlocks = 0;
 let lastStatsPostMs = 0;
 const STATS_POST_INTERVAL_MS = 150;
+let lastBlockDspUs = 0;
+
+// Bounded auxiliary work scheduler (coalesced requestTapeSync + mixdown/tapeSync continuations)
+interface CoalescedSyncRequest {
+  pending: boolean;
+  full: boolean;
+  retryUnacked: boolean;
+  requestIds: string[];
+}
+const MAX_COALESCED_REQ_IDS = 32;
+const pendingSyncRequests: {
+  primary: CoalescedSyncRequest;
+  secondary: CoalescedSyncRequest;
+} = {
+  primary: { pending: false, full: false, retryUnacked: false, requestIds: [] },
+  secondary: { pending: false, full: false, retryUnacked: false, requestIds: [] },
+};
+let skippedAuxCycles = 0;
+const MAX_AUX_SKIP_CYCLES = 8; // Anti-starvation cap under sustained load
+let auxPumpTimer: NodeJS.Timeout | null = null;
+let auxRoundRobin = 0; // Alternates tapeSync vs mixdown when both are pending
 
 const waitSamples = new Float64Array(TIMING_WINDOW);
 const waitSortedScratch = new Float64Array(TIMING_WINDOW);
@@ -524,6 +556,7 @@ function drainPendingCaptureBlocks(): number {
     }
     const tAfterDsp = performance.now();
     const elapsedUs = (tAfterDsp - t0) * 1000;
+    lastBlockDspUs = elapsedUs;
     recordDspUs(elapsedUs);
     if (elapsedUs > budgetUs) {
       Atomics.add(ctrl, SAB_CTRL.WORKER_DEADLINE_MISSES, 1);
@@ -573,6 +606,108 @@ function clearScheduledTimers(): void {
     clearTimeout(backoffTimer);
     backoffTimer = null;
   }
+  if (auxPumpTimer) {
+    clearTimeout(auxPumpTimer);
+    auxPumpTimer = null;
+  }
+}
+
+function resetCoalescedSyncRequests(): void {
+  pendingSyncRequests.primary.pending = false;
+  pendingSyncRequests.primary.full = false;
+  pendingSyncRequests.primary.retryUnacked = false;
+  pendingSyncRequests.primary.requestIds.length = 0;
+  pendingSyncRequests.secondary.pending = false;
+  pendingSyncRequests.secondary.full = false;
+  pendingSyncRequests.secondary.retryUnacked = false;
+  pendingSyncRequests.secondary.requestIds.length = 0;
+  skippedAuxCycles = 0;
+}
+
+function hasAnyCoalescedSyncRequest(): boolean {
+  return pendingSyncRequests.primary.pending || pendingSyncRequests.secondary.pending;
+}
+
+function hasAnyAuxiliaryWork(): boolean {
+  return hasAnyCoalescedSyncRequest() || core.hasPendingAuxWork();
+}
+
+function enqueueCoalescedSyncRequest(msg: Extract<WorkletInboundMessage, { type: 'requestTapeSync' }>): void {
+  const deck = msg.deck === 'secondary' ? 'secondary' : 'primary';
+  const slot = pendingSyncRequests[deck];
+  slot.pending = true;
+  if (msg.full) slot.full = true;
+  if (msg.retryUnacked) slot.retryUnacked = true;
+  if (msg.requestId && !slot.requestIds.includes(msg.requestId)) {
+    if (slot.requestIds.length >= MAX_COALESCED_REQ_IDS) {
+      slot.requestIds.shift();
+    }
+    slot.requestIds.push(msg.requestId);
+  }
+  if (!running && !shuttingDown) {
+    scheduleIdleAuxPump();
+  }
+}
+
+function runSingleAuxiliaryStep(): boolean {
+  // Strictly at most ONE bounded auxiliary batch per event-loop cycle.
+  const trySyncRequest = (): boolean => {
+    for (const deck of ['primary', 'secondary'] as const) {
+      const slot = pendingSyncRequests[deck];
+      if (!slot.pending) continue;
+      const reqId = slot.requestIds.length > 0 ? slot.requestIds.shift() : undefined;
+      const full = slot.full;
+      const retryUnacked = slot.retryUnacked;
+      // Only clear pending flag when all coalesced requestIds have been dispatched into core.
+      if (slot.requestIds.length === 0) {
+        slot.pending = false;
+      }
+      slot.full = false;
+      slot.retryUnacked = false;
+      core.handleMessage({
+        type: 'requestTapeSync',
+        requestId: reqId,
+        full,
+        deck,
+        retryUnacked,
+      });
+      return true;
+    }
+    return false;
+  };
+
+  if (auxRoundRobin === 0) {
+    auxRoundRobin = 1;
+    if (trySyncRequest()) return true;
+    if (core.pumpPendingTapeSync(undefined, 1) > 0) return true;
+    if (core.pumpPendingMixdownBatch(1) > 0) return true;
+    return false;
+  }
+  auxRoundRobin = 0;
+  if (core.pumpPendingMixdownBatch(1) > 0) return true;
+  if (trySyncRequest()) return true;
+  if (core.pumpPendingTapeSync(undefined, 1) > 0) return true;
+  return false;
+}
+
+function scheduleIdleAuxPump(): void {
+  if (auxPumpTimer || shuttingDown || running) return;
+  if (!hasAnyAuxiliaryWork()) return;
+  auxPumpTimer = setTimeout(() => {
+    auxPumpTimer = null;
+    if (shuttingDown || running) return;
+    try {
+      runSingleAuxiliaryStep();
+    } catch (err) {
+      postEvent({
+        type: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    if (hasAnyAuxiliaryWork()) {
+      scheduleIdleAuxPump();
+    }
+  }, 1);
 }
 
 function schedulePump(): void {
@@ -701,6 +836,27 @@ function schedulePump(): void {
     postEvent({ type: 'stats', stats: buildWorkerStats() });
   }
 
+  // Auxiliary work runs strictly AFTER audio drain, max 1 bounded batch per turn, with anti-starvation.
+  if (running && !shuttingDown && hasAnyAuxiliaryWork()) {
+    const captureIdle = availableCaptureFrames() < activeBlockFrames;
+    const hasDspHeadroom = lastBlockDspUs < fBudgetUs * 0.75;
+    if ((captureIdle && hasDspHeadroom) || skippedAuxCycles >= MAX_AUX_SKIP_CYCLES) {
+      skippedAuxCycles = 0;
+      try {
+        runSingleAuxiliaryStep();
+      } catch (err) {
+        postEvent({
+          type: 'error',
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    } else {
+      skippedAuxCycles += 1;
+    }
+  } else {
+    skippedAuxCycles = 0;
+  }
+
   if (running && !shuttingDown) {
     if (!nativeWaitForCapture) {
       backoffTimer = setTimeout(schedulePump, FALLBACK_POLL_INTERVAL_MS);
@@ -718,7 +874,15 @@ port.on('message', (cmd: AsioWorkerCommand) => {
   switch (cmd.type) {
     case 'dspMessage': {
       try {
-        core.handleMessage(cmd.message as WorkletInboundMessage);
+        const msg = cmd.message as WorkletInboundMessage;
+        if (msg && typeof msg === 'object' && msg.type === 'requestTapeSync') {
+          enqueueCoalescedSyncRequest(msg);
+          break;
+        }
+        core.handleMessage(msg);
+        if (!running && !shuttingDown && hasAnyAuxiliaryWork()) {
+          scheduleIdleAuxPump();
+        }
       } catch (err) {
         postEvent({
           type: 'error',
@@ -732,13 +896,18 @@ port.on('message', (cmd: AsioWorkerCommand) => {
       if (Math.abs(nextSr - activeSampleRateHz) > 0.5) {
         activeSampleRateHz = nextSr;
         const projSr: 44100 | 48000 = nextSr === 44100 ? 44100 : 48000;
+        resetCoalescedSyncRequests();
         core.handleMessage({ type: 'dispose' });
         core = new WorkletProcessorCore(
           nextSr,
           (msg: WorkletOutboundMessage) => postEvent({ type: 'outbound', message: msg }),
           undefined,
           'teac-144',
-          { projectSampleRate: projSr, performanceProfile: 'balanced' }
+          {
+            projectSampleRate: projSr,
+            performanceProfile: 'balanced',
+            deferAuxToHost: true,
+          }
         );
         core.setSharedForensicEventRing(fEventRing);
         core.setForensicEnabled(forensicEnabled);
@@ -778,6 +947,9 @@ port.on('message', (cmd: AsioWorkerCommand) => {
       clearScheduledTimers();
       postEvent({ type: 'stats', stats: buildWorkerStats() });
       postEvent({ type: 'stopAck' });
+      if (!shuttingDown && hasAnyAuxiliaryWork()) {
+        scheduleIdleAuxPump();
+      }
       break;
     }
     case 'resetStats': {

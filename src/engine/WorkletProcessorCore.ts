@@ -85,6 +85,16 @@ export interface WorkletProcessorCoreOptions {
   performanceProfile?: PerformanceProfileId;
   performanceInstrumentationEnabled?: boolean;
   projectSampleRate?: SessionSampleRate | number;
+  /** Maximum dirty chunk slices extracted per incremental tapeSync batch (default: 4). */
+  tapeSyncMaxChunksPerBatch?: number;
+  /** Maximum PCM payload bytes extracted per incremental tapeSync batch (default: 128 KiB). */
+  tapeSyncMaxBytesPerBatch?: number;
+  /** When true (ASIO worker mode), process() never flushes tape sync or mixdown batches inline. */
+  deferAuxToHost?: boolean;
+  /** Number of frames batched per realtimeMixdownChunk message (default: 2048). */
+  realtimeMixdownBatchFrames?: number;
+  /** Fixed capacity in frames per channel of the realtime mixdown staging ring (default: 32768). */
+  realtimeMixdownRingCapacity?: number;
 }
 
 export type WorkletInboundMessage =
@@ -377,10 +387,13 @@ export type WorkletOutboundMessage =
       pdcLatencySamples?: number;
       limiterLookaheadSamples?: number;
       activeMonitorPlaybackDelaySamples?: number;
+      pendingTapeSyncPrimary?: boolean;
+      pendingTapeSyncSecondary?: boolean;
     }
   | {
       type: 'tapeSync';
       requestId?: string;
+      resolvedRequestIds?: string[];
       chunks?: SerializedSparseChunk[];
       binaryChunks?: WorkletTapeChunk[];
       transport: TransportSnapshot;
@@ -389,11 +402,15 @@ export type WorkletOutboundMessage =
       syncSeq?: number;
       tapeEpoch?: number;
       retriedUnacked?: boolean;
+      hasMore?: boolean;
+      isContinuation?: boolean;
+      batchIndex?: number;
     }
   | {
       type: 'realtimeMixdownChunk';
       left: Float32Array;
       right: Float32Array;
+      final?: boolean;
     }
   | {
       type: 'error';
@@ -415,6 +432,39 @@ interface UnackedSyncEntry {
   syncSeq: number;
   cleared: boolean;
 }
+
+interface PendingSyncEntry {
+  key: number;
+  trackIndex: number;
+  chunkId: number;
+  minOffset: number;
+  maxOffset: number;
+  cleared: boolean;
+  retried: boolean;
+}
+
+interface DeckSyncState {
+  readonly deck: 'primary' | 'secondary';
+  readonly maxTracks: number;
+  tapeEpoch: number;
+  nextSyncSeq: number;
+  readonly unackedByTrack: Array<Map<number, UnackedSyncEntry[]>>;
+  readonly pendingQueue: PendingSyncEntry[];
+  pendingHead: number;
+  readonly pendingIndex: Map<number, PendingSyncEntry>;
+  needsFlush: boolean;
+  forceFullActive: boolean;
+  readonly requestIds: string[];
+  batchIndex: number;
+}
+
+export const DEFAULT_TAPE_SYNC_MAX_CHUNKS_PER_BATCH = 4;
+export const DEFAULT_TAPE_SYNC_MAX_BYTES_PER_BATCH = 128 * 1024;
+export const DEFAULT_REALTIME_MIXDOWN_BATCH_FRAMES = 2048;
+export const DEFAULT_REALTIME_MIXDOWN_RING_CAPACITY = 32768;
+const MAX_UNACKED_SLICES_PER_CHUNK = 4;
+const MAX_COALESCED_REQUEST_IDS = 32;
+const CHUNK_KEY_STRIDE = 1_048_576;
 
 const MAX_WORKLET_INPUT_CHANNELS = 6;
 const INITIAL_SCRATCH_CAP = 8192;
@@ -533,21 +583,47 @@ export class WorkletProcessorCore {
   private ariaR504PunchInRec = false;
   private yamahaHotPunchRec = false;
   private yamahaRecTrackMask = 0;
-  private primaryTapeEpoch = 0;
-  private secondaryTapeEpoch = 0;
-  private primaryNextSyncSeq = 1;
-  private secondaryNextSyncSeq = 1;
+  private readonly primarySyncState: DeckSyncState = {
+    deck: 'primary',
+    maxTracks: 4,
+    tapeEpoch: 0,
+    nextSyncSeq: 1,
+    unackedByTrack: [new Map(), new Map(), new Map(), new Map()],
+    pendingQueue: [],
+    pendingHead: 0,
+    pendingIndex: new Map(),
+    needsFlush: false,
+    forceFullActive: false,
+    requestIds: [],
+    batchIndex: 0,
+  };
+  private readonly secondarySyncState: DeckSyncState = {
+    deck: 'secondary',
+    maxTracks: 2,
+    tapeEpoch: 0,
+    nextSyncSeq: 1,
+    unackedByTrack: [new Map(), new Map()],
+    pendingQueue: [],
+    pendingHead: 0,
+    pendingIndex: new Map(),
+    needsFlush: false,
+    forceFullActive: false,
+    requestIds: [],
+    batchIndex: 0,
+  };
+  private readonly tapeSyncMaxChunksPerBatch: number;
+  private readonly tapeSyncMaxBytesPerBatch: number;
+  private readonly tapeSyncMaxSamplesPerBatch: number;
+  private readonly deferAuxToHost: boolean;
+  private readonly mixdownBatchFrames: number;
+  private readonly mixdownRingCapacity: number;
+  private mixdownRingL: Float32Array | null = null;
+  private mixdownRingR: Float32Array | null = null;
+  private mixdownRingReadIdx = 0;
+  private mixdownRingWriteIdx = 0;
+  private mixdownRingCount = 0;
+  private mixdownDroppedFrames = 0;
   private latestTransportSeq = 0;
-  private readonly primaryUnacked: [
-    Map<number, UnackedSyncEntry>,
-    Map<number, UnackedSyncEntry>,
-    Map<number, UnackedSyncEntry>,
-    Map<number, UnackedSyncEntry>
-  ] = [new Map(), new Map(), new Map(), new Map()];
-  private readonly secondaryUnacked: [
-    Map<number, UnackedSyncEntry>,
-    Map<number, UnackedSyncEntry>
-  ] = [new Map(), new Map()];
   private readonly drainedDirtyScratch: DirtyTapeChunkRange[] = [];
 
   // Reusable telemetry payload shell
@@ -601,6 +677,30 @@ export class WorkletProcessorCore {
     this.deviceSampleRate = Math.max(8000, deviceSampleRate || PROJECT_SAMPLE_RATE);
     this.projectSampleRate = resolveSessionSampleRate(options?.projectSampleRate, PROJECT_SAMPLE_RATE);
     this.postOutbound = postOutbound;
+    this.tapeSyncMaxChunksPerBatch = Math.max(
+      1,
+      Math.floor(options?.tapeSyncMaxChunksPerBatch ?? DEFAULT_TAPE_SYNC_MAX_CHUNKS_PER_BATCH)
+    );
+    this.tapeSyncMaxBytesPerBatch = Math.max(
+      4096,
+      Math.floor(options?.tapeSyncMaxBytesPerBatch ?? DEFAULT_TAPE_SYNC_MAX_BYTES_PER_BATCH)
+    );
+    this.tapeSyncMaxSamplesPerBatch = Math.max(
+      256,
+      Math.floor(this.tapeSyncMaxBytesPerBatch / Float32Array.BYTES_PER_ELEMENT)
+    );
+    this.deferAuxToHost = Boolean(options?.deferAuxToHost);
+    this.mixdownRingCapacity = Math.max(
+      1024,
+      Math.floor(options?.realtimeMixdownRingCapacity ?? DEFAULT_REALTIME_MIXDOWN_RING_CAPACITY)
+    );
+    this.mixdownBatchFrames = Math.max(
+      128,
+      Math.min(
+        this.mixdownRingCapacity,
+        Math.floor(options?.realtimeMixdownBatchFrames ?? DEFAULT_REALTIME_MIXDOWN_BATCH_FRAMES)
+      )
+    );
     this.isIdentityRate = Math.abs(this.deviceSampleRate - this.projectSampleRate) < 0.5;
     const initProfileSpec = resolvePerformanceProfile(options?.performanceProfile);
     this.performanceProfile = initProfileSpec.id;
@@ -1028,18 +1128,427 @@ export class WorkletProcessorCore {
     return this.secondaryTape;
   }
 
+  private getDeckSyncState(deck: 'primary' | 'secondary'): DeckSyncState {
+    return deck === 'secondary' ? this.secondarySyncState : this.primarySyncState;
+  }
+
   private resetDeckSyncTracker(deck: 'primary' | 'secondary', epoch?: number): void {
-    if (deck === 'secondary') {
-      this.secondaryUnacked[0].clear();
-      this.secondaryUnacked[1].clear();
-      this.secondaryNextSyncSeq = 1;
-      if (epoch !== undefined) this.secondaryTapeEpoch = epoch;
-    } else {
-      for (let t = 0; t < 4; t++) {
-        this.primaryUnacked[t].clear();
+    const state = this.getDeckSyncState(deck);
+    for (let t = 0; t < state.unackedByTrack.length; t++) {
+      state.unackedByTrack[t].clear();
+    }
+    state.pendingQueue.length = 0;
+    state.pendingHead = 0;
+    state.pendingIndex.clear();
+    state.needsFlush = false;
+    state.forceFullActive = false;
+    state.requestIds.length = 0;
+    state.batchIndex = 0;
+    state.nextSyncSeq = 1;
+    if (epoch !== undefined) {
+      state.tapeEpoch = epoch;
+    }
+  }
+
+  private enqueuePendingRange(
+    state: DeckSyncState,
+    trackIndex: number,
+    chunkId: number,
+    minOffset: number,
+    maxOffset: number,
+    cleared: boolean,
+    retried = false
+  ): void {
+    if (trackIndex < 0 || trackIndex >= state.maxTracks || chunkId < 0) return;
+    const key = trackIndex * CHUNK_KEY_STRIDE + chunkId;
+    const existing = state.pendingIndex.get(key);
+    if (existing) {
+      if (cleared) {
+        existing.minOffset = 0;
+        existing.maxOffset = TAPE_CHUNK_SAMPLES;
+        existing.cleared = true;
+      } else if (existing.cleared) {
+        // Previously erased and now rewritten: overwrite entire chunk
+        existing.minOffset = 0;
+        existing.maxOffset = TAPE_CHUNK_SAMPLES;
+        existing.cleared = false;
+      } else {
+        if (minOffset < existing.minOffset) existing.minOffset = minOffset;
+        if (maxOffset > existing.maxOffset) existing.maxOffset = maxOffset;
       }
-      this.primaryNextSyncSeq = 1;
-      if (epoch !== undefined) this.primaryTapeEpoch = epoch;
+      if (retried) existing.retried = true;
+      return;
+    }
+    const entry: PendingSyncEntry = {
+      key,
+      trackIndex,
+      chunkId,
+      minOffset,
+      maxOffset,
+      cleared,
+      retried,
+    };
+    state.pendingIndex.set(key, entry);
+    state.pendingQueue.push(entry);
+  }
+
+  private recordUnackedSlice(
+    state: DeckSyncState,
+    trackIndex: number,
+    chunkId: number,
+    minOffset: number,
+    maxOffset: number,
+    syncSeq: number,
+    cleared: boolean
+  ): void {
+    if (trackIndex < 0 || trackIndex >= state.maxTracks) return;
+    const map = state.unackedByTrack[trackIndex];
+    if (cleared) {
+      // A chunk clear supersedes all earlier unacked writes for this chunk
+      map.set(chunkId, [
+        {
+          trackIndex,
+          chunkId,
+          minOffset: 0,
+          maxOffset: TAPE_CHUNK_SAMPLES,
+          syncSeq,
+          cleared: true,
+        },
+      ]);
+      return;
+    }
+    let list = map.get(chunkId);
+    if (!list) {
+      map.set(chunkId, [
+        {
+          trackIndex,
+          chunkId,
+          minOffset,
+          maxOffset,
+          syncSeq,
+          cleared: false,
+        },
+      ]);
+      return;
+    }
+    // If an earlier unacked entry cleared this chunk and we now rewrite, promote to full-chunk write
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].cleared) {
+        map.set(chunkId, [
+          {
+            trackIndex,
+            chunkId,
+            minOffset: 0,
+            maxOffset: TAPE_CHUNK_SAMPLES,
+            syncSeq,
+            cleared: false,
+          },
+        ]);
+        return;
+      }
+    }
+    // Merge into existing slice with matching syncSeq or overlapping/adjacent range to keep memory strictly bounded
+    for (let i = list.length - 1; i >= 0; i--) {
+      const existing = list[i];
+      if (
+        existing.syncSeq === syncSeq ||
+        (minOffset <= existing.maxOffset && maxOffset >= existing.minOffset)
+      ) {
+        if (minOffset < existing.minOffset) existing.minOffset = minOffset;
+        if (maxOffset > existing.maxOffset) existing.maxOffset = maxOffset;
+        if (syncSeq > existing.syncSeq) existing.syncSeq = syncSeq;
+        return;
+      }
+    }
+    list.push({
+      trackIndex,
+      chunkId,
+      minOffset,
+      maxOffset,
+      syncSeq,
+      cleared: false,
+    });
+    // Strict bound per chunk so missing ACKs cannot grow memory indefinitely
+    while (list.length > MAX_UNACKED_SLICES_PER_CHUNK) {
+      const a = list[0];
+      const b = list[1];
+      a.minOffset = Math.min(a.minOffset, b.minOffset);
+      a.maxOffset = Math.max(a.maxOffset, b.maxOffset);
+      a.syncSeq = Math.max(a.syncSeq, b.syncSeq);
+      list.splice(1, 1);
+    }
+  }
+
+  private enqueueUnackedForRetry(state: DeckSyncState): boolean {
+    const entries: UnackedSyncEntry[] = [];
+    for (let t = 0; t < state.maxTracks; t++) {
+      const map = state.unackedByTrack[t];
+      if (map.size === 0) continue;
+      for (const list of map.values()) {
+        for (let i = 0; i < list.length; i++) {
+          entries.push(list[i]);
+        }
+      }
+    }
+    if (entries.length === 0) return false;
+    entries.sort((a, b) => {
+      if (a.syncSeq !== b.syncSeq) return a.syncSeq - b.syncSeq;
+      if (a.trackIndex !== b.trackIndex) return a.trackIndex - b.trackIndex;
+      if (a.chunkId !== b.chunkId) return a.chunkId - b.chunkId;
+      return a.minOffset - b.minOffset;
+    });
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      this.enqueuePendingRange(state, e.trackIndex, e.chunkId, e.minOffset, e.maxOffset, e.cleared, true);
+    }
+    return true;
+  }
+
+  private countQueuedEntries(state: DeckSyncState): number {
+    return Math.max(0, state.pendingQueue.length - state.pendingHead);
+  }
+
+  private compactPendingQueueIfEmpty(state: DeckSyncState): void {
+    if (state.pendingHead >= state.pendingQueue.length) {
+      state.pendingQueue.length = 0;
+      state.pendingHead = 0;
+    } else if (state.pendingHead >= 64 && state.pendingHead * 2 >= state.pendingQueue.length) {
+      state.pendingQueue.splice(0, state.pendingHead);
+      state.pendingHead = 0;
+    }
+  }
+
+  private countUnackedEntries(state: DeckSyncState): number {
+    let total = 0;
+    for (let t = 0; t < state.unackedByTrack.length; t++) {
+      for (const list of state.unackedByTrack[t].values()) {
+        total += list.length;
+      }
+    }
+    return total;
+  }
+
+  private markTapeSyncPending(deck: 'primary' | 'secondary'): void {
+    const state = this.getDeckSyncState(deck);
+    state.needsFlush = true;
+  }
+
+  private scheduleOrFlushTapeSync(deck: 'primary' | 'secondary' = 'primary'): void {
+    if (this.deferAuxToHost) {
+      this.markTapeSyncPending(deck);
+      return;
+    }
+    this.flushDirtyChunks(undefined, false, deck);
+  }
+
+  public hasQueuedTapeSync(deck?: 'primary' | 'secondary'): boolean {
+    if (deck === 'primary') {
+      return this.countQueuedEntries(this.primarySyncState) > 0;
+    }
+    if (deck === 'secondary') {
+      return this.countQueuedEntries(this.secondarySyncState) > 0;
+    }
+    return (
+      this.countQueuedEntries(this.primarySyncState) > 0 ||
+      this.countQueuedEntries(this.secondarySyncState) > 0
+    );
+  }
+
+  public hasPendingTapeSync(): boolean {
+    return (
+      this.primarySyncState.needsFlush ||
+      this.countQueuedEntries(this.primarySyncState) > 0 ||
+      this.secondarySyncState.needsFlush ||
+      this.countQueuedEntries(this.secondarySyncState) > 0
+    );
+  }
+
+  public hasPendingRealtimeMixdown(): boolean {
+    return this.mixdownRingCount > 0;
+  }
+
+  public hasPendingAuxWork(): boolean {
+    return this.hasPendingTapeSync() || this.mixdownRingCount >= this.mixdownBatchFrames;
+  }
+
+  public getTapeSyncStats(): {
+    primaryPendingCount: number;
+    secondaryPendingCount: number;
+    primaryUnackedCount: number;
+    secondaryUnackedCount: number;
+    primaryNeedsFlush: boolean;
+    secondaryNeedsFlush: boolean;
+    maxChunksPerBatch: number;
+    maxBytesPerBatch: number;
+  } {
+    return {
+      primaryPendingCount: this.countQueuedEntries(this.primarySyncState),
+      secondaryPendingCount: this.countQueuedEntries(this.secondarySyncState),
+      primaryUnackedCount: this.countUnackedEntries(this.primarySyncState),
+      secondaryUnackedCount: this.countUnackedEntries(this.secondarySyncState),
+      primaryNeedsFlush: this.primarySyncState.needsFlush,
+      secondaryNeedsFlush: this.secondarySyncState.needsFlush,
+      maxChunksPerBatch: this.tapeSyncMaxChunksPerBatch,
+      maxBytesPerBatch: this.tapeSyncMaxBytesPerBatch,
+    };
+  }
+
+  public getRealtimeMixdownStats(): {
+    pendingFrames: number;
+    droppedFrames: number;
+    capacityFrames: number;
+    batchFrames: number;
+  } {
+    return {
+      pendingFrames: this.mixdownRingCount,
+      droppedFrames: this.mixdownDroppedFrames,
+      capacityFrames: this.mixdownRingCapacity,
+      batchFrames: this.mixdownBatchFrames,
+    };
+  }
+
+  private ensureMixdownRingAllocated(): void {
+    if (!this.mixdownRingL || this.mixdownRingL.length !== this.mixdownRingCapacity) {
+      this.mixdownRingL = new Float32Array(this.mixdownRingCapacity);
+      this.mixdownRingR = new Float32Array(this.mixdownRingCapacity);
+      this.mixdownRingReadIdx = 0;
+      this.mixdownRingWriteIdx = 0;
+      this.mixdownRingCount = 0;
+    }
+  }
+
+  private captureRealtimeMixdownFrames(frameCount: number): void {
+    if (frameCount <= 0) return;
+    if (!this.mixdownRingL || !this.mixdownRingR) {
+      this.ensureMixdownRingAllocated();
+    }
+    const ringL = this.mixdownRingL!;
+    const ringR = this.mixdownRingR!;
+    const cap = this.mixdownRingCapacity;
+
+    // Backpressure: if incoming block exceeds free space, emit one bounded batch to free room.
+    if (this.mixdownRingCount + frameCount > cap) {
+      this.flushMixdownBatch(this.mixdownBatchFrames, false);
+    }
+    const freeSpace = cap - this.mixdownRingCount;
+    const toWrite = frameCount <= freeSpace ? frameCount : freeSpace;
+    if (toWrite < frameCount) {
+      this.mixdownDroppedFrames += frameCount - toWrite;
+    }
+
+    let w = this.mixdownRingWriteIdx;
+    for (let i = 0; i < toWrite; i++) {
+      ringL[w] = this.kernelLineOutL[i];
+      ringR[w] = this.kernelLineOutR[i];
+      w += 1;
+      if (w >= cap) w = 0;
+    }
+    this.mixdownRingWriteIdx = w;
+    this.mixdownRingCount += toWrite;
+
+    if (!this.deferAuxToHost && this.mixdownRingCount >= this.mixdownBatchFrames) {
+      this.flushMixdownBatch(this.mixdownBatchFrames, false);
+    }
+  }
+
+  private flushMixdownBatch(maxFrames: number, markFinalWhenEmpty: boolean): boolean {
+    if (this.mixdownRingCount <= 0 || !this.mixdownRingL || !this.mixdownRingR) {
+      return false;
+    }
+    const count = Math.min(this.mixdownRingCount, Math.max(1, maxFrames));
+    const cap = this.mixdownRingCapacity;
+    const ringL = this.mixdownRingL;
+    const ringR = this.mixdownRingR;
+    const left = new Float32Array(count);
+    const right = new Float32Array(count);
+    let r = this.mixdownRingReadIdx;
+    for (let i = 0; i < count; i++) {
+      left[i] = ringL[r];
+      right[i] = ringR[r];
+      r += 1;
+      if (r >= cap) r = 0;
+    }
+    this.mixdownRingReadIdx = r;
+    this.mixdownRingCount -= count;
+    const isFinal = markFinalWhenEmpty && this.mixdownRingCount === 0;
+    this.postOutbound(
+      isFinal
+        ? { type: 'realtimeMixdownChunk', left, right, final: true }
+        : { type: 'realtimeMixdownChunk', left, right }
+    );
+    return true;
+  }
+
+  private drainAllMixdownForFinalize(): void {
+    let guard = 0;
+    const maxBatches = Math.ceil(this.mixdownRingCapacity / this.mixdownBatchFrames) + 4;
+    while (this.mixdownRingCount > 0 && guard < maxBatches) {
+      this.flushMixdownBatch(this.mixdownBatchFrames, true);
+      guard += 1;
+    }
+  }
+
+  public pumpPendingMixdownBatch(maxBatches = 1): number {
+    let flushed = 0;
+    const limit = Math.max(1, Math.floor(maxBatches));
+    while (flushed < limit && this.mixdownRingCount >= (this.realtimeMixdownRecording ? this.mixdownBatchFrames : 1)) {
+      if (!this.flushMixdownBatch(this.mixdownBatchFrames, !this.realtimeMixdownRecording)) {
+        break;
+      }
+      flushed += 1;
+    }
+    return flushed;
+  }
+
+  public pumpPendingTapeSync(deck?: 'primary' | 'secondary', maxBatches = 1): number {
+    let flushed = 0;
+    const limit = Math.max(1, Math.floor(maxBatches));
+    const tryDeck = (d: 'primary' | 'secondary'): boolean => {
+      const state = this.getDeckSyncState(d);
+      const sourceTape = d === 'secondary' ? this.secondaryTape : this.tape;
+      const hasWork =
+        this.countQueuedEntries(state) > 0 ||
+        (state.needsFlush && Boolean(sourceTape?.hasDirtyChunks() || state.requestIds.length > 0));
+      if (!hasWork) {
+        if (state.needsFlush && (!sourceTape || !sourceTape.hasDirtyChunks())) {
+          state.needsFlush = false;
+        }
+        return false;
+      }
+      this.flushDirtyChunks(undefined, false, d, false);
+      return true;
+    };
+
+    while (flushed < limit) {
+      let didWork = false;
+      if (deck === 'primary') {
+        didWork = tryDeck('primary');
+      } else if (deck === 'secondary') {
+        didWork = tryDeck('secondary');
+      } else {
+        didWork = tryDeck('primary') || tryDeck('secondary');
+      }
+      if (!didWork) break;
+      flushed += 1;
+    }
+    return flushed;
+  }
+
+  private drainAllPendingChunksForTeardown(deck: 'primary' | 'secondary'): void {
+    const sourceTape = deck === 'secondary' ? this.secondaryTape : this.tape;
+    if (!sourceTape) return;
+    const state = this.getDeckSyncState(deck);
+    let guard = 0;
+    const maxIterations = 4096;
+    while (guard < maxIterations) {
+      const hasDirty = sourceTape.hasDirtyChunks();
+      const hasQueued = this.countQueuedEntries(state) > 0;
+      if (!hasDirty && !hasQueued) {
+        state.needsFlush = false;
+        break;
+      }
+      this.flushDirtyChunks(undefined, false, deck, false);
+      guard += 1;
     }
   }
 
@@ -1159,100 +1668,34 @@ export class WorkletProcessorCore {
     this.writeIncomingChunksTo(this.tape, chunks, binaryChunks);
   }
 
-  private extractFullBinaryChunksFrom(
-    sourceTape: SparseTapeMedium,
-    maxTracks: number,
-    deck: 'primary' | 'secondary',
-    unackedMaps: ReadonlyArray<Map<number, UnackedSyncEntry>>,
-    syncSeq: number
-  ): WorkletTapeChunk[] {
-    const out: WorkletTapeChunk[] = [];
-    for (let t = 0; t < maxTracks; t++) {
-      for (const chunkId of sourceTape.getAllocatedChunkIds(t)) {
-        const start = chunkId * TAPE_CHUNK_SAMPLES;
-        if (start >= sourceTape.totalSamplesPerTrack) continue;
-        const len = Math.min(TAPE_CHUNK_SAMPLES, sourceTape.totalSamplesPerTrack - start);
-        const data = new Float32Array(len);
-        sourceTape.readBlock(t, start, data, len);
-        out.push({ trackIndex: t, chunkId, offset: 0, data, deck });
-        unackedMaps[t].set(chunkId, {
-          trackIndex: t,
-          chunkId,
-          minOffset: 0,
-          maxOffset: len,
-          syncSeq,
-          cleared: false,
-        });
-      }
-    }
-    return out;
-  }
-
-  private extractDirtyBinaryChunksFrom(
-    sourceTape: SparseTapeMedium,
-    ranges: ReadonlyArray<{
-      trackIndex: number;
-      chunkId: number;
-      minOffset: number;
-      maxOffset: number;
-      cleared: boolean;
-    }>,
-    deck: 'primary' | 'secondary'
-  ): WorkletTapeChunk[] {
-    const out: WorkletTapeChunk[] = [];
-    for (let i = 0; i < ranges.length; i++) {
-      const r = ranges[i];
-      const base = r.chunkId * TAPE_CHUNK_SAMPLES;
-      if (base >= sourceTape.totalSamplesPerTrack) continue;
-      const chunkMax = Math.min(TAPE_CHUNK_SAMPLES, sourceTape.totalSamplesPerTrack - base);
-      if (r.cleared) {
-        out.push({
-          trackIndex: r.trackIndex,
-          chunkId: r.chunkId,
-          offset: 0,
-          cleared: true,
-          data: new Float32Array(0),
-          deck,
-        });
-        continue;
-      }
-      const startOff = Math.max(0, Math.min(chunkMax, r.minOffset));
-      const endOff = Math.max(startOff, Math.min(chunkMax, r.maxOffset));
-      const len = endOff - startOff;
-      if (len <= 0) continue;
-      const data = new Float32Array(len);
-      sourceTape.readBlock(r.trackIndex, base + startOff, data, len);
-      out.push({
-        trackIndex: r.trackIndex,
-        chunkId: r.chunkId,
-        offset: startOff,
-        data,
-        deck,
-      });
-    }
-    return out;
-  }
-
   private handleTapeSyncAck(
     syncSeq: number,
     deck: 'primary' | 'secondary',
     tapeEpoch?: number,
     contiguousSeq?: number
   ): void {
-    const activeEpoch = deck === 'secondary' ? this.secondaryTapeEpoch : this.primaryTapeEpoch;
-    if (tapeEpoch !== undefined && tapeEpoch !== activeEpoch) {
+    const state = this.getDeckSyncState(deck);
+    if (tapeEpoch !== undefined && tapeEpoch !== state.tapeEpoch) {
       return;
     }
-    const maps = deck === 'secondary' ? this.secondaryUnacked : this.primaryUnacked;
-    for (let t = 0; t < maps.length; t++) {
-      const map = maps[t];
+    for (let t = 0; t < state.unackedByTrack.length; t++) {
+      const map = state.unackedByTrack[t];
       if (map.size === 0) continue;
-      for (const [chunkId, entry] of map.entries()) {
-        if (
-          entry.syncSeq === syncSeq ||
-          (contiguousSeq !== undefined && entry.syncSeq <= contiguousSeq)
-        ) {
+      for (const [chunkId, list] of map.entries()) {
+        let writeIdx = 0;
+        for (let i = 0; i < list.length; i++) {
+          const entry = list[i];
+          const acked =
+            entry.syncSeq === syncSeq ||
+            (contiguousSeq !== undefined && entry.syncSeq <= contiguousSeq);
+          if (!acked) {
+            list[writeIdx++] = entry;
+          }
+        }
+        if (writeIdx === 0) {
           map.delete(chunkId);
+        } else if (writeIdx < list.length) {
+          list.length = writeIdx;
         }
       }
     }
@@ -1380,174 +1823,243 @@ export class WorkletProcessorCore {
     const fFlushT0 = this.forensicEnabled ? this.forensicNowMs() : 0;
     const isSecondary = deck === 'secondary';
     const sourceTape = isSecondary ? this.secondaryTape : this.tape;
-    const epoch = isSecondary ? this.secondaryTapeEpoch : this.primaryTapeEpoch;
-    const maxTracks = isSecondary ? 2 : 4;
-    const unackedMaps = isSecondary ? this.secondaryUnacked : this.primaryUnacked;
+    const state = this.getDeckSyncState(deck);
+    const maxTracks = state.maxTracks;
+
+    if (requestId && !state.requestIds.includes(requestId)) {
+      if (state.requestIds.length >= MAX_COALESCED_REQUEST_IDS) {
+        state.requestIds.shift();
+      }
+      state.requestIds.push(requestId);
+    }
 
     if (!sourceTape) {
-      if (requestId || retryUnacked) {
-        const syncSeq = isSecondary ? this.secondaryNextSyncSeq++ : this.primaryNextSyncSeq++;
+      if (state.requestIds.length > 0 || retryUnacked) {
+        const syncSeq = state.nextSyncSeq++;
+        const resolvedIds = state.requestIds.length > 0 ? state.requestIds.slice() : undefined;
+        const primaryReqId = resolvedIds ? resolvedIds[resolvedIds.length - 1] : undefined;
+        state.requestIds.length = 0;
+        state.needsFlush = false;
+        state.forceFullActive = false;
+        state.batchIndex = 0;
         this.postOutbound({
           type: 'tapeSync',
-          requestId,
+          requestId: primaryReqId,
+          resolvedRequestIds: resolvedIds,
           binaryChunks: [],
           transport: this.transport.getSnapshot(),
           transportSeq: this.latestTransportSeq,
           deck,
           syncSeq,
-          tapeEpoch: epoch,
+          tapeEpoch: state.tapeEpoch,
+          hasMore: false,
         });
       }
       return;
     }
 
-    if (forceFull) {
-      this.drainedDirtyScratch.length = 0;
-      sourceTape.drainDirtyRanges(this.drainedDirtyScratch, maxTracks);
-      for (let t = 0; t < maxTracks; t++) {
-        unackedMaps[t].clear();
-      }
-      const syncSeq = isSecondary ? this.secondaryNextSyncSeq++ : this.primaryNextSyncSeq++;
-      const binaryChunks = this.extractFullBinaryChunksFrom(
-        sourceTape,
-        maxTracks,
-        deck,
-        unackedMaps,
-        syncSeq
-      );
-      for (let i = 0; i < this.drainedDirtyScratch.length; i++) {
-        const d = this.drainedDirtyScratch[i];
-        if (d.cleared && !unackedMaps[d.trackIndex].has(d.chunkId)) {
-          binaryChunks.push({
-            trackIndex: d.trackIndex,
-            chunkId: d.chunkId,
-            offset: 0,
-            cleared: true,
-            data: new Float32Array(0),
-            deck,
-          });
-          unackedMaps[d.trackIndex].set(d.chunkId, {
-            trackIndex: d.trackIndex,
-            chunkId: d.chunkId,
-            minOffset: 0,
-            maxOffset: TAPE_CHUNK_SAMPLES,
-            syncSeq,
-            cleared: true,
-          });
-        }
-      }
-      this.recordForensicTapeSyncBatch(binaryChunks, fFlushT0);
-      this.postOutbound({
-        type: 'tapeSync',
-        requestId,
-        binaryChunks,
-        transport: this.transport.getSnapshot(),
-        transportSeq: this.latestTransportSeq,
-        deck,
-        syncSeq,
-        tapeEpoch: epoch,
-        retriedUnacked: true,
-      });
-      return;
-    }
-
+    // 1. Coalesce newly dirtied ranges into the bounded per-chunk pending queue (O(dirty chunks), no PCM copy).
     this.drainedDirtyScratch.length = 0;
     sourceTape.drainDirtyRanges(this.drainedDirtyScratch, maxTracks);
 
-    const includeAllUnacked = Boolean(retryUnacked || requestId);
-    let hasUnacked = false;
-    if (includeAllUnacked) {
+    if (forceFull && !state.forceFullActive) {
+      // Starting a full snapshot: supersede previous unacked & pending slices with every allocated chunk + cleared chunks.
       for (let t = 0; t < maxTracks; t++) {
-        if (unackedMaps[t].size > 0) {
-          hasUnacked = true;
-          break;
+        state.unackedByTrack[t].clear();
+      }
+      state.pendingQueue.length = 0;
+      state.pendingHead = 0;
+      state.pendingIndex.clear();
+      state.batchIndex = 0;
+      state.forceFullActive = true;
+      for (let t = 0; t < maxTracks; t++) {
+        for (const chunkId of sourceTape.getAllocatedChunkIds(t)) {
+          const start = chunkId * TAPE_CHUNK_SAMPLES;
+          if (start >= sourceTape.totalSamplesPerTrack) continue;
+          const len = Math.min(TAPE_CHUNK_SAMPLES, sourceTape.totalSamplesPerTrack - start);
+          this.enqueuePendingRange(state, t, chunkId, 0, len, false, true);
         }
+      }
+      for (let i = 0; i < this.drainedDirtyScratch.length; i++) {
+        const d = this.drainedDirtyScratch[i];
+        const key = d.trackIndex * CHUNK_KEY_STRIDE + d.chunkId;
+        if (d.cleared && !state.pendingIndex.has(key)) {
+          this.enqueuePendingRange(state, d.trackIndex, d.chunkId, 0, TAPE_CHUNK_SAMPLES, true, true);
+        }
+      }
+    } else {
+      for (let i = 0; i < this.drainedDirtyScratch.length; i++) {
+        const d = this.drainedDirtyScratch[i];
+        this.enqueuePendingRange(state, d.trackIndex, d.chunkId, d.minOffset, d.maxOffset, d.cleared, false);
+      }
+      const streamInProgress = state.forceFullActive || this.countQueuedEntries(state) > 0;
+      if (retryUnacked || (requestId && !forceFull && !streamInProgress)) {
+        this.enqueueUnackedForRetry(state);
       }
     }
 
-    if (this.drainedDirtyScratch.length === 0 && !hasUnacked && !requestId) {
+    const queuedCount = this.countQueuedEntries(state);
+    if (queuedCount === 0) {
+      state.needsFlush = false;
+      state.forceFullActive = false;
+      state.batchIndex = 0;
+      if (state.requestIds.length > 0) {
+        const syncSeq = state.nextSyncSeq++;
+        const resolvedIds = state.requestIds.slice();
+        const primaryReqId = resolvedIds[resolvedIds.length - 1];
+        state.requestIds.length = 0;
+        this.postOutbound({
+          type: 'tapeSync',
+          requestId: primaryReqId,
+          resolvedRequestIds: resolvedIds,
+          binaryChunks: [],
+          transport: this.transport.getSnapshot(),
+          transportSeq: this.latestTransportSeq,
+          deck,
+          syncSeq,
+          tapeEpoch: state.tapeEpoch,
+          hasMore: false,
+        });
+      }
       return;
     }
 
-    const syncSeq = isSecondary ? this.secondaryNextSyncSeq++ : this.primaryNextSyncSeq++;
-    const rangesToSend: Array<{
-      trackIndex: number;
-      chunkId: number;
-      minOffset: number;
-      maxOffset: number;
-      cleared: boolean;
-    }> = [];
+    // 2. Extract strictly bounded incremental batch (<= maxChunksPerBatch and <= maxBytesPerBatch).
+    const syncSeq = state.nextSyncSeq++;
+    const binaryChunks: WorkletTapeChunk[] = [];
+    let batchBytes = 0;
+    let batchSamplesRemaining = this.tapeSyncMaxSamplesPerBatch;
+    let batchHasRetried = false;
 
-    for (let i = 0; i < this.drainedDirtyScratch.length; i++) {
-      const d = this.drainedDirtyScratch[i];
-      const map = unackedMaps[d.trackIndex];
-      const existing = map.get(d.chunkId);
-      let nextEntry: UnackedSyncEntry;
-      if (!existing) {
-        nextEntry = {
-          trackIndex: d.trackIndex,
-          chunkId: d.chunkId,
-          minOffset: d.minOffset,
-          maxOffset: d.maxOffset,
-          syncSeq,
-          cleared: d.cleared,
-        };
-        map.set(d.chunkId, nextEntry);
-      } else {
-        if (d.cleared) {
-          existing.minOffset = 0;
-          existing.maxOffset = TAPE_CHUNK_SAMPLES;
-          existing.cleared = true;
-        } else if (existing.cleared) {
-          // Was deleted in an unacked batch and now rewritten: overwrite entire chunk
-          existing.minOffset = 0;
-          existing.maxOffset = TAPE_CHUNK_SAMPLES;
-          existing.cleared = false;
-        } else {
-          if (d.minOffset < existing.minOffset) existing.minOffset = d.minOffset;
-          if (d.maxOffset > existing.maxOffset) existing.maxOffset = d.maxOffset;
-        }
-        existing.syncSeq = syncSeq;
-        nextEntry = existing;
+    while (
+      state.pendingHead < state.pendingQueue.length &&
+      binaryChunks.length < this.tapeSyncMaxChunksPerBatch
+    ) {
+      const entry = state.pendingQueue[state.pendingHead];
+      const base = entry.chunkId * TAPE_CHUNK_SAMPLES;
+      if (base >= sourceTape.totalSamplesPerTrack) {
+        state.pendingIndex.delete(entry.key);
+        state.pendingHead += 1;
+        continue;
       }
-      if (!includeAllUnacked) {
-        rangesToSend.push({
-          trackIndex: d.trackIndex,
-          chunkId: d.chunkId,
-          minOffset: nextEntry.minOffset,
-          maxOffset: nextEntry.maxOffset,
-          cleared: nextEntry.cleared,
+      const chunkMax = Math.min(TAPE_CHUNK_SAMPLES, sourceTape.totalSamplesPerTrack - base);
+      if (entry.cleared) {
+        state.pendingIndex.delete(entry.key);
+        state.pendingHead += 1;
+        binaryChunks.push({
+          trackIndex: entry.trackIndex,
+          chunkId: entry.chunkId,
+          offset: 0,
+          cleared: true,
+          data: new Float32Array(0),
+          deck,
         });
+        this.recordUnackedSlice(
+          state,
+          entry.trackIndex,
+          entry.chunkId,
+          0,
+          TAPE_CHUNK_SAMPLES,
+          syncSeq,
+          true
+        );
+        if (entry.retried) batchHasRetried = true;
+        continue;
       }
+
+      const startOff = Math.max(0, Math.min(chunkMax, entry.minOffset));
+      const endOff = Math.max(startOff, Math.min(chunkMax, entry.maxOffset));
+      const totalLen = endOff - startOff;
+      if (totalLen <= 0) {
+        state.pendingIndex.delete(entry.key);
+        state.pendingHead += 1;
+        continue;
+      }
+
+      if (binaryChunks.length > 0 && batchSamplesRemaining <= 0) {
+        break;
+      }
+      const sliceLen =
+        binaryChunks.length === 0
+          ? Math.min(totalLen, this.tapeSyncMaxSamplesPerBatch)
+          : Math.min(totalLen, batchSamplesRemaining);
+      if (sliceLen <= 0) break;
+
+      const data = new Float32Array(sliceLen);
+      sourceTape.readBlock(entry.trackIndex, base + startOff, data, sliceLen);
+      binaryChunks.push({
+        trackIndex: entry.trackIndex,
+        chunkId: entry.chunkId,
+        offset: startOff,
+        data,
+        deck,
+      });
+      this.recordUnackedSlice(
+        state,
+        entry.trackIndex,
+        entry.chunkId,
+        startOff,
+        startOff + sliceLen,
+        syncSeq,
+        false
+      );
+      if (entry.retried) batchHasRetried = true;
+
+      batchBytes += data.byteLength;
+      batchSamplesRemaining -= sliceLen;
+
+      if (startOff + sliceLen < endOff) {
+        // Leave the remaining slice at the head of the queue to preserve exact order.
+        entry.minOffset = startOff + sliceLen;
+        entry.maxOffset = endOff;
+        break;
+      }
+      state.pendingIndex.delete(entry.key);
+      state.pendingHead += 1;
     }
 
-    if (includeAllUnacked) {
-      for (let t = 0; t < maxTracks; t++) {
-        for (const entry of unackedMaps[t].values()) {
-          entry.syncSeq = syncSeq;
-          rangesToSend.push({
-            trackIndex: entry.trackIndex,
-            chunkId: entry.chunkId,
-            minOffset: entry.minOffset,
-            maxOffset: entry.maxOffset,
-            cleared: entry.cleared,
-          });
-        }
-      }
+    this.compactPendingQueueIfEmpty(state);
+    const hasMore = this.countQueuedEntries(state) > 0;
+    const isContinuation = state.batchIndex > 0;
+    const currentBatchIndex = state.batchIndex;
+
+    if (hasMore) {
+      state.needsFlush = true;
+      state.batchIndex += 1;
+    } else {
+      state.needsFlush = false;
+      state.forceFullActive = false;
+      state.batchIndex = 0;
     }
 
-    const binaryChunks = this.extractDirtyBinaryChunksFrom(sourceTape, rangesToSend, deck);
+    let resolvedIds: string[] | undefined;
+    let primaryReqId: string | undefined;
+    if (!hasMore && state.requestIds.length > 0) {
+      resolvedIds = state.requestIds.slice();
+      primaryReqId = resolvedIds[resolvedIds.length - 1];
+      state.requestIds.length = 0;
+    }
+
+    void batchBytes;
+    if (binaryChunks.length === 0 && !primaryReqId && !hasMore) {
+      return;
+    }
+
     this.recordForensicTapeSyncBatch(binaryChunks, fFlushT0);
     this.postOutbound({
       type: 'tapeSync',
-      requestId,
+      requestId: primaryReqId,
+      resolvedRequestIds: resolvedIds,
       binaryChunks,
       transport: this.transport.getSnapshot(),
       transportSeq: this.latestTransportSeq,
       deck,
       syncSeq,
-      tapeEpoch: epoch,
-      retriedUnacked: hasUnacked ? true : undefined,
+      tapeEpoch: state.tapeEpoch,
+      retriedUnacked: batchHasRetried ? true : undefined,
+      hasMore,
+      isContinuation: isContinuation ? true : undefined,
+      batchIndex: currentBatchIndex,
     });
   }
 
@@ -1571,27 +2083,31 @@ export class WorkletProcessorCore {
       switch (m.type) {
         case 'dispose':
           this.bootKernelAwaitingFirstInit = false;
-          if (this.wasRecording || this.tape.hasDirtyChunks()) {
+          this.drainAllMixdownForFinalize();
+          if (this.wasRecording || this.tape.hasDirtyChunks() || this.hasQueuedTapeSync('primary')) {
             this.wasRecording = false;
-            this.flushDirtyChunks();
+            this.drainAllPendingChunksForTeardown('primary');
           }
           if (
             this.secondaryTape &&
-            (this.wasSecondaryRecording || this.secondaryTape.hasDirtyChunks())
+            (this.wasSecondaryRecording ||
+              this.secondaryTape.hasDirtyChunks() ||
+              this.hasQueuedTapeSync('secondary'))
           ) {
             this.wasSecondaryRecording = false;
-            this.flushDirtyChunks(undefined, false, 'secondary');
+            this.drainAllPendingChunksForTeardown('secondary');
           }
           this.disposed = true;
           this.lastHeadCoupling = null;
           this.lastAutomationState = null;
           this.lastCalibrationOscillatorState = null;
-          for (let t = 0; t < this.primaryUnacked.length; t++) {
-            this.primaryUnacked[t].clear();
-          }
-          for (let t = 0; t < this.secondaryUnacked.length; t++) {
-            this.secondaryUnacked[t].clear();
-          }
+          this.mixdownRingL = null;
+          this.mixdownRingR = null;
+          this.mixdownRingReadIdx = 0;
+          this.mixdownRingWriteIdx = 0;
+          this.mixdownRingCount = 0;
+          this.resetDeckSyncTracker('primary');
+          this.resetDeckSyncTracker('secondary');
           this.kernel.dispose();
           this.releaseSrcResources();
           return;
@@ -1602,16 +2118,18 @@ export class WorkletProcessorCore {
 
         case 'setMachine': {
           this.bootKernelAwaitingFirstInit = false;
-          if (this.wasRecording || this.tape.hasDirtyChunks()) {
+          if (this.wasRecording || this.tape.hasDirtyChunks() || this.hasQueuedTapeSync('primary')) {
             this.wasRecording = false;
-            this.flushDirtyChunks();
+            this.drainAllPendingChunksForTeardown('primary');
           }
           if (
             this.secondaryTape &&
-            (this.wasSecondaryRecording || this.secondaryTape.hasDirtyChunks())
+            (this.wasSecondaryRecording ||
+              this.secondaryTape.hasDirtyChunks() ||
+              this.hasQueuedTapeSync('secondary'))
           ) {
             this.wasSecondaryRecording = false;
-            this.flushDirtyChunks(undefined, false, 'secondary');
+            this.drainAllPendingChunksForTeardown('secondary');
           }
           this.hardwareConfig = resolveMachineHardwareConfig(m.machineId).hardwareConfig;
           const totalLen = getCassettePhysicalLengthMetersForFormat(
@@ -1739,16 +2257,18 @@ export class WorkletProcessorCore {
             this.resetDeckSyncTracker('primary', m.tapeEpoch);
             this.resetDeckSyncTracker('secondary', m.secondaryTapeEpoch);
           } else if (!(m.preserveTape && sameMachine && !rateChanged)) {
-            if (this.wasRecording || this.tape.hasDirtyChunks()) {
+            if (this.wasRecording || this.tape.hasDirtyChunks() || this.hasQueuedTapeSync('primary')) {
               this.wasRecording = false;
-              this.flushDirtyChunks();
+              this.drainAllPendingChunksForTeardown('primary');
             }
             if (
               this.secondaryTape &&
-              (this.wasSecondaryRecording || this.secondaryTape.hasDirtyChunks())
+              (this.wasSecondaryRecording ||
+                this.secondaryTape.hasDirtyChunks() ||
+                this.hasQueuedTapeSync('secondary'))
             ) {
               this.wasSecondaryRecording = false;
-              this.flushDirtyChunks(undefined, false, 'secondary');
+              this.drainAllPendingChunksForTeardown('secondary');
             }
             this.tape = new SparseTapeMedium(
               m.totalLengthMeters,
@@ -1999,14 +2519,14 @@ export class WorkletProcessorCore {
           this.transport.pressStop();
           if (this.wasRecording) {
             this.wasRecording = false;
-            this.flushDirtyChunks();
+            this.scheduleOrFlushTapeSync();
           }
           return;
         case 'pause':
           this.transport.pressPause();
           if (this.wasRecording) {
             this.wasRecording = false;
-            this.flushDirtyChunks();
+            this.scheduleOrFlushTapeSync();
           }
           return;
         case 'record':
@@ -2023,21 +2543,21 @@ export class WorkletProcessorCore {
           this.transport.pressRewind();
           if (this.wasRecording) {
             this.wasRecording = false;
-            this.flushDirtyChunks();
+            this.scheduleOrFlushTapeSync();
           }
           return;
         case 'fastForward':
           this.transport.pressFastForward();
           if (this.wasRecording) {
             this.wasRecording = false;
-            this.flushDirtyChunks();
+            this.scheduleOrFlushTapeSync();
           }
           return;
         case 'zeroReturn':
           this.transport.pressZeroReturn();
           if (this.wasRecording) {
             this.wasRecording = false;
-            this.flushDirtyChunks();
+            this.scheduleOrFlushTapeSync();
           }
           return;
         case 'zeroReturnMode':
@@ -2047,7 +2567,7 @@ export class WorkletProcessorCore {
           this.transport.pressSearchMemory();
           if (this.wasRecording) {
             this.wasRecording = false;
-            this.flushDirtyChunks();
+            this.scheduleOrFlushTapeSync();
           }
           return;
         case 'memoryMeters':
@@ -2069,12 +2589,12 @@ export class WorkletProcessorCore {
           this.transport.punchOutToPlay();
           if (this.wasRecording) {
             this.wasRecording = false;
-            this.flushDirtyChunks();
+            this.scheduleOrFlushTapeSync();
           }
           return;
         case 'restoreTransport':
           if (this.wasRecording || this.tape.hasDirtyChunks()) {
-            this.flushDirtyChunks();
+            this.scheduleOrFlushTapeSync();
           }
           this.transport.restoreSnapshot(m.snapshot);
           this.wasRecording =
@@ -2126,7 +2646,7 @@ export class WorkletProcessorCore {
           }
           if ((prevMask & ~nextMask) !== 0 && (this.wasRecording || this.tape.hasDirtyChunks())) {
             this.wasRecording = this.transport.getState() === 'RECORD' || this.fostexAnyTrackRec;
-            this.flushDirtyChunks();
+            this.scheduleOrFlushTapeSync();
           }
           return;
         }
@@ -2157,7 +2677,7 @@ export class WorkletProcessorCore {
           }
           if ((prevMask & ~nextMask) !== 0 && (this.wasRecording || this.tape.hasDirtyChunks())) {
             this.wasRecording = this.yamahaHotPunchRec || this.transport.getState() === 'RECORD';
-            this.flushDirtyChunks();
+            this.scheduleOrFlushTapeSync();
           }
           return;
         }
@@ -2194,7 +2714,7 @@ export class WorkletProcessorCore {
           }
           if (prevClarionPunch && !this.clarionPunchInRec && (this.wasRecording || this.tape.hasDirtyChunks())) {
             this.wasRecording = this.transport.getState() === 'RECORD';
-            this.flushDirtyChunks();
+            this.scheduleOrFlushTapeSync();
           }
           return;
         }
@@ -2216,7 +2736,7 @@ export class WorkletProcessorCore {
             (this.wasRecording || this.tape.hasDirtyChunks())
           ) {
             this.wasRecording = this.transport.getState() === 'RECORD';
-            this.flushDirtyChunks();
+            this.scheduleOrFlushTapeSync();
           }
           return;
         }
@@ -2238,7 +2758,7 @@ export class WorkletProcessorCore {
             (this.wasRecording || this.tape.hasDirtyChunks())
           ) {
             this.wasRecording = this.transport.getState() === 'RECORD';
-            this.flushDirtyChunks();
+            this.scheduleOrFlushTapeSync();
           }
           return;
         }
@@ -2281,7 +2801,7 @@ export class WorkletProcessorCore {
             (this.wasRecording || this.tape.hasDirtyChunks())
           ) {
             this.wasRecording = this.transport.getState() === 'RECORD';
-            this.flushDirtyChunks();
+            this.scheduleOrFlushTapeSync();
           }
           return;
         }
@@ -2296,7 +2816,7 @@ export class WorkletProcessorCore {
             (m.command === 'stop' || m.command === 'pause' || m.command === 'rewind' || m.command === 'fastForward' || m.command === 'zeroReturn')
           ) {
             this.wasSecondaryRecording = false;
-            this.flushDirtyChunks(undefined, false, 'secondary');
+            this.scheduleOrFlushTapeSync('secondary');
           }
           return;
         case 'monitoring':
@@ -2388,9 +2908,20 @@ export class WorkletProcessorCore {
           this.lastCalibrationOscillatorState = m.state;
           this.kernel.setCalibrationOscillatorState(m.state);
           return;
-        case 'setRealtimeMixdownRecording':
-          this.realtimeMixdownRecording = Boolean(m.enabled);
+        case 'setRealtimeMixdownRecording': {
+          const nextEnabled = Boolean(m.enabled);
+          if (nextEnabled && !this.realtimeMixdownRecording) {
+            this.ensureMixdownRingAllocated();
+            this.mixdownRingReadIdx = 0;
+            this.mixdownRingWriteIdx = 0;
+            this.mixdownRingCount = 0;
+            this.mixdownDroppedFrames = 0;
+          } else if (!nextEnabled && this.realtimeMixdownRecording) {
+            this.drainAllMixdownForFinalize();
+          }
+          this.realtimeMixdownRecording = nextEnabled;
           return;
+        }
 
         case 'loadTapeChunks':
           this.applyChunksToTape(
@@ -2682,15 +3213,7 @@ export class WorkletProcessorCore {
         }
 
         if (this.realtimeMixdownRecording && capturedKernelFrames > 0) {
-          const capL = new Float32Array(capturedKernelFrames);
-          const capR = new Float32Array(capturedKernelFrames);
-          capL.set(this.kernelLineOutL.subarray(0, capturedKernelFrames));
-          capR.set(this.kernelLineOutR.subarray(0, capturedKernelFrames));
-          this.postOutbound({
-            type: 'realtimeMixdownChunk',
-            left: capL,
-            right: capR,
-          });
+          this.captureRealtimeMixdownFrames(capturedKernelFrames);
         }
 
         // Hard NaN / runaway safety clamp at DAC boundary
@@ -2713,7 +3236,8 @@ export class WorkletProcessorCore {
           this.wasRecording = true;
         } else if (this.wasRecording || this.tape.hasDirtyChunks()) {
           this.wasRecording = false;
-          this.flushDirtyChunks();
+          // Never extract/clone tape chunks inside the DSP block: defer to incremental host/sync pump.
+          this.markTapeSyncPending('primary');
         }
 
         const secEndSnap = this.kernel.getClarionStereoDeckTransportSnapshot();
@@ -2726,7 +3250,7 @@ export class WorkletProcessorCore {
           this.secondaryTape?.hasDirtyChunks()
         ) {
           this.wasSecondaryRecording = false;
-          this.flushDirtyChunks(undefined, false, 'secondary');
+          this.markTapeSyncPending('secondary');
         }
         if (!recordingActiveNow && !secondaryRecNow && this.pendingPerformanceProfile) {
           const pendingProfile = this.pendingPerformanceProfile;
@@ -2883,8 +3407,14 @@ export class WorkletProcessorCore {
           latBreakdown.pdcLatencySamples === this.lastSentPdcLatencySamples &&
           latBreakdown.limiterLookaheadSamples === this.lastSentLimiterLookaheadSamples &&
           activeMonDelay === this.lastSentActiveMonitorPlaybackDelaySamples;
+        const pendingPrimary =
+          this.primarySyncState.needsFlush || this.countQueuedEntries(this.primarySyncState) > 0;
+        const pendingSecondary =
+          this.secondarySyncState.needsFlush || this.countQueuedEntries(this.secondarySyncState) > 0;
         const isUnchangedStationaryZero =
           !perfEnabled &&
+          !pendingPrimary &&
+          !pendingSecondary &&
           isStationaryState &&
           isZeroMeters &&
           this.sentIdleZeroTelemetry &&
@@ -2961,6 +3491,8 @@ export class WorkletProcessorCore {
           this.telemetryMsg.perfStats = perfEnabled
             ? this.perfTracker.fillSnapshot(this.perfStatsScratch)
             : undefined;
+          this.telemetryMsg.pendingTapeSyncPrimary = pendingPrimary || undefined;
+          this.telemetryMsg.pendingTapeSyncSecondary = pendingSecondary || undefined;
           this.postOutbound(this.telemetryMsg);
         }
       }
