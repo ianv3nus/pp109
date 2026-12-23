@@ -4291,8 +4291,8 @@ export const App: React.FC = () => {
             history={session.history}
             hardwareConfig={hardwareConfig}
             onClose={() => setOpenDialog(null)}
-            onExecuteBounce={(sources, target) => {
-              const res = engine.bounceTracks(sources, target);
+            onExecuteBounce={async (sources, target) => {
+              const res = await engine.bounceTracks(sources, target);
               refreshSnapshot();
               return res;
             }}
