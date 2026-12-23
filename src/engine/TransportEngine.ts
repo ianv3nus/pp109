@@ -362,7 +362,7 @@ export class TransportEngine {
       this.tapeSpeedIps = ips === 1.875 ? 1.875 : 3.75;
     }
     if (this.state === 'PLAY' || this.state === 'RECORD') {
-      this.linearVelocity = this.computeTargetPlayVelocity();
+      this.linearVelocity = this.computeTargetPlayVelocity(this.state);
     }
   }
 
@@ -370,7 +370,7 @@ export class TransportEngine {
     if (!this.hasPitchEnableSwitch) return;
     this.pitchEnabled = enabled;
     if (this.state === 'PLAY' || this.state === 'RECORD') {
-      this.linearVelocity = this.computeTargetPlayVelocity();
+      this.linearVelocity = this.computeTargetPlayVelocity(this.state);
     }
   }
 
