@@ -185,6 +185,23 @@ describe('Fase 2 — Reconstrucción física DSP PRE/EQ TEAC 144 y TASCAM 244', 
     }
   });
 
+  it('EQ TEAC 144: 0/0 es bypass exacto incluso al nivel del techo del operacional', () => {
+    const eq = new BaxandallEq144(PROJECT_SAMPLE_RATE, TEAC_144_HARDWARE_CONFIG.equalizer);
+    eq.update(100, 8, 10000, -4, true);
+    expect(eq.isIdentityAndZeroState?.()).toBe(false);
+
+    // Volver ambos controles a cero debe desactivar el circuito inmediatamente.
+    eq.update(100, 0, 10000, 0, false);
+    expect(eq.isIdentityAndZeroState?.()).toBe(true);
+    for (const sample of [0, 0.25, -0.75, 2.2, -2.2]) {
+      expect(eq.processSample(sample)).toBe(sample);
+    }
+
+    // Cualquier ajuste, incluso pequeño y negativo, vuelve a activar el EQ.
+    eq.update(100, 0.001, 10000, 0, false);
+    expect(eq.isIdentityAndZeroState?.()).toBe(false);
+  });
+
   it('2. Barrido de frecuencia EQ TEAC 144 (Baxandall nodal U101): plano, extremos, intermedios e interacción Bass+Treble', () => {
     const freqs = [20, 50, 100, 300, 1000, 3000, 10000, 15000, 20000];
 
