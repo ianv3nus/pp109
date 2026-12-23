@@ -786,7 +786,33 @@ function createMainWindow(): BrowserWindow {
     }
   });
 
+  const logRendererFailureMemory = (reason: string) => {
+    try {
+      const processes = app.getAppMetrics().map((metric) => ({
+        pid: metric.pid,
+        type: metric.type,
+        serviceName: metric.serviceName ?? null,
+        workingSetMb: metric.memory?.workingSetSize != null
+          ? Number((metric.memory.workingSetSize / 1024).toFixed(1))
+          : null,
+        privateMb: metric.memory?.privateBytes != null
+          ? Number((metric.memory.privateBytes / 1024).toFixed(1))
+          : null,
+      }));
+      getStartupDiagLogger().log('WARN', 'renderer-memory-at-failure', reason, {
+        processCount: processes.length,
+        processes,
+      });
+    } catch (error) {
+      getStartupDiagLogger().log('WARN', 'renderer-memory-at-failure', 'Could not capture process memory', {
+        reason,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
   win.webContents.on('render-process-gone', (_event, details) => {
+    logRendererFailureMemory('render-process-gone');
     getStartupDiagLogger().log('ERROR', 'renderer', 'render-process-gone', {
       reason: details.reason,
       exitCode: details.exitCode,
@@ -794,6 +820,7 @@ function createMainWindow(): BrowserWindow {
   });
 
   win.on('unresponsive', () => {
+    logRendererFailureMemory('BrowserWindow became unresponsive');
     getStartupDiagLogger().log('WARN', 'renderer', 'BrowserWindow became unresponsive');
   });
 
