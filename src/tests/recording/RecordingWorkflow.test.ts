@@ -252,4 +252,106 @@ describe('Spec 20.B: Recording Modes, Overwrite, Punch-In, Bounce & External Mix
     expect(session.tracks[2].recordings[0].generation).toBe(2);
     expect(tape.readSample(2, 100)).toBeCloseTo(0.25, 6);
   });
+
+  it('preserva la toma destino si falla el render offline del bounce', () => {
+    const sampleRate = 44100;
+    const cassette = createCassetteState({ id: 'cas-bounce-rollback', label: 'Bounce rollback' });
+    const tape = new SparseTapeMedium(
+      cassette.totalLengthMeters,
+      TASCAM_244_CASSETTE_FORMAT.nominalSpeedMetersPerSec,
+      sampleRate
+    );
+    const session = createInitialTascam244Session({
+      id: 'sess-bounce-rollback',
+      cassetteId: cassette.id,
+      sampleRate,
+    });
+    session.recordingMode = 'sync';
+    const recEngine = new RecordingEngine();
+    const endMeters = 0.09525 * 0.2;
+
+    for (const trackIndex of [0, 1, 2]) {
+      recEngine.commitRecordedRegion({
+        session,
+        cassette,
+        trackIndex,
+        startMeters: 0,
+        endMeters,
+        generation: 1,
+        recordingLevel: 0,
+        dbxEnabled: false,
+      });
+    }
+    const original = new Float32Array(Math.floor(sampleRate * 0.2)).fill(-0.4);
+    tape.writeBlock(2, 0, original);
+    const originalRegionId = session.tracks[2].recordings[0].id;
+    const originalErasePasses = cassette.magneticState.cumulativeErasePasses;
+
+    const result = recEngine.executeMagneticBounce({
+      session,
+      cassette,
+      tape,
+      sourceTrackIndices: [0, 1],
+      targetTrackIndex: 2,
+      durationSeconds: 0.2,
+      processBounceAudio: () => {
+        throw new Error('offline renderer failed');
+      },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('la pista destino no fue modificada');
+    expect(tape.readSample(2, 100)).toBeCloseTo(-0.4, 6);
+    expect(session.tracks[2].recordings).toHaveLength(1);
+    expect(session.tracks[2].recordings[0].id).toBe(originalRegionId);
+    expect(cassette.magneticState.cumulativeErasePasses).toBe(originalErasePasses);
+  });
+
+  it('rechaza un render de bounce truncado sin borrar la pista destino', () => {
+    const sampleRate = 44100;
+    const cassette = createCassetteState({ id: 'cas-bounce-short', label: 'Bounce short' });
+    const tape = new SparseTapeMedium(
+      cassette.totalLengthMeters,
+      TASCAM_244_CASSETTE_FORMAT.nominalSpeedMetersPerSec,
+      sampleRate
+    );
+    const session = createInitialTascam244Session({
+      id: 'sess-bounce-short',
+      cassetteId: cassette.id,
+      sampleRate,
+    });
+    session.recordingMode = 'sync';
+    const recEngine = new RecordingEngine();
+    const endMeters = 0.09525 * 0.2;
+
+    for (const trackIndex of [0, 1, 2]) {
+      recEngine.commitRecordedRegion({
+        session,
+        cassette,
+        trackIndex,
+        startMeters: 0,
+        endMeters,
+        generation: 1,
+        recordingLevel: 0,
+        dbxEnabled: false,
+      });
+    }
+    tape.writeBlock(2, 0, new Float32Array(Math.floor(sampleRate * 0.2)).fill(-0.4));
+
+    const result = recEngine.executeMagneticBounce({
+      session,
+      cassette,
+      tape,
+      sourceTrackIndices: [0, 1],
+      targetTrackIndex: 2,
+      durationSeconds: 0.2,
+      processBounceAudio: () => new Float32Array(32).fill(0.25),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('buffer incompleto');
+    expect(tape.readSample(2, 100)).toBeCloseTo(-0.4, 6);
+    expect(session.tracks[2].recordings).toHaveLength(1);
+    expect(session.tracks[2].recordings[0].generation).toBe(1);
+  });
 });
