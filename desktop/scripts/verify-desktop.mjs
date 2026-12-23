@@ -42,6 +42,10 @@ assert.ok(
   /if \(!this\.activeControlOp && !this\.recoveringFromReset && this\.addon\.consumeResetRequested\(\)\)/.test(asioManagerSource),
   'ASIO reset recovery must not consume the reset flag while another control operation is active'
 );
+assert.ok(
+  /if \(!acknowledged && this\.worker === worker\)[\s\S]{0,500}await worker\.terminate\(\)/.test(asioManagerSource),
+  'A Worker that misses stop acknowledgement must be terminated before ASIO shared rings are reset'
+);
 assert.ok(/contextIsolation:\s*true/.test(mainCode), 'main.cjs must set contextIsolation: true');
 assert.ok(/nodeIntegration:\s*false/.test(mainCode), 'main.cjs must set nodeIntegration: false');
 assert.ok(/sandbox:\s*true/.test(mainCode), 'main.cjs must set sandbox: true');
