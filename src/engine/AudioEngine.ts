@@ -788,6 +788,8 @@ export class AudioEngine {
   private activeRecordNrMode: 'dolby-b' | 'off' | undefined = undefined;
   private teac144PrintedRangesKey = '';
   private pendingTeac144Prints: Promise<void> = Promise.resolve();
+  private teac144PrintPendingCount = 0;
+  private teac144PrintError: string | null = null;
   private readonly tapeEditUndoStack: Array<{
     trackIndex: 0 | 1 | 2 | 3;
     startSample: number;
@@ -20419,6 +20421,13 @@ export class AudioEngine {
     return true;
   }
 
+  public getTeac144PrintStatus(): { pending: boolean; error: string | null } {
+    return {
+      pending: this.teac144PrintPendingCount > 0,
+      error: this.teac144PrintError,
+    };
+  }
+
   private enqueueTeac144PrintJobs(
     jobs: Array<{
       trackIndex: 0 | 1 | 2 | 3;
@@ -20432,74 +20441,100 @@ export class AudioEngine {
     const sessionId = this.session.id;
     const cassetteId = this.cassette.id;
     const tapeRef = this.tape;
+    this.teac144PrintPendingCount += jobs.length;
+    this.notifyAllListeners();
     this.pendingTeac144Prints = this.pendingTeac144Prints.then(async () => {
-      if (
-        this.disposed ||
-        this.hardwareConfig.identity.machineId !== 'teac-144' ||
-        this.session.id !== sessionId ||
-        this.cassette.id !== cassetteId ||
-        this.tape !== tapeRef
-      ) return;
-      const synchronized = await this.syncWorkletTapeToMain(false, 1500);
-      if (
-        !synchronized ||
-        this.disposed ||
-        this.hardwareConfig.identity.machineId !== 'teac-144' ||
-        this.session.id !== sessionId ||
-        this.cassette.id !== cassetteId ||
-        this.tape !== tapeRef
-      ) return;
-      // Tape chunk synchronization writes full chunks; restore print metadata from the
-      // post-overwrite session regions before rendering the new unprinted take.
-      this.syncTeac144PrintedRangesToTape();
-      const printedTracks: number[] = [];
-      for (const job of jobs) {
-        const region = this.session.tracks[job.trackIndex]?.recordings.find((r) => r.id === job.regionId);
-        if (!region || region.printVersion === 1) continue;
-        const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
-        const speed = this.getActiveNominalSpeedMetersPerSec();
-        const startSample = metersToSampleIndex(job.startMeters, sampleRate, speed);
-        const endSample = Math.min(
-          this.tape.totalSamplesPerTrack,
-          metersToSampleIndex(job.endMeters, sampleRate, speed)
-        );
-        const sampleCount = Math.max(0, endSample - startSample);
-        const beforePcm = new Float32Array(sampleCount);
-        this.tape.readBlock(job.trackIndex, startSample, beforePcm, sampleCount);
-        const beforeRegions = this.cloneRecordingRegions(job.trackIndex);
-        if (this.printTeac144RecordedRegion(
-          job.trackIndex,
-          job.startMeters,
-          job.endMeters,
-          job.nrMode
-        )) {
-          region.printVersion = 1;
-          const afterPcm = new Float32Array(sampleCount);
-          this.tape.readBlock(job.trackIndex, startSample, afterPcm, sampleCount);
-          this.pushTapeEditHistory({
-            trackIndex: job.trackIndex,
-            startSample,
-            beforePcm,
-            afterPcm,
-            beforeRegions,
-            afterRegions: this.cloneRecordingRegions(job.trackIndex),
-            label: `Impresión final · Pista ${job.trackIndex + 1}`,
-          });
-          printedTracks.push(job.trackIndex);
+      let cancelled = false;
+      let failed = false;
+      try {
+        if (
+          this.disposed ||
+          this.hardwareConfig.identity.machineId !== 'teac-144' ||
+          this.session.id !== sessionId ||
+          this.cassette.id !== cassetteId ||
+          this.tape !== tapeRef
+        ) {
+          cancelled = true;
+          return;
         }
+        const synchronized = await this.syncWorkletTapeToMain(false, 1500);
+        if (
+          !synchronized ||
+          this.disposed ||
+          this.hardwareConfig.identity.machineId !== 'teac-144' ||
+          this.session.id !== sessionId ||
+          this.cassette.id !== cassetteId ||
+          this.tape !== tapeRef
+        ) {
+          cancelled = !synchronized ? false : true;
+          if (!synchronized) this.teac144PrintError = 'No se pudo sincronizar la cinta del motor de audio. La toma quedó sin impresión final y se reproducirá por la cadena legacy.';
+          return;
+        }
+        // Tape chunk synchronization writes full chunks; restore print metadata from the
+        // post-overwrite session regions before rendering the new unprinted take.
+        this.syncTeac144PrintedRangesToTape();
+        const printedTracks: number[] = [];
+        for (const job of jobs) {
+          const region = this.session.tracks[job.trackIndex]?.recordings.find((r) => r.id === job.regionId);
+          if (!region || region.printVersion === 1) continue;
+          const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+          const speed = this.getActiveNominalSpeedMetersPerSec();
+          const startSample = metersToSampleIndex(job.startMeters, sampleRate, speed);
+          const endSample = Math.min(
+            this.tape.totalSamplesPerTrack,
+            metersToSampleIndex(job.endMeters, sampleRate, speed)
+          );
+          const sampleCount = Math.max(0, endSample - startSample);
+          if (sampleCount <= 0) continue;
+          const beforePcm = new Float32Array(sampleCount);
+          this.tape.readBlock(job.trackIndex, startSample, beforePcm, sampleCount);
+          const beforeRegions = this.cloneRecordingRegions(job.trackIndex);
+          if (this.printTeac144RecordedRegion(
+            job.trackIndex,
+            job.startMeters,
+            job.endMeters,
+            job.nrMode
+          )) {
+            region.printVersion = 1;
+            const afterPcm = new Float32Array(sampleCount);
+            this.tape.readBlock(job.trackIndex, startSample, afterPcm, sampleCount);
+            this.pushTapeEditHistory({
+              trackIndex: job.trackIndex,
+              startSample,
+              beforePcm,
+              afterPcm,
+              beforeRegions,
+              afterRegions: this.cloneRecordingRegions(job.trackIndex),
+              label: `Impresión final · Pista ${job.trackIndex + 1}`,
+            });
+            printedTracks.push(job.trackIndex);
+          } else {
+            failed = true;
+          }
+        }
+        if (printedTracks.length === 0) {
+          if (failed) this.teac144PrintError = 'Falló el render final de cinta. La toma quedó sin impresión y conservará su cadena de reproducción.';
+          return;
+        }
+        const pushed = new Set<number>();
+        for (const job of jobs) {
+          if (!printedTracks.includes(job.trackIndex) || pushed.has(job.trackIndex)) continue;
+          pushed.add(job.trackIndex);
+          this.pushTeac144RegionToWorklet(job.trackIndex, job.startMeters, job.endMeters);
+        }
+        this.teac144PrintError = failed
+          ? 'Una o más pistas no pudieron imprimirse; las pistas afectadas conservan la cadena de reproducción.'
+          : null;
+        this.persistCurrentWorkspaceToCase();
+        this.recomputeTrackSignalActivity();
+      } catch (error) {
+        this.teac144PrintError = error instanceof Error
+          ? `Falló la impresión final: ${error.message}`
+          : 'Falló la impresión final de cinta.';
+      } finally {
+        this.teac144PrintPendingCount = Math.max(0, this.teac144PrintPendingCount - jobs.length);
+        if (!cancelled) this.notifyAllListeners();
       }
-      if (printedTracks.length === 0) return;
-      const pushed = new Set<number>();
-      for (const job of jobs) {
-        if (!printedTracks.includes(job.trackIndex) || pushed.has(job.trackIndex)) continue;
-        pushed.add(job.trackIndex);
-        this.pushTeac144RegionToWorklet(job.trackIndex, job.startMeters, job.endMeters);
-      }
-      this.persistCurrentWorkspaceToCase();
-      this.recomputeTrackSignalActivity();
-      this.notifyAllListeners();
-    }).catch(() => {
-      // A failed offline print leaves the region unmarked; playback keeps its legacy chain.
     });
   }
 
