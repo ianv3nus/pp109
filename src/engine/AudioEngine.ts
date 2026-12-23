@@ -15416,6 +15416,7 @@ export class AudioEngine {
     trackRevisions: number[];
     changedTrackIndices: number[];
   }> {
+    await this.pendingTeac144Prints;
     const needsWorkletSync =
       Boolean(this.workletNode && this.audioBackend === 'audioworklet') &&
       (Boolean(options?.fullWorkletSync) ||
