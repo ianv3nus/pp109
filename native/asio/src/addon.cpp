@@ -271,7 +271,7 @@ napi_value fnGetHostInfo(napi_env env, napi_callback_info /*info*/) {
 }
 
 
-enum class AsyncOperationKind { Enumerate, Start, Stop, Recover, OpenControlPanel, RefreshLatencies, Dispose };
+enum class AsyncOperationKind { Enumerate, Start, Stop, Recover, OpenControlPanel, RefreshLatencies, WaitForCapture, Dispose };
 
 struct AsyncOperationData {
   AsyncOperationKind kind;
@@ -281,6 +281,8 @@ struct AsyncOperationData {
   std::vector<AsioDriverDescriptor> drivers;
   AsioOperationResult operation;
   bool boolResult = false;
+  std::uint32_t lastCaptureSeq = 0;
+  std::uint32_t captureWaitTimeoutMs = 1000;
   std::string error;
 };
 
@@ -343,6 +345,9 @@ void executeAsyncOperation(napi_env /*env*/, void* data) {
       case AsyncOperationKind::RefreshLatencies:
         task->boolResult = state.host->refreshLatencies();
         break;
+      case AsyncOperationKind::WaitForCapture:
+        task->boolResult = state.pipeline.waitForCaptureBlock(task->lastCaptureSeq, task->captureWaitTimeoutMs);
+        break;
       case AsyncOperationKind::Dispose:
         state.host->dispose();
         task->boolResult = state.host->isSafeToDestroy();
@@ -378,6 +383,7 @@ void completeAsyncOperation(napi_env env, napi_status status, void* data) {
         result = buildOperationResultObject(env, task->operation);
         break;
       case AsyncOperationKind::RefreshLatencies:
+      case AsyncOperationKind::WaitForCapture:
         result = makeBool(env, task->boolResult);
         break;
       case AsyncOperationKind::Dispose:
@@ -536,6 +542,18 @@ napi_value fnWaitForCaptureBlock(napi_env env, napi_callback_info info) {
   if (argc >= 2) napi_get_value_uint32(env, args[1], &timeoutMs);
   auto& s = getAddonState();
   return makeBool(env, s.pipeline.waitForCaptureBlock(lastSeq, timeoutMs));
+}
+
+napi_value fnWaitForCaptureBlockAsync(napi_env env, napi_callback_info info) {
+  std::size_t argc = 2;
+  napi_value args[2] = {};
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  auto* task = new AsyncOperationData();
+  task->kind = AsyncOperationKind::WaitForCapture;
+  if (argc >= 1) napi_get_value_uint32(env, args[0], &task->lastCaptureSeq);
+  if (argc >= 2) napi_get_value_uint32(env, args[1], &task->captureWaitTimeoutMs);
+  task->captureWaitTimeoutMs = std::clamp(task->captureWaitTimeoutMs, 1u, 1000u);
+  return queueAsyncOperation(env, task);
 }
 
 napi_value fnConsumeResetRequested(napi_env env, napi_callback_info /*info*/) {
@@ -733,6 +751,7 @@ napi_value initModule(napi_env env, napi_value exports) {
       {"getCapabilities", nullptr, fnGetCapabilities, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"getStatus", nullptr, fnGetStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"waitForCaptureBlock", nullptr, fnWaitForCaptureBlock, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"waitForCaptureBlockAsync", nullptr, fnWaitForCaptureBlockAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"consumeResetRequested", nullptr, fnConsumeResetRequested, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"refreshLatenciesIfNeeded", nullptr, fnRefreshLatenciesIfNeeded, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"armLoopbackProbe", nullptr, fnArmLoopbackProbe, nullptr, nullptr, nullptr, napi_default, nullptr},
