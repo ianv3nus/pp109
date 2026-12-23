@@ -419,11 +419,15 @@ export class BaxandallEq144 implements ChannelEqualizer {
     this.lastSolvedLowDb = gLow;
     this.lastSolvedHighDb = gHigh;
 
-    if (Math.abs(gLow) < 1e-6 && Math.abs(gHigh) < 1e-6) {
+    if (gLow === 0 && gHigh === 0) {
       this.cachedStage1 = { b0: 1, b1: 0, b2: 0, a1: 0, a2: 0 };
       this.cachedStage2 = { b0: 1, b1: 0, b2: 0, a1: 0, a2: 0 };
-      this.stage1.setCoefficients(1, 0, 0, 0, 0, immediate);
-      this.stage2.setCoefficients(1, 0, 0, 0, 0, immediate);
+      // Zero on both controls is a hard bypass, not a smoothed filter state.
+      // Clear stored filter energy so no EQ tail is injected after bypass.
+      this.stage1.setCoefficients(1, 0, 0, 0, 0, true);
+      this.stage2.setCoefficients(1, 0, 0, 0, 0, true);
+      this.stage1.resetState();
+      this.stage2.resetState();
       return;
     }
 
