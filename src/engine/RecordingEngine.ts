@@ -165,6 +165,7 @@ export class RecordingEngine {
     preEncodedSourceNr?: 'aria-nr';
     eraseState?: 'clean' | 'erased' | 'incomplete-erase';
     operationType?: 'record' | 'punch-in' | 'bounce' | 'four-ch-rec';
+    printVersion?: 1;
   }): RecordingRegion {
     const start = Math.max(0, Math.min(params.startMeters, params.endMeters));
     const end = Math.max(start, params.endMeters);
@@ -191,6 +192,7 @@ export class RecordingEngine {
       ...(effectiveNrMode ? { nrMode: effectiveNrMode } : {}),
       eraseState: params.eraseState ?? 'erased',
       recordedAtIso: new Date().toISOString(),
+      ...(params.printVersion === 1 ? { printVersion: 1 as const } : {}),
     };
 
     if (params.session.tracks[params.trackIndex]) {
