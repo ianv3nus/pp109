@@ -4280,6 +4280,7 @@ export class Tascam244DspKernel {
           // In 2-head deck, armed recording track cannot reproduce off-tape simultaneously
           if (headMoving && !trackRecActive && tapeReadEnabled) {
             let interp: number;
+            const sampleAlreadyPrinted = this.isTeac144 && this.tape.isSamplePrinted(ch, idx0);
             if (useCoupler && !sampleAlreadyPrinted) {
               if (fOnFallback) dspForensicCounters.tapeReadCalls += 1;
               interp = this.headCoupler.readCoupledTrackSample(
@@ -4288,7 +4289,6 @@ export class Tascam244DspKernel {
                 snap.positionMeters,
                 useCubicInterp
               );
-            const sampleAlreadyPrinted = this.isTeac144 && this.tape.isSamplePrinted(ch, idx0);
             } else if (useCubicInterp) {
               if (this.tape.readCubicWindow(ch, idx0, cw)) {
                 if (fOnFallback) dspForensicCounters.tapeReadCalls += 1;
@@ -4313,7 +4313,7 @@ export class Tascam244DspKernel {
             if (xfadeActive) {
               const outExact = this.loopCrossfadeOutExactSample + xfadeElapsed;
               let outTail: number;
-              if (useCoupler) {
+              if (useCoupler && !sampleAlreadyPrinted) {
                 const outMeters = (outExact * effectiveReadSpeed) / this.sampleRate;
                 outTail = this.headCoupler.readCoupledTrackSample(
                   this.tape,
@@ -4382,7 +4382,7 @@ export class Tascam244DspKernel {
             } else {
               this.rawTapeBuf[ch] = interp;
               if (interp !== 0) anyRawTape = true;
-              if (teac144PlaybackHeads) {
+              if (!sampleAlreadyPrinted && teac144PlaybackHeads) {
                 teac144PlaybackHeads[ch].updateDynamicHeadGeometry(
                   snap.headEngagement,
                   snap.linearVelocityMetersPerSec,
@@ -4390,7 +4390,7 @@ export class Tascam244DspKernel {
                   false,
                   couplerAzimuthDb
                 );
-              } else if (tascam244PlaybackHeads) {
+              } else if (!sampleAlreadyPrinted && tascam244PlaybackHeads) {
                 tascam244PlaybackHeads[ch].updateDynamicHeadGeometry(
                   snap.headEngagement,
                   snap.linearVelocityMetersPerSec,
@@ -4398,7 +4398,7 @@ export class Tascam244DspKernel {
                   false,
                   couplerAzimuthDb
                 );
-              } else if (fostex250PlaybackHeads) {
+              } else if (!sampleAlreadyPrinted && fostex250PlaybackHeads) {
                 fostex250PlaybackHeads[ch].updateDynamicHeadGeometry(
                   snap.headEngagement,
                   snap.linearVelocityMetersPerSec,
@@ -4406,7 +4406,7 @@ export class Tascam244DspKernel {
                   false,
                   couplerAzimuthDb
                 );
-              } else if (headStages) {
+              } else if (!sampleAlreadyPrinted && headStages) {
                 headStages[ch].updateDynamicHeadGeometry(
                   snap.headEngagement,
                   snap.linearVelocityMetersPerSec,
