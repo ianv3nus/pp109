@@ -28,5 +28,7 @@ jobs:
         run: bun run lint
       - name: Desktop TypeScript check
         run: bun run lint:desktop
+      - name: Recording workflow tests
+        run: bunx --yes vitest@2.1.9 run src/tests/recording/RecordingWorkflow.test.ts
       - name: Production web build
         run: bun run build
