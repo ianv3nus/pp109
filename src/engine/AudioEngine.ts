@@ -4626,9 +4626,10 @@ export class AudioEngine {
         // ignore
       }
       this.fallbackProcessorNode = null;
-      this.releaseLocalKernel();
     }
 
+    // Also release any local fallback kernel left after an earlier node teardown.
+    this.releaseLocalKernel();
     this.fallbackIdentityInputs = null;
     this.fallbackSilentInput = null;
     this.fallbackInResamplers = null;
