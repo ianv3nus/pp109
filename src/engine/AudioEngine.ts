@@ -20650,6 +20650,14 @@ export class AudioEngine {
       metersToNominalSeconds(maxEndMeters, activeSpeed)
     );
 
+    const bounceSampleCount = Math.min(
+      this.tape.totalSamplesPerTrack,
+      Math.max(1, Math.floor(durationSec * this.session.sampleRate))
+    );
+    const bounceBeforePcm = new Float32Array(bounceSampleCount);
+    this.tape.readBlock(targetTrackIndex, 0, bounceBeforePcm, bounceSampleCount);
+    const bounceBeforeRegions = this.cloneRecordingRegions(targetTrackIndex);
+
     const isYamaha = this.hardwareConfig.identity.machineId === 'yamaha-mt44';
     const isClarion = this.hardwareConfig.identity.machineId === 'clarion-5500';
     const isFostexX15 = this.hardwareConfig.identity.machineId === 'fostex-x15';
@@ -20966,6 +20974,17 @@ export class AudioEngine {
       if (isYamaha) {
         this.syncYamahaRecordedRegionsFromSession();
       }
+      const bounceAfterPcm = new Float32Array(bounceSampleCount);
+      this.tape.readBlock(targetTrackIndex, 0, bounceAfterPcm, bounceSampleCount);
+      this.pushTapeEditHistory({
+        trackIndex: targetTrackIndex,
+        startSample: 0,
+        beforePcm: bounceBeforePcm,
+        afterPcm: bounceAfterPcm,
+        beforeRegions: bounceBeforeRegions,
+        afterRegions: this.cloneRecordingRegions(targetTrackIndex),
+        label: `Bounce magnético · Pista ${targetTrackIndex + 1}`,
+      });
       this.syncSessionToKernel(true, 'tracks', [targetTrackIndex]);
       this.recomputeTrackSignalActivity();
       this.onUpdate?.();
