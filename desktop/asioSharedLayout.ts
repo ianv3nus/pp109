@@ -78,6 +78,7 @@ export type AsioWorkerCommand =
   | { type: 'configure'; sampleRateHz: number; blockFrames: number }
   | { type: 'start' }
   | { type: 'captureWake' }
+  | { type: 'captureWakeFallback' }
   | { type: 'stop' }
   | { type: 'resetStats' }
   | { type: 'setForensicEnabled'; enabled: boolean }
