@@ -13180,11 +13180,15 @@ export class AudioEngine {
       mainHeapUsedBytes: null,
       mainHeapTotalBytes: null,
       mainExternalBytes: null,
+      mainArrayBuffersBytes: null,
       mainGcEvents: 0,
       mainGcTotalMs: 0,
       workerRssBytes: null,
       workerHeapUsedBytes: null,
       workerHeapTotalBytes: null,
+      workerExternalBytes: null,
+      workerArrayBuffersBytes: null,
+      electronProcesses: [],
       rendererHeapUsedBytes: perfMem?.usedJSHeapSize ?? null,
       rendererHeapTotalBytes: perfMem?.totalJSHeapSize ?? null,
       note: 'Memoria tomada off-RT al capturar snapshot. Eventos de GC medidos únicamente en proceso Main (Electron) sin hooks en el hilo de audio ni ASIO.',
@@ -13231,9 +13235,18 @@ export class AudioEngine {
           heapUsedBytes: number;
           heapTotalBytes: number;
           externalBytes: number;
+          arrayBuffersBytes?: number;
           gcEvents: number;
           gcTotalMs: number;
         };
+        electronProcesses?: Array<{
+          pid: number;
+          type: string;
+          serviceName: string | null;
+          workingSetSizeKb: number | null;
+          privateBytes: number | null;
+          sharedBytes: number | null;
+        }>;
       } | null;
       if (snap) {
         worker = snap.worker ?? null;
@@ -13249,11 +13262,13 @@ export class AudioEngine {
             userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
           };
         }
+        memory.electronProcesses = snap.electronProcesses ?? [];
         if (snap.mainMemory) {
           memory.mainRssBytes = snap.mainMemory.rssBytes;
           memory.mainHeapUsedBytes = snap.mainMemory.heapUsedBytes;
           memory.mainHeapTotalBytes = snap.mainMemory.heapTotalBytes;
           memory.mainExternalBytes = snap.mainMemory.externalBytes;
+          memory.mainArrayBuffersBytes = snap.mainMemory.arrayBuffersBytes ?? null;
           memory.mainGcEvents = snap.mainMemory.gcEvents;
           memory.mainGcTotalMs = snap.mainMemory.gcTotalMs;
         }
@@ -13261,6 +13276,8 @@ export class AudioEngine {
           memory.workerRssBytes = worker.workerMemory.rssBytes;
           memory.workerHeapUsedBytes = worker.workerMemory.heapUsedBytes;
           memory.workerHeapTotalBytes = worker.workerMemory.heapTotalBytes;
+          memory.workerExternalBytes = worker.workerMemory.externalBytes ?? null;
+          memory.workerArrayBuffersBytes = worker.workerMemory.arrayBuffersBytes ?? null;
         }
       }
     } else {
