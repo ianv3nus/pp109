@@ -915,12 +915,15 @@ export const App: React.FC = () => {
 
   const handleOpenLocalProject = useCallback(
     async (projectId: string, backupId?: string) => {
-      const rec = await getLocalProjectRecord(projectId);
+      const [rec, summary] = await Promise.all([
+        getLocalProjectRecord(projectId, backupId),
+        getLocalProjectSummary(projectId),
+      ]);
       if (!rec) {
         throw new Error('No se encontró el proyecto en almacenamiento local.');
       }
       const targetBundle = backupId
-        ? rec.backups.find((b) => b.entry.id === backupId)?.bundle ?? rec.bundle
+        ? rec.backups[0]?.bundle ?? rec.bundle
         : rec.bundle;
       await engine.ensureAudioInputDevices().catch(() => {});
       const { inspection, trackBuffers } = parsePortableProjectBundle(
