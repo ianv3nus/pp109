@@ -2274,13 +2274,6 @@ export class AudioEngine {
       metersToSampleIndex(endMeters, sampleRate, speed)
     );
     if (endSample <= startSample) return;
-    this.postWorkletMessage({
-      type: 'eraseTrackRange',
-      trackIndex,
-      startSample,
-      endSample,
-      residualAttenuation: 0,
-    });
     const binaryChunks = this.extractBinaryChunksForWorklet(
       [trackIndex],
       this.tape,
@@ -2294,10 +2287,8 @@ export class AudioEngine {
       recordedTrackCount: this.cassette.recordedTrackCount ?? this.hardwareConfig.controls.trackCount,
       binaryChunks,
       replaceExisting: false,
-    });
-    this.postWorkletMessage({
-      type: 'setPrintedTapeRanges',
-      ranges: printedSync.ranges,
+      replaceRange: { trackIndex, startSample, endSample },
+      printedRanges: printedSync.ranges,
     });
   }
 
