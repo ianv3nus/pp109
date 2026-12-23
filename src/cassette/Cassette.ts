@@ -246,6 +246,25 @@ export class SparseTapeMedium {
     return false;
   }
 
+  public hasPrintedRangeInSampleWindow(startSample: number, endSample: number): boolean {
+    const start = Math.max(0, Math.floor(startSample));
+    const end = Math.min(this.totalSamplesPerTrack, Math.ceil(endSample));
+    if (end <= start) return false;
+    for (let track = 0; track < this.printedRanges.length; track++) {
+      const ranges = this.printedRanges[track];
+      let low = 0;
+      let high = ranges.length - 1;
+      while (low <= high) {
+        const mid = (low + high) >>> 1;
+        const range = ranges[mid];
+        if (range.end <= start) low = mid + 1;
+        else if (range.start >= end) high = mid - 1;
+        else return true;
+      }
+    }
+    return false;
+  }
+
   public isSamplePrinted(trackIndex: number, sampleIndex: number): boolean {
     if (trackIndex < 0 || trackIndex >= this.printedRanges.length || sampleIndex < 0) return false;
     const ranges = this.printedRanges[trackIndex];
