@@ -886,7 +886,7 @@ jobs:
 
       - name: Smoke-test actual NSIS installation and extracted runtime files
         run: |
-          $installer = Join-Path $PWD 'release\\TEAC144_SETUP.exe'
+          $installer = Join-Path $PWD 'release\TEAC144_SETUP.exe'
           $installRoot = Join-Path $env:RUNNER_TEMP ('teac144-install-smoke-' + [guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $installRoot -Force | Out-Null
 
@@ -899,9 +899,9 @@ jobs:
 
           $requiredFiles = @(
             (Join-Path $installRoot 'TEAC144.exe'),
-            (Join-Path $installRoot 'resources\\app.asar'),
-            (Join-Path $installRoot 'resources\\asio\\teac144_asio.node'),
-            (Join-Path $installRoot 'resources\\app.asar.unpacked\\desktop\\dist\\asioDspWorker.cjs')
+            (Join-Path $installRoot 'resources\app.asar'),
+            (Join-Path $installRoot 'resources\asio\teac144_asio.node'),
+            (Join-Path $installRoot 'resources\app.asar.unpacked\desktop\dist\asioDspWorker.cjs')
           )
           foreach ($file in $requiredFiles) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
@@ -917,7 +917,7 @@ jobs:
             Write-Host "OK extraído: $file"
           }
 
-          $installedAddon = Join-Path $installRoot 'resources\\asio\\teac144_asio.node'
+          $installedAddon = Join-Path $installRoot 'resources\asio\teac144_asio.node'
           $installedHash = (Get-FileHash -LiteralPath $installedAddon -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($installedHash -ne $env:ADDON_SHA256.ToLowerInvariant()) {
             Write-Error "El addon instalado no coincide con el compilado: $installedHash != $($env:ADDON_SHA256)"
@@ -925,16 +925,7 @@ jobs:
           }
 
           $uninstaller = Get-ChildItem -LiteralPath $installRoot -File |
-            Where-Object { $_.Name -match '^(Uninstall.*|unins.*)\\.exe        uses: actions/upload-artifact@v4
-        with:
-          name: teac144-autonomo-windows-x64-installers
-          if-no-files-found: error
-          path: |
-            release/TEAC144_SETUP.exe
-            release/TEAC144_PORTABLE.exe
-            release/SHA256SUMS.txt
-            release/installer-verify-report.json
- } |
+            Where-Object { $_.Name -match '^(Uninstall.*|unins.*)\.exe$' } |
             Select-Object -First 1
           if (-not $uninstaller) {
             Write-Error "No se encontró el desinstalador NSIS dentro de $installRoot."
@@ -946,6 +937,7 @@ jobs:
             exit $remove.ExitCode
           }
           Write-Host "OK: instalación real, extracción de archivos, SHA-256 del addon y desinstalación silenciosa verificadas."
+
       - name: Upload Windows x64 installers artifact
         uses: actions/upload-artifact@v4
         with:
