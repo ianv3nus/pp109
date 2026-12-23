@@ -176,6 +176,7 @@ describe('TEAC 144 print pipeline', () => {
       }]);
       await internals.pendingTeac144Prints;
 
+      expect(engine.getTeac144PrintStatus()).toEqual({ pending: false, error: null });
       expect(engine.getSnapshot().session.tracks[0].recordings[0].printVersion).toBe(1);
       expect(tape.isSamplePrinted(0, 0)).toBe(true);
       expect(engine.getTapeEditHistoryStatus().canUndo).toBe(true);
