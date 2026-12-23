@@ -20,6 +20,7 @@ const REQUIRED_EXPORTS = [
   'getCapabilities',
   'getStatus',
   'waitForCaptureBlock',
+  'waitForCaptureBlockAsync',
   'consumeResetRequested',
   'refreshLatenciesIfNeeded',
   'armLoopbackProbe',
