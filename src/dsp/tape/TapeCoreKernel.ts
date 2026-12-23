@@ -3839,6 +3839,9 @@ export class Tascam244DspKernel {
     const activeNomSpeed = this.transport.getActiveNominalSpeedMetersPerSec();
     const maxBlockTravelMeters = count * dtPerSample * activeNomSpeed * 2.5;
     const blockStartPos = this.transport.getPositionMeters();
+    const blockStartSample = Math.floor((blockStartPos * this.sampleRate) / Math.max(1e-9, effectiveReadSpeed));
+    const blockEndSample = Math.ceil(((blockStartPos + maxBlockTravelMeters) * this.sampleRate) / Math.max(1e-9, effectiveReadSpeed));
+    const printedRangeIntersectsBlock = this.isTeac144 && this.tape.hasPrintedRangeInSampleWindow(blockStartSample, blockEndSample);
     const useBlockPlayFastPath =
       count > 0 &&
       !isFostex &&
@@ -3847,7 +3850,7 @@ export class Tascam244DspKernel {
       !hasDefects &&
       this.loopCrossfadeRemaining === 0 &&
       !this.offlineTapeReadMuted &&
-      !this.tape.hasPrintedRanges() &&
+      !printedRangeIntersectsBlock &&
       !hasAnyTapePlaybackInserts &&
       !hasAnySourceSends &&
       nrOverride === 'machine-default' &&
