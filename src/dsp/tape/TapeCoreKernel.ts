@@ -3718,10 +3718,9 @@ export class Tascam244DspKernel {
         previewTapeStages[t].setTapeSpeedRatio(activeSpeedRatio);
       }
     }
-    // Playback speed follows the physical transport velocity (pitch + wow/flutter),
-    // while record-side magnetic imprint remains tied to the nominal speed above.
+    // Reproduction response follows the actual tape velocity. This does not
+    // re-run or alter the record-side magnetic imprint already stored in samples.
     const initialPlaybackSpeedRatio =
-      (preSnap.state === 'PLAY' || preSnap.state === 'RECORD') &&
       Math.abs(preSnap.linearVelocityMetersPerSec) > 1e-4
         ? Math.abs(preSnap.linearVelocityMetersPerSec) / nominalSpeed
         : activeSpeedRatio;
@@ -4021,6 +4020,11 @@ export class Tascam244DspKernel {
           dspForensicCounters.tapeStageBlockCalls += 1;
           if (trackAllZero) dspForensicCounters.tapeStageZeroTrackBlockCalls += 1;
         }
+        tapeStages[ch].setPlaybackSpeedRatio(
+          Math.abs(velBuf[count - 1]) > 1e-4
+            ? Math.abs(velBuf[count - 1]) / nominalSpeed
+            : activeSpeedRatio
+        );
         tapeStages[ch].processPlaybackBlockInPlace(buf, count, 0, trackAllZero);
         if (dolbyDecs) {
           if (fOn) {
@@ -4461,6 +4465,11 @@ export class Tascam244DspKernel {
               ? headStages[ch].processPlaybackSample(this.crosstalkBuf[ch])
               : this.crosstalkBuf[ch];
             if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
+            tapeStages[ch].setPlaybackSpeedRatio(
+              Math.abs(snap.linearVelocityMetersPerSec) > 1e-4
+                ? Math.abs(snap.linearVelocityMetersPerSec) / nominalSpeed
+                : activeSpeedRatio
+            );
             const tapeAmpOut = tapeStages[ch].processPlaybackSample(headOut, true);
             const dbxActiveTrack =
               ch === 0
