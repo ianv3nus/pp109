@@ -20,7 +20,8 @@ export class MagneticTapeStage {
   private readonly noiseScale: number;
   private readonly hysteresisMemory: number;
   private readonly imModulationDepth: number;
-  private tapeSpeedRatio = 1.0;
+  private tapeSpeedRatio = 1.0; // nominal record-side speed ratio
+  private playbackSpeedRatio = 1.0; // actual repro speed, including varispeed
   private deckEqMicroseconds: 70 | 120 | null = null;
   private calibrationTrimDb = 0;
 
@@ -118,6 +119,40 @@ export class MagneticTapeStage {
     return this.tapeSpeedRatio;
   }
 
+  /**
+   * Updates only playback-side speed response. Record-side saturation, bias and
+   * SOL drive remain tied to the nominal speed at which the tape was recorded.
+   */
+  public setPlaybackSpeedRatio(ratio: number): void {
+    const clamped = Math.max(0.45, Math.min(1.5, Number.isFinite(ratio) ? ratio : 1));
+    if (Math.abs(clamped - this.playbackSpeedRatio) <= 1e-4) return;
+    this.playbackSpeedRatio = clamped;
+
+    const profile = TAPE_PROFILES[this.profileId] ?? TAPE_PROFILES['tdk-sa'];
+    const activeDeckEq = this.deckEqMicroseconds ?? 70;
+    const eqMismatchDb =
+      activeDeckEq === profile.tapeEqMicroseconds
+        ? 0
+        : activeDeckEq === 70
+        ? -1.4
+        : 1.4;
+    // Slower oxide velocity reduces reproduced HF headroom; faster playback
+    // changes the recorded wavelength but does not re-run record saturation.
+    const speedContourDb =
+      clamped < 0.75 ? -2.8 * (1 - clamped) * 2 : 0;
+    this.contourFilter.setParameters(
+      'highshelf',
+      3800,
+      0.707,
+      profile.hfContourDb.value + eqMismatchDb + speedContourDb,
+      false
+    );
+
+    const speedNoiseMultiplier = clamped < 0.75 ? 1.12 : 1.0;
+    this.baseNoiseAmp = profile.noiseFloorInternal.value * this.noiseScale * speedNoiseMultiplier;
+    this.modNoiseAmp = profile.modulationNoiseCoeff.value * this.noiseScale * speedNoiseMultiplier;
+  }
+
   public setTapeAgingRetentionFactor(factor: number): void {
     const clamped = Math.max(0.25, Math.min(1.0, Number.isFinite(factor) ? factor : 1.0));
     if (Math.abs(clamped - this.coercivityRetention) > 1e-4) {
@@ -140,9 +175,9 @@ export class MagneticTapeStage {
         ? -1.4
         : 1.4;
     // APPROXIMATION: at half speed (1-7/8 ips = 0.5x), slower oxide velocity lowers HF headroom and adds ~2.8 dB HF rolloff contour
-    const speedContourDb = this.tapeSpeedRatio < 0.75 ? -2.8 * (1 - this.tapeSpeedRatio) * 2 : 0;
+    const speedContourDb = this.playbackSpeedRatio < 0.75 ? -2.8 * (1 - this.playbackSpeedRatio) * 2 : 0;
     const speedSolMultiplier = this.tapeSpeedRatio < 0.75 ? 1.25 : 1.0;
-    const speedNoiseMultiplier = this.tapeSpeedRatio < 0.75 ? 1.12 : 1.0;
+    const speedNoiseMultiplier = this.playbackSpeedRatio < 0.75 ? 1.12 : 1.0;
 
     this.biasTiltFilter.setParameters('highshelf', 5500, 0.707, biasHfDb, immediate);
     this.contourFilter.setParameters(
