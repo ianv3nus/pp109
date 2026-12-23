@@ -6,6 +6,7 @@ on:
       - fix/asio-auxiliary-backpressure
     paths:
       - "desktop/main.ts"
+      - "desktop/scripts/verify-desktop.mjs"
       - ".github/workflows/build-memory-diagnostic.yml"
   pull_request:
     branches:
