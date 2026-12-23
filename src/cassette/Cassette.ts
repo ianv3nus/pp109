@@ -742,7 +742,14 @@ export class SparseTapeMedium {
   }
 
   public writeSample(trackIndex: number, sampleIndex: number, value: number): void {
-    if (this.isSamplePrinted(trackIndex, sampleIndex)) this.markSampleUnprinted(trackIndex, sampleIndex);
+    const overrides = this.unprintedOverrides[trackIndex];
+    const lastOverride = overrides?.[overrides.length - 1];
+    if (lastOverride && sampleIndex === lastOverride.end) {
+      // Sequential punch-in samples extend the existing override without a range search.
+      lastOverride.end++;
+    } else if (this.isSamplePrinted(trackIndex, sampleIndex)) {
+      this.markSampleUnprinted(trackIndex, sampleIndex);
+    }
     if (
       trackIndex < 0 ||
       trackIndex >= this.trackCount ||
