@@ -542,6 +542,30 @@ function registerIpcHandlers(): void {
         };
     const comm = worker ? { ...worker.comm, ...ipc } : { ...createEmptyCommCounters(), ...ipc };
     const mem = process.memoryUsage();
+    const rendererMemory = mainWindow && !mainWindow.isDestroyed()
+      ? await mainWindow.webContents.getProcessMemoryInfo().catch(() => null)
+      : null;
+    const rendererJsMemory = mainWindow && !mainWindow.isDestroyed()
+      ? await mainWindow.webContents.executeJavaScript(`
+          (() => {
+            const m = performance && 'memory' in performance ? performance.memory : null;
+            return m ? {
+              usedJsHeapSizeBytes: m.usedJSHeapSize ?? null,
+              totalJsHeapSizeBytes: m.totalJSHeapSize ?? null,
+              jsHeapSizeLimitBytes: m.jsHeapSizeLimit ?? null,
+            } : null;
+          })()
+        `, true).catch(() => null)
+      : null;
+    const processMemory = app.getAppMetrics().map((metric) => ({
+      pid: metric.pid,
+      type: metric.type,
+      serviceName: metric.serviceName ?? null,
+      workingSetSizeKb: metric.memory?.workingSetSize ?? null,
+      peakWorkingSetSizeKb: metric.memory?.peakWorkingSetSize ?? null,
+      privateBytesKb: metric.memory?.privateBytes ?? null,
+      sharedBytesKb: metric.memory?.sharedBytes ?? null,
+    }));
     return {
       worker,
       asioNative,
@@ -566,13 +590,14 @@ function registerIpcHandlers(): void {
         gcEvents: mainGcEvents,
         gcTotalMs: mainGcTotalMs,
       },
-      electronProcesses: app.getAppMetrics().map((metric) => ({
-        pid: metric.pid,
-        type: metric.type,
-        serviceName: metric.serviceName ?? null,
-        workingSetSizeKb: metric.memory?.workingSetSize ?? null,
-        privateBytes: metric.memory?.privateBytes ?? null,
-      })),
+      rendererMemory: rendererMemory ? {
+        workingSetSizeKb: rendererMemory.workingSetSize ?? null,
+        peakWorkingSetSizeKb: rendererMemory.peakWorkingSetSize ?? null,
+        privateBytesKb: rendererMemory.privateBytes ?? null,
+        sharedBytesKb: rendererMemory.sharedBytes ?? null,
+      } : null,
+      rendererJsMemory,
+      electronProcesses: processMemory,
     };
   });
   ipcMain.handle(
