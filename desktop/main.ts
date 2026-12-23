@@ -875,6 +875,50 @@ if (!gotSingleInstanceLock) {
     });
     createMainWindow();
 
+    // Low-overhead startup memory census. This records actual Electron process
+    // working sets/private bytes after Chromium has initialized, without touching
+    // the audio graph, ASIO backend, or DSP buffers.
+    const startupMemoryTimers = [3000, 15000, 60000].map((delayMs) => {
+      const timer = setTimeout(() => {
+        try {
+          const metrics = app.getAppMetrics().map((metric) => ({
+            pid: metric.pid,
+            type: metric.type,
+            serviceName: metric.serviceName ?? null,
+            workingSetMb: metric.memory?.workingSetSize != null
+              ? Number((metric.memory.workingSetSize / 1024).toFixed(1))
+              : null,
+            privateMb: metric.memory?.privateBytes != null
+              ? Number((metric.memory.privateBytes / 1024).toFixed(1))
+              : null,
+            sharedMb: metric.memory?.sharedBytes != null
+              ? Number((metric.memory.sharedBytes / 1024).toFixed(1))
+              : null,
+          }));
+          const main = process.memoryUsage();
+          getStartupDiagLogger().log('INFO', 'startup-memory', 'Electron process memory census', {
+            elapsedMs: delayMs,
+            mainPid: process.pid,
+            mainRssMb: Number((main.rss / 1048576).toFixed(1)),
+            mainHeapUsedMb: Number((main.heapUsed / 1048576).toFixed(1)),
+            mainExternalMb: Number((main.external / 1048576).toFixed(1)),
+            processCount: metrics.length,
+            totalWorkingSetMb: Number(metrics.reduce((sum, item) => sum + (item.workingSetMb ?? 0), 0).toFixed(1)),
+            totalPrivateMb: Number(metrics.reduce((sum, item) => sum + (item.privateMb ?? 0), 0).toFixed(1)),
+            processes: metrics,
+          });
+        } catch (error) {
+          getStartupDiagLogger().log('WARN', 'startup-memory', 'Memory census failed', {
+            elapsedMs: delayMs,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }, delayMs);
+      timer.unref?.();
+      return timer;
+    });
+    app.once('before-quit', () => startupMemoryTimers.forEach((timer) => clearTimeout(timer)));
+
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         createMainWindow();
