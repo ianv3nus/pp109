@@ -243,7 +243,7 @@ jobs:
           }
           $testSource = Join-Path $PWD 'native\asio\tests\rt_pipeline_test.cpp'
           $testExe = Join-Path $env:RUNNER_TEMP 'teac144-asio-rt-pipeline-test.exe'
-          $compileAndRun = 'call "{0}" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /std:c++20 /EHsc /O2 /I"{1}" "{2}" /Fe:"{3}" && "{3}"' -f $vsDevCmd, (Join-Path $PWD 'native\asio\src'), $testSource, $testExe
+          $compileAndRun = 'call "{0}" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /std:c++20 /EHsc /O2 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /I"{1}" "{2}" /Fe:"{3}" && "{3}"' -f $vsDevCmd, (Join-Path $PWD 'native\asio\src'), $testSource, $testExe
           & cmd.exe /d /s /c $compileAndRun
           if ($LASTEXITCODE -ne 0) {
             Write-Error "Los tests nativos de realtime pipeline fallaron (exit $LASTEXITCODE)."
