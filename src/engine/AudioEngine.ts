@@ -2827,7 +2827,10 @@ export class AudioEngine {
   }
 
   public async syncWorkletTapeToMain(full = false, timeoutMs = 400): Promise<boolean> {
-    if ((!this.workletNode || this.audioBackend !== 'audioworklet') && !this.nativeAudioEngaged) return true;
+    if ((!this.workletNode || this.audioBackend !== 'audioworklet') && !this.nativeAudioEngaged) {
+      this.workletMayHavePendingTapeSync = false;
+      return true;
+    }
     const syncDeck = async (deck: 'primary' | 'secondary'): Promise<boolean> => {
       const attempt = async (retryUnacked: boolean): Promise<boolean> => {
         const requestId = `sync-${deck}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
