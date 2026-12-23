@@ -562,9 +562,18 @@ function registerIpcHandlers(): void {
         heapUsedBytes: mem.heapUsed,
         heapTotalBytes: mem.heapTotal,
         externalBytes: mem.external,
+        arrayBuffersBytes: mem.arrayBuffers,
         gcEvents: mainGcEvents,
         gcTotalMs: mainGcTotalMs,
       },
+      electronProcesses: app.getAppMetrics().map((metric) => ({
+        pid: metric.pid,
+        type: metric.type,
+        serviceName: metric.serviceName ?? null,
+        workingSetSizeKb: metric.memory?.workingSetSize ?? null,
+        privateBytes: metric.memory?.privateBytes ?? null,
+        sharedBytes: metric.memory?.sharedBytes ?? null,
+      })),
     };
   });
   ipcMain.handle(
