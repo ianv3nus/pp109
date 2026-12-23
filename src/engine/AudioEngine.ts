@@ -20248,6 +20248,9 @@ export class AudioEngine {
   }): void {
     const bytes = entry.beforePcm.byteLength + entry.afterPcm.byteLength;
     if (bytes > AudioEngine.MAX_TAPE_EDIT_HISTORY_BYTES) return;
+    for (const redoEntry of this.tapeEditRedoStack) {
+      this.tapeEditHistoryBytes -= redoEntry.beforePcm.byteLength + redoEntry.afterPcm.byteLength;
+    }
     this.tapeEditRedoStack.length = 0;
     while (
       this.tapeEditUndoStack.length > 0 &&
@@ -20271,6 +20274,7 @@ export class AudioEngine {
 
   public async undoTapeEdit(): Promise<boolean> {
     if (this.isActivelyRecordingNow()) return false;
+    this.stop();
     await this.pendingTeac144Prints;
     const entry = this.tapeEditUndoStack.pop();
     if (!entry) return false;
@@ -20286,6 +20290,7 @@ export class AudioEngine {
 
   public async redoTapeEdit(): Promise<boolean> {
     if (this.isActivelyRecordingNow()) return false;
+    this.stop();
     await this.pendingTeac144Prints;
     const entry = this.tapeEditRedoStack.pop();
     if (!entry) return false;
