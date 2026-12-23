@@ -449,8 +449,8 @@ describe('Optimización 10 — Autosave incremental, caché PCM y concurrencia s
       const savedProject = await getLocalProjectRecord('proj-teac-60s-channel-handoff');
       expect(savedProject).not.toBeNull();
       expect(savedProject?.bundle).toBeDefined();
-      expect(typeof savedProject?.bundle.audioWavBase64).toBe('string');
-      expect(savedProject?.bundle.audioWavBase64.length).toBeGreaterThan(0);
+      expect(typeof savedProject?.bundle.audioWavBase64['Audio/Track_01.wav']).toBe('string');
+      expect(savedProject?.bundle.audioWavBase64['Audio/Track_01.wav'].length).toBeGreaterThan(0);
       expect(savedProject?.backups).toHaveLength(0);
 
       // Simula el paso a la segunda pista inmediatamente después del guardado.
