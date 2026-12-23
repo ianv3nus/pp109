@@ -584,9 +584,9 @@ export const App: React.FC = () => {
             }
           }
 
-          const snap = engine.getSnapshot();
           const pcm = await engine.getTrackPcmBuffers();
           if (!isCurrentEpoch()) return;
+          const snap = engine.getSnapshot();
 
           const payload = {
             projectId: proj.projectId,
