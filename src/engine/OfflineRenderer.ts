@@ -177,10 +177,11 @@ export async function renderKernelOfflineAsync(
   const trackOutputs: [Float32Array, Float32Array, Float32Array, Float32Array] | undefined = req.captureTrackOutputs
     ? [new Float32Array(totalSamples), new Float32Array(totalSamples), new Float32Array(totalSamples), new Float32Array(totalSamples)]
     : undefined;
-  const { inScratch, outScratch, lineOutScratch } = createOfflineScratchBuffers(
+  const { inScratch, outScratch, lineOutScratch, trackOutScratch } = createOfflineScratchBuffers(
     channelCount,
     blockSize,
-    req.useLineOut
+    req.useLineOut,
+    Boolean(req.captureTrackOutputs)
   );
 
   let cursor = 0;
@@ -200,7 +201,9 @@ export async function renderKernelOfflineAsync(
       outScratch,
       lineOutScratch,
       left,
-      right
+      right,
+      trackOutScratch,
+      trackOutputs
     );
     cursor += chunk;
     blocksSinceYield++;
@@ -221,5 +224,6 @@ export async function renderKernelOfflineAsync(
     left,
     right,
     sampleRate: kernel.sampleRate,
+    ...(trackOutputs ? { trackOutputs } : {}),
   };
 }
