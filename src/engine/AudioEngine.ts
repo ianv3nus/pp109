@@ -2236,7 +2236,8 @@ export class AudioEngine {
   private extractBinaryChunksForWorklet(
     trackIndices?: readonly number[],
     sourceTape: SparseTapeMedium = this.tape,
-    deck: 'primary' | 'secondary' = 'primary'
+    deck: 'primary' | 'secondary' = 'primary',
+    sampleRange?: { startSample: number; endSample: number }
   ): WorkletTapeChunk[] {
     const out: WorkletTapeChunk[] = [];
     const tracks = trackIndices ?? (deck === 'secondary' ? [0, 1] : [0, 1, 2, 3]);
@@ -2247,12 +2248,59 @@ export class AudioEngine {
         const start = chunkId * TAPE_CHUNK_SAMPLES;
         const len = Math.min(TAPE_CHUNK_SAMPLES, sourceTape.totalSamplesPerTrack - start);
         if (len <= 0) continue;
+        if (sampleRange && (start >= sampleRange.endSample || start + len <= sampleRange.startSample)) continue;
         const data = new Float32Array(len);
         sourceTape.readBlock(t, start, data, len);
         out.push({ trackIndex: t, chunkId, data, deck });
       }
     }
     return out;
+  }
+
+  private pushTeac144RegionToWorklet(
+    trackIndex: 0 | 1 | 2 | 3,
+    startMeters: number,
+    endMeters: number
+  ): void {
+    if (
+      this.hardwareConfig.identity.machineId !== 'teac-144' ||
+      ((!this.workletNode || this.audioBackend !== 'audioworklet') && !this.nativeAudioEngaged)
+    ) return;
+    const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+    const speed = this.cassette.recordedSpeedMetersPerSec ??
+      this.hardwareConfig.cassette.defaultFormatSpec.nominalSpeedMetersPerSec;
+    const startSample = metersToSampleIndex(startMeters, sampleRate, speed);
+    const endSample = Math.min(
+      this.tape.totalSamplesPerTrack,
+      metersToSampleIndex(endMeters, sampleRate, speed)
+    );
+    if (endSample <= startSample) return;
+    const printedSync = this.syncTeac144PrintedRangesToTape();
+    this.postWorkletMessage({
+      type: 'eraseTrackRange',
+      trackIndex,
+      startSample,
+      endSample,
+      residualAttenuation: 0,
+    });
+    const binaryChunks = this.extractBinaryChunksForWorklet(
+      [trackIndex],
+      this.tape,
+      'primary',
+      { startSample, endSample }
+    );
+    this.postWorkletMessage({
+      type: 'loadTapeChunks',
+      totalLengthMeters: this.cassette.totalLengthMeters,
+      nominalSpeedMetersPerSec: speed,
+      recordedTrackCount: this.cassette.recordedTrackCount ?? this.hardwareConfig.controls.trackCount,
+      binaryChunks,
+      replaceExisting: false,
+    });
+    this.postWorkletMessage({
+      type: 'setPrintedTapeRanges',
+      ranges: printedSync.ranges,
+    });
   }
 
   private buildInitStateMessage(
@@ -20393,10 +20441,12 @@ export class AudioEngine {
         }
       }
       if (printedTracks.length === 0) return;
-      const uniqueTracks = [...new Set(printedTracks)] as Array<0 | 1 | 2 | 3>;
-      // Re-send the finalized track PCM and its print map together. This is a control-path
-      // operation after a take, never an audio-thread allocation or per-block transfer.
-      this.syncSessionToKernel(true, 'tracks', uniqueTracks);
+      const pushed = new Set<number>();
+      for (const job of jobs) {
+        if (!printedTracks.includes(job.trackIndex) || pushed.has(job.trackIndex)) continue;
+        pushed.add(job.trackIndex);
+        this.pushTeac144RegionToWorklet(job.trackIndex, job.startMeters, job.endMeters);
+      }
       this.persistCurrentWorkspaceToCase();
       this.recomputeTrackSignalActivity();
       this.notifyAllListeners();
