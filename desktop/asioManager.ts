@@ -534,7 +534,7 @@ export class DesktopAsioManager {
       deviceName: null,
       driverName: null,
       sampleRateHz: 48000,
-      bufferFrames: 128,
+      bufferFrames: 256,
       exclusiveMode: false,
       synchronizedAdcDacCallback: false,
       reportedInputLatencyMs: null,
@@ -892,8 +892,8 @@ export class DesktopAsioManager {
         return { ok: false, status, error };
       }
       if (res.ok) {
-        const activeSr = Number(res.status.sampleRateHz) || 48000;
-        const activeBuf = Number(res.status.bufferFrames) || 128;
+        const activeSr = Number(res.status.sampleRateHz) || 44100;
+        const activeBuf = Number(res.status.bufferFrames) || 256;
         this.logger.log('INFO', 'recover', 'ASIO device recovered', { activeSr, activeBuf });
         this.ensureWorker(activeSr, activeBuf);
         this.postWorker({ type: 'start' });
@@ -1012,7 +1012,7 @@ export class DesktopAsioManager {
         ok: false,
         captured: empty,
         sampleRateHz: req.sampleRateHz,
-        bufferFrames: Number(caps?.bufferFrames) || 128,
+        bufferFrames: Number(caps?.bufferFrames) || 256,
         backend: 'native-asio-bridge',
         driverName: String(caps?.driverName ?? ''),
         deviceName: String(caps?.deviceName ?? ''),
@@ -1106,7 +1106,7 @@ export class DesktopAsioManager {
   public getForensicAsioNativeSnapshot(): ForensicAsioNativeSnapshot {
     const limitations: string[] = [
       'RtMetrics no exporta p50 de onBufferSwitch (solo avg, p95, p99, max y jitter).',
-      'RtMetrics usa ventana móvil fija de 512 callbacks (~1.36 s @ 48 kHz / 128); p95/p99 reflejan los últimos 512 bloques mientras max es acumulado hasta reset.',
+      'RtMetrics usa ventana móvil fija de 512 callbacks (~2.97 s @ 44.1 kHz / 256); p95/p99 reflejan los últimos 512 bloques mientras max es acumulado hasta reset.',
     ];
     if (!this.addon) {
       limitations.push('Addon nativo ASIO no cargado en esta sesión.');
@@ -1141,8 +1141,8 @@ export class DesktopAsioManager {
       deviceState: String(base.state ?? 'unknown'),
       deviceName: typeof base.deviceName === 'string' ? base.deviceName : null,
       driverName: typeof base.driverName === 'string' ? base.driverName : null,
-      sampleRateHz: Number(base.sampleRateHz) || 48000,
-      bufferFrames: Number(base.bufferFrames) || 128,
+      sampleRateHz: Number(base.sampleRateHz) || 44100,
+      bufferFrames: Number(base.bufferFrames) || 256,
       callbackAvgUs: Number(base.callbackAvgUs) || 0,
       callbackP50Us: null,
       callbackP95Us: Number(base.callbackP95Us) || 0,
