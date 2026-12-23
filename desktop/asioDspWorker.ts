@@ -144,7 +144,6 @@ interface CoalescedSyncRequest {
   retryUnacked: boolean;
   requestIds: string[];
 }
-const MAX_COALESCED_REQ_IDS = 32;
 const pendingSyncRequests: {
   primary: CoalescedSyncRequest;
   secondary: CoalescedSyncRequest;
@@ -639,9 +638,6 @@ function enqueueCoalescedSyncRequest(msg: Extract<WorkletInboundMessage, { type:
   if (msg.full) slot.full = true;
   if (msg.retryUnacked) slot.retryUnacked = true;
   if (msg.requestId && !slot.requestIds.includes(msg.requestId)) {
-    if (slot.requestIds.length >= MAX_COALESCED_REQ_IDS) {
-      slot.requestIds.shift();
-    }
     slot.requestIds.push(msg.requestId);
   }
   if (!running && !shuttingDown) {
