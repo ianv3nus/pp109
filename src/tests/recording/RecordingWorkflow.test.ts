@@ -230,7 +230,7 @@ describe('Spec 20.B: Recording Modes, Overwrite, Punch-In, Bounce & External Mix
         trackIndex,
         startMeters: 0,
         endMeters,
-        generation: trackIndex === 2 ? 1 : 1,
+        generation: 1,
         recordingLevel: 0,
         dbxEnabled: false,
       });
