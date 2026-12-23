@@ -464,6 +464,8 @@ export const App: React.FC = () => {
     lastBackupStatusNote: null,
   }));
   const activeProjectRef = useRef(activeProject);
+  const [isSavingProject, setIsSavingProject] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   activeProjectRef.current = activeProject;
 
   useEffect(() => {
@@ -572,7 +574,10 @@ export const App: React.FC = () => {
       pickDirectoryIfUnlinked?: boolean;
       reason?: 'manual' | 'autosave' | 'lifecycle';
     }) => {
-      await autosaveCoordinator.requestSave(
+      setIsSavingProject(true);
+      setSaveError(null);
+      try {
+        await autosaveCoordinator.requestSave(
         async ({ capturedRevision, options: runOpts, incrementalCache, isCurrentEpoch }) => {
           const proj = activeProjectRef.current;
           let dirAdapter = projectDirectoryAdapterRef.current;
@@ -654,12 +659,18 @@ export const App: React.FC = () => {
           }
         },
         options,
-        () => engine.isTransportActiveOrRecording()
-      );
-      setActiveProject((prev) => {
+          () => engine.isTransportActiveOrRecording()
+        );
+        setActiveProject((prev) => {
         const coordinatorDirty = autosaveCoordinator.isDirty();
         return prev.dirty === coordinatorDirty ? prev : { ...prev, dirty: coordinatorDirty };
-      });
+        });
+      } catch (error) {
+        setSaveError(error instanceof Error ? error.message : 'No se pudo guardar el proyecto.');
+        throw error;
+      } finally {
+        setIsSavingProject(false);
+      }
     },
     [autosaveCoordinator, engine, refreshLocalProjects]
   );
@@ -3308,15 +3319,17 @@ export const App: React.FC = () => {
           <button
             type="button"
             data-testid="quick-save-project-btn"
-            onClick={() => void handleSaveCurrentProject({ createBackup: true })}
+            onClick={() => void handleSaveCurrentProject({ createBackup: true }).catch(() => {})}
+            disabled={isSavingProject}
             title={
-              activeProject.dirty
+              saveError ??
+              (activeProject.dirty
                 ? 'Hay cambios sin guardar en el proyecto actual'
-                : 'Proyecto guardado'
+                : 'Proyecto guardado')
             }
             className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Guardar{activeProject.dirty ? ' *' : ''}
+            {isSavingProject ? 'Guardando…' : `Guardar${activeProject.dirty ? ' *' : ''}`}
           </button>
           <button
             type="button"
