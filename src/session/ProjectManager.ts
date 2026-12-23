@@ -1615,29 +1615,30 @@ function openProjectsDb(): Promise<IDBDatabase> {
       // One-time v1 -> v2 migration: split the large embedded backup array out
       // of each project record so routine saves no longer rewrite old audio.
       if (event.oldVersion < 2 && event.oldVersion > 0) {
-        const legacyReq = tx!.objectStore(STORE_PROJECTS).getAll();
-        legacyReq.onsuccess = () => {
-          const legacyRecords = (legacyReq.result ?? []) as StoredLocalProjectRecord[];
-          for (const legacy of legacyRecords) {
-            const backups = Array.isArray(legacy.backups) ? legacy.backups : [];
-            for (const backup of backups) {
-              backupStore.put({
-                projectId: legacy.projectId,
-                backupId: backup.entry.id,
-                entry: backup.entry,
-                bundle: backup.bundle,
-              } satisfies StoredProjectBackup);
-            }
-            indexStore.put({
+        const legacyCursorReq = tx!.objectStore(STORE_PROJECTS).openCursor();
+        legacyCursorReq.onsuccess = () => {
+          const cursor = legacyCursorReq.result;
+          if (!cursor) return;
+          const legacy = cursor.value as StoredLocalProjectRecord;
+          const backups = Array.isArray(legacy.backups) ? legacy.backups : [];
+          for (const backup of backups) {
+            backupStore.put({
               projectId: legacy.projectId,
-              name: legacy.name,
-              machineId: legacy.machineId,
-              sampleRate: legacy.sampleRate,
-              updatedAtIso: legacy.updatedAtIso,
-              backups: backups.map(({ entry }) => ({ entry })),
-            } satisfies StoredLocalProjectSummary);
-            tx!.objectStore(STORE_PROJECTS).put({ ...legacy, backups: [] });
+              backupId: backup.entry.id,
+              entry: backup.entry,
+              bundle: backup.bundle,
+            } satisfies StoredProjectBackup);
           }
+          indexStore.put({
+            projectId: legacy.projectId,
+            name: legacy.name,
+            machineId: legacy.machineId,
+            sampleRate: legacy.sampleRate,
+            updatedAtIso: legacy.updatedAtIso,
+            backups: backups.map(({ entry }) => ({ entry })),
+          } satisfies StoredLocalProjectSummary);
+          cursor.update({ ...legacy, backups: [] });
+          cursor.continue();
         };
       }
     };
