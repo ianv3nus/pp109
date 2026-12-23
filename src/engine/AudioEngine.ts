@@ -20422,6 +20422,9 @@ export class AudioEngine {
   }
 
   public getTeac144PrintStatus(): { pending: boolean; error: string | null } {
+    if (this.hardwareConfig.identity.machineId !== 'teac-144') {
+      return { pending: false, error: null };
+    }
     return {
       pending: this.teac144PrintPendingCount > 0,
       error: this.teac144PrintError,
@@ -20445,7 +20448,6 @@ export class AudioEngine {
     this.teac144PrintPendingCount += jobs.length;
     this.notifyAllListeners();
     this.pendingTeac144Prints = this.pendingTeac144Prints.then(async () => {
-      let cancelled = false;
       let failed = false;
       try {
         if (
@@ -20454,23 +20456,19 @@ export class AudioEngine {
           this.session.id !== sessionId ||
           this.cassette.id !== cassetteId ||
           this.tape !== tapeRef
-        ) {
-          cancelled = true;
+        ) return;
+        const synchronized = await this.syncWorkletTapeToMain(false, 1500);
+        if (!synchronized) {
+          this.teac144PrintError = 'No se pudo sincronizar la cinta del motor de audio. La toma quedó sin impresión final y se reproducirá por la cadena legacy.';
           return;
         }
-        const synchronized = await this.syncWorkletTapeToMain(false, 1500);
         if (
-          !synchronized ||
           this.disposed ||
           this.hardwareConfig.identity.machineId !== 'teac-144' ||
           this.session.id !== sessionId ||
           this.cassette.id !== cassetteId ||
           this.tape !== tapeRef
-        ) {
-          cancelled = !synchronized ? false : true;
-          if (!synchronized) this.teac144PrintError = 'No se pudo sincronizar la cinta del motor de audio. La toma quedó sin impresión final y se reproducirá por la cadena legacy.';
-          return;
-        }
+        ) return;
         // Tape chunk synchronization writes full chunks; restore print metadata from the
         // post-overwrite session regions before rendering the new unprinted take.
         this.syncTeac144PrintedRangesToTape();
@@ -20534,7 +20532,7 @@ export class AudioEngine {
           : 'Falló la impresión final de cinta.';
       } finally {
         this.teac144PrintPendingCount = Math.max(0, this.teac144PrintPendingCount - jobs.length);
-        if (!cancelled) this.notifyAllListeners();
+        this.notifyAllListeners();
       }
     });
   }
