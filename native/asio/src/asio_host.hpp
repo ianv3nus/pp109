@@ -26,8 +26,8 @@ struct AsioCapabilities {
   std::string driverName;
   std::string deviceName;
   std::string deviceId;
-  std::uint32_t sampleRateHz = 48000;
-  std::uint32_t bufferFrames = 128;
+  std::uint32_t sampleRateHz = 44100;
+  std::uint32_t bufferFrames = 256;
   bool hasInputLatency = false;
   double reportedInputLatencyMs = 0.0;
   bool hasOutputLatency = false;
@@ -42,8 +42,8 @@ struct AsioCapabilities {
 
 struct AsioStartRequest {
   std::string deviceId;
-  std::uint32_t sampleRateHz = 48000;
-  std::uint32_t preferredBufferFrames = 128;
+  std::uint32_t sampleRateHz = 44100;
+  std::uint32_t preferredBufferFrames = 256;
   std::uint32_t requestedInputChannels = 6;
   std::uint32_t requestedOutputChannels = 2;
 };
@@ -55,8 +55,8 @@ struct AsioStatusSnapshot {
   std::string deviceId;
   std::string deviceName;
   std::string driverName;
-  std::uint32_t sampleRateHz = 48000;
-  std::uint32_t bufferFrames = 128;
+  std::uint32_t sampleRateHz = 44100;
+  std::uint32_t bufferFrames = 256;
   bool hasInputLatency = false;
   double reportedInputLatencyMs = 0.0;
   bool hasOutputLatency = false;
