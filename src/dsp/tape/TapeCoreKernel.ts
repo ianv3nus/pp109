@@ -3842,6 +3842,7 @@ export class Tascam244DspKernel {
       !hasDefects &&
       this.loopCrossfadeRemaining === 0 &&
       !this.offlineTapeReadMuted &&
+      !this.tape.hasPrintedRanges() &&
       !hasAnyTapePlaybackInserts &&
       !hasAnySourceSends &&
       nrOverride === 'machine-default' &&
@@ -4440,7 +4441,10 @@ export class Tascam244DspKernel {
             ? this.fostexTrackRecActive[ch]
             : isRecording && this.effectiveRecActive[ch];
           if (headMoving && !trackRecActive && tapeReadEnabled) {
-            const headOut = teac144PlaybackHeads
+            const sampleAlreadyPrinted = this.isTeac144 && this.tape.isSamplePrinted(ch, idx0);
+            const headOut = sampleAlreadyPrinted
+              ? this.crosstalkBuf[ch]
+              : teac144PlaybackHeads
               ? teac144PlaybackHeads[ch].processPlaybackSample(this.crosstalkBuf[ch])
               : tascam244PlaybackHeads
               ? tascam244PlaybackHeads[ch].processPlaybackSample(this.crosstalkBuf[ch])
@@ -4450,7 +4454,7 @@ export class Tascam244DspKernel {
               ? headStages[ch].processPlaybackSample(this.crosstalkBuf[ch])
               : this.crosstalkBuf[ch];
             if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
-            const tapeAmpOut = tapeStages[ch].processPlaybackSample(headOut, true);
+            const tapeAmpOut = sampleAlreadyPrinted ? headOut : tapeStages[ch].processPlaybackSample(headOut, true);
             const dbxActiveTrack =
               ch === 0
                 ? useDbxTrack0
@@ -4460,7 +4464,7 @@ export class Tascam244DspKernel {
                 ? useDbxTrack2
                 : useDbxTrack3;
             let decoded: number;
-            if (nrOverride === 'bypass') {
+            if (sampleAlreadyPrinted || nrOverride === 'bypass') {
               decoded = tapeAmpOut;
             } else if (nrOverride === 'dbx-type-ii') {
               decoded = this.dbxDecoders ? this.dbxDecoders[ch].processSample(tapeAmpOut) : tapeAmpOut;
