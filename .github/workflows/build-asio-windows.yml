@@ -20,6 +20,10 @@ on:
       - "electron-builder.yml"
       - ".github/workflows/build-asio-windows.yml"
 
+concurrency:
+  group: asio-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
