@@ -405,6 +405,24 @@ export class TransportEngine {
     this.zeroReferenceMeters = this.positionMeters;
   }
 
+  /**
+   * Positions an isolated offline playback transport one sample before the requested
+   * tape coordinate. This makes the first transport integration read the requested
+   * sample, including when the requested coordinate is the physical tape start.
+   */
+  public seekToMetersWithPreRoll(targetMeters: number, sampleRate: number): void {
+    const clamped = Math.max(0, Math.min(this.totalLengthMeters, Number.isFinite(targetMeters) ? targetMeters : 0));
+    const rate = Math.max(8000, Number.isFinite(sampleRate) ? sampleRate : 44100);
+    const oneSampleMeters = this.getActiveNominalSpeedMetersPerSec() / rate;
+    this.positionMeters = clamped - oneSampleMeters;
+    this.lastLoopWrapOutMeters = null;
+    this.linearVelocity = 0;
+    this.headEngagement = 0;
+    this.pendingPlayTarget = null;
+    this.brakeTarget = null;
+    this.state = 'STOP';
+  }
+
   public seekToMeters(targetMeters: number): void {
     const clamped = Math.max(0, Math.min(this.totalLengthMeters, Number.isFinite(targetMeters) ? targetMeters : 0));
     this.positionMeters = clamped;
