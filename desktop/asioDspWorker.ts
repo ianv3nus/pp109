@@ -430,21 +430,11 @@ function buildWorkerStats(): AsioWorkerStats {
 
 function readCaptureBlock(frames: number): boolean {
   const w = Atomics.load(ctrl, SAB_CTRL.CAPTURE_WRITE_IDX) >>> 0;
-  let r = Atomics.load(ctrl, SAB_CTRL.CAPTURE_READ_IDX) >>> 0;
-  let avail = (w - r) >>> 0;
+  const r = Atomics.load(ctrl, SAB_CTRL.CAPTURE_READ_IDX) >>> 0;
+  const avail = (w - r) >>> 0;
+  // Never discard captured input to hide DSP-worker lag. Preserve FIFO sample continuity;
+  // queue pressure is exposed by the existing overrun/deadline counters instead.
   if (avail < frames) return false;
-
-  // Guard against runaway latency buildup: if capture queue exceeds 3 blocks, drop oldest stale blocks.
-  const maxQueue = frames * 3;
-  if (avail > maxQueue) {
-    const dropBlocks = Math.floor((avail - frames) / frames);
-    const dropFrames = dropBlocks * frames;
-    r = (r + dropFrames) >>> 0;
-    Atomics.store(ctrl, SAB_CTRL.CAPTURE_READ_IDX, r | 0);
-    Atomics.add(ctrl, SAB_CTRL.CAPTURE_STALE_DROPS, dropBlocks);
-    avail = (w - r) >>> 0;
-    if (avail < frames) return false;
-  }
 
   const start = r & mask;
   const firstPart = Math.min(frames, cap - start);
