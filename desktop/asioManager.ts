@@ -1266,6 +1266,7 @@ export class DesktopAsioManager {
 
   public async dispose(): Promise<void> {
     this.stopMonitorTimer();
+    this.stopCaptureWakeLoop();
     // Do not race native disposal against an in-flight enumerate/start/stop/recover/control-panel
     // operation or a latency refresh. Native STA operations already have bounded timeouts.
     const shutdownDeadline = Date.now() + 32000;
