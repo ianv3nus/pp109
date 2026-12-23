@@ -15,7 +15,7 @@ import {
 import {
   isFileSystemDirectoryPickerSupported,
   type ProjectOpenInspection,
-  type StoredLocalProjectRecord,
+  type StoredLocalProjectSummary,
 } from '../../session/ProjectManager';
 
 export type ProjectDialogMode = 'new' | 'open';
@@ -40,7 +40,7 @@ interface ProjectManagerDialogProps {
   activeSampleRate: SessionSampleRate;
   hardwareConfig: PortastudioHardwareConfig;
   isTransportBusy: boolean;
-  localProjects: StoredLocalProjectRecord[];
+  localProjects: StoredLocalProjectSummary[];
   lastInspectionReport: ProjectOpenInspection | null;
   onClose: () => void;
   onRefreshLocalProjects: () => Promise<void> | void;
