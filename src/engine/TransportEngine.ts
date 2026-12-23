@@ -337,7 +337,10 @@ export class TransportEngine {
 
   public setPitch(pitchFraction: number): void {
     const limit = this.transportConfig.pitchRangeFraction.value;
-    this.pitchFraction = Math.max(-limit, Math.min(limit, pitchFraction));
+    const requested = Number.isFinite(pitchFraction) ? pitchFraction : 0;
+    this.pitchFraction = requested === 0
+      ? 0
+      : Math.max(-limit, Math.min(limit, requested));
   }
 
   public setMediumWowFlutterPercent(additionalPercent: number): void {
@@ -430,6 +433,9 @@ export class TransportEngine {
   private computeTargetPlayVelocity(): number {
     const nominalV = this.getActiveNominalSpeedMetersPerSec();
     const effectivePitch = !this.hasPitchEnableSwitch || this.pitchEnabled ? this.pitchFraction : 0;
+    // Zero pitch is the native transport speed, not an active pitch transform.
+    // Return the nominal value directly so the neutral setting is exact.
+    if (effectivePitch === 0) return nominalV;
     return nominalV * (1 + effectivePitch);
   }
 
