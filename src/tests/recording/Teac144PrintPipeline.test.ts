@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createCassetteState, SparseTapeMedium } from '../../cassette/Cassette';
 import { Tascam244DspKernel } from '../../dsp/tape/TapeCoreKernel';
+import { AudioEngine } from '../../engine/AudioEngine';
 import { renderKernelOffline } from '../../engine/OfflineRenderer';
 import { RecordingEngine } from '../../engine/RecordingEngine';
 import { TransportEngine } from '../../engine/TransportEngine';
@@ -71,6 +72,44 @@ describe('TEAC 144 print pipeline', () => {
     });
     expect(region.printVersion).toBe(1);
     expect(session.tracks[0].recordings[0].printVersion).toBe(1);
+  });
+
+  it('renders and writes a TEAC 144 final print through the production AudioEngine path', () => {
+    const sampleRate = 44100;
+    const engine = new AudioEngine(undefined, {
+      machineId: 'teac-144',
+      sampleRate,
+    });
+    try {
+      const tape = engine.getTapeMedium();
+      const speed = engine.getHardwareConfig().cassette.defaultFormatSpec.nominalSpeedMetersPerSec;
+      const source = makeTone(sampleRate, 4096, 997);
+      tape.writeBlock(0, 0, source);
+      const endMeters = (source.length / sampleRate) * speed;
+      const printRegion = (
+        engine as unknown as {
+          printTeac144RecordedRegion: (
+            trackIndex: 0,
+            startMeters: number,
+            endMeters: number,
+            nrMode: 'dolby-b' | 'off'
+          ) => boolean;
+        }
+      ).printTeac144RecordedRegion.bind(engine);
+
+      expect(printRegion(0, 0, endMeters, 'dolby-b')).toBe(true);
+      expect(tape.isSamplePrinted(0, 0)).toBe(true);
+      const printed = new Float32Array(source.length);
+      tape.readBlock(0, 0, printed, printed.length);
+      let difference = 0;
+      for (let i = 0; i < printed.length; i++) {
+        expect(Number.isFinite(printed[i])).toBe(true);
+        difference += Math.abs(printed[i] - source[i]);
+      }
+      expect(difference).toBeGreaterThan(0.01);
+    } finally {
+      engine.dispose();
+    }
   });
 
   it('bypasses playback head, tape stage and Dolby B for already printed samples', () => {
