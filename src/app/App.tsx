@@ -790,8 +790,8 @@ export const App: React.FC = () => {
 
   const handleSaveProjectCopy = useCallback(
     async (newName: string, useDirectory: boolean) => {
-      const snap = engine.getSnapshot();
       const pcm = await engine.getTrackPcmBuffers();
+      const snap = engine.getSnapshot();
       const basePayload = {
         name: newName,
         machineId: snap.machineProfile.machineId,
@@ -895,8 +895,8 @@ export const App: React.FC = () => {
 
   const handleExportPortableProject = useCallback(async () => {
     const proj = activeProjectRef.current;
-    const snap = engine.getSnapshot();
     const pcm = await engine.getTrackPcmBuffers();
+    const snap = engine.getSnapshot();
     const { manifest, wavFiles } = await buildProjectSaveArtifactsAsync({
       projectId: proj.projectId,
       name: proj.name,
