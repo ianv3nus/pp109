@@ -20327,6 +20327,9 @@ export class AudioEngine {
       ) return;
       const synchronized = await this.syncWorkletTapeToMain(false, 1500);
       if (!synchronized) return;
+      // Tape chunk synchronization writes full chunks; restore print metadata from the
+      // post-overwrite session regions before rendering the new unprinted take.
+      this.syncTeac144PrintedRangesToTape();
       const printedTracks: number[] = [];
       for (const job of jobs) {
         const region = this.session.tracks[job.trackIndex]?.recordings.find((r) => r.id === job.regionId);
@@ -20644,6 +20647,7 @@ export class AudioEngine {
       if (!tapeSynchronized) {
         return { ok: false, error: 'No se pudo sincronizar la cinta del motor de audio; el bounce no modificó la pista destino.' };
       }
+      this.syncTeac144PrintedRangesToTape();
     }
     const maxEndMeters = this.session.tracks.reduce(
       (acc, tr) => Math.max(acc, ...tr.recordings.map((r) => r.endPosition), 0),
