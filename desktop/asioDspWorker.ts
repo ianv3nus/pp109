@@ -964,35 +964,6 @@ port.on('message', (cmd: AsioWorkerCommand) => {
   }
 });
 
-function warmupDisposableCore(): void {
-  const frames = activeBlockFrames;
-  const dummyCore = new WorkletProcessorCore(
-    activeSampleRateHz,
-    () => {},
-    undefined,
-    'teac-144',
-    {
-      projectSampleRate: initData.projectSampleRate,
-      performanceProfile: 'balanced',
-    }
-  );
-  const warmInputs = Array.from({ length: inCh }, () => new Float32Array(frames));
-  const discardL = new Float32Array(frames);
-  const discardR = new Float32Array(frames);
-  for (let b = 0; b < 64; b++) {
-    for (let i = 0; i < frames; i++) {
-      warmInputs[0][i] = Math.sin((b * frames + i) * 0.11) * 0.25;
-    }
-    dummyCore.process(warmInputs, discardL, discardR, frames);
-  }
-  for (let ch = 0; ch < inCh; ch++) warmInputs[ch].fill(0);
-  dummyCore.handleMessage({ type: 'play' });
-  for (let b = 0; b < 256; b++) {
-    dummyCore.process(warmInputs, discardL, discardR, frames);
-  }
-  dummyCore.handleMessage({ type: 'stop' });
-  dummyCore.handleMessage({ type: 'dispose' });
-}
 
 if (nativeWaitError) {
   postEvent({
@@ -1002,9 +973,9 @@ if (nativeWaitError) {
       'waitForCaptureBlock() no está disponible en el worker ASIO; no se iniciará el bucle de procesamiento.',
   });
 } else {
-  // Warm up V8 JIT paths using a throwaway silent core before signaling ready.
-  // Leaves the real `core` instance completely untouched and writes zero audio to renderSab.
-  warmupDisposableCore();
+  // Do not construct a second throwaway DSP core during startup. The production core
+  // is already initialized above; duplicate warm-up doubled peak DSP allocations and
+  // ran hundreds of unnecessary blocks before the device became ready.
 }
 
 postEvent({ type: 'ready', nativeWaitAvailable, nativeWaitError });
