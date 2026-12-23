@@ -206,11 +206,22 @@ export interface ForensicMemorySnapshot {
   mainHeapUsedBytes: number | null;
   mainHeapTotalBytes: number | null;
   mainExternalBytes: number | null;
+  mainArrayBuffersBytes: number | null;
   mainGcEvents: number;
   mainGcTotalMs: number;
   workerRssBytes: number | null;
   workerHeapUsedBytes: number | null;
   workerHeapTotalBytes: number | null;
+  workerExternalBytes: number | null;
+  workerArrayBuffersBytes: number | null;
+  electronProcesses?: Array<{
+    pid: number;
+    type: string;
+    serviceName: string | null;
+    workingSetSizeKb: number | null;
+    privateBytes: number | null;
+    sharedBytes: number | null;
+  }>;
   rendererHeapUsedBytes: number | null;
   rendererHeapTotalBytes: number | null;
   note: string;
@@ -257,6 +268,8 @@ export interface ForensicWorkerSnapshot {
     rssBytes: number;
     heapUsedBytes: number;
     heapTotalBytes: number;
+    externalBytes?: number;
+    arrayBuffersBytes?: number;
   } | null;
 }
 
