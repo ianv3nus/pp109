@@ -89,9 +89,9 @@ async function verifyAsioWorkerLifecycle() {
       worker.off('error', onError);
     };
     const onMessage = (message) => {
-      if (message?.type === 'error') {
+      if (message?.type === 'error' || (message?.type === 'outbound' && message.message?.type === 'error')) {
         cleanup();
-        reject(new Error(message.message || 'DSP Worker reported an error'));
+        reject(new Error(message.message?.message || message.message || 'DSP Worker reported an error'));
       } else if (message?.type === type) {
         cleanup();
         resolve(message);
