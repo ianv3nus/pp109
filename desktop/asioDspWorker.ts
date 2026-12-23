@@ -39,15 +39,14 @@ const cap = initData.capacityFrames;
 const mask = cap - 1;
 
 // Never load a native Node addon from this Worker. Electron explicitly warns that
-// process.dlopen/native module initialization is not Worker-thread safe. The native
-// ASIO callback publishes capture blocks into the SAB; this worker checks that ring
-// on a bounded 1 ms timer. This keeps all native driver ownership in Electron Main.
+// process.dlopen/native module initialization is not Worker-thread safe. Electron Main
+// owns the addon and forwards native capture-wake notifications to this Worker.
 const FALLBACK_POLL_INTERVAL_MS = 1;
 function resolveNativeWaitForCapture(): ((lastSeq: number, timeoutMs: number) => boolean) | null {
   return null;
 }
 const nativeWaitForCapture = resolveNativeWaitForCapture();
-const nativeWaitAvailable = false;
+const nativeWaitAvailable = Boolean(initData.nativeWakeAvailable);
 const nativeWaitError: string | null = null;
 
 function postEvent(ev: AsioWorkerEvent): void {
@@ -840,15 +839,16 @@ function schedulePump(): void {
   }
 
   if (running && !shuttingDown) {
-    if (!nativeWaitForCapture) {
+    if (!nativeWaitAvailable) {
       backoffTimer = setTimeout(schedulePump, FALLBACK_POLL_INTERVAL_MS);
-    } else if (fastTimeoutReturn || (drained === 0 && consecutiveEmptyWakes >= 3)) {
+    } else if (nativeWaitForCapture && (fastTimeoutReturn || (drained === 0 && consecutiveEmptyWakes >= 3))) {
       // Anti-spin guard: if native wait returned false immediately or repeated wakeups occur
       // with no full capture block available, yield with a timed wait instead of setImmediate.
       backoffTimer = setTimeout(schedulePump, fastTimeoutReturn ? FALLBACK_POLL_INTERVAL_MS : 1);
-    } else {
+    } else if (nativeWaitForCapture) {
       pollTimer = setImmediate(schedulePump);
     }
+    // In native-wake mode, remain idle until Electron Main forwards the next ASIO event.
   }
 }
 
@@ -921,6 +921,10 @@ port.on('message', (cmd: AsioWorkerCommand) => {
         lastSeenSeq = Atomics.load(ctrl, SAB_CTRL.CAPTURE_WRITE_SEQ) >>> 0;
         schedulePump();
       }
+      break;
+    }
+    case 'captureWake': {
+      if (running && !shuttingDown) schedulePump();
       break;
     }
     case 'stop': {
