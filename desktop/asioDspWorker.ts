@@ -152,8 +152,6 @@ const pendingSyncRequests: {
   primary: { pending: false, full: false, retryUnacked: false, requestIds: [] },
   secondary: { pending: false, full: false, retryUnacked: false, requestIds: [] },
 };
-let skippedAuxCycles = 0;
-const MAX_AUX_SKIP_CYCLES = 8; // Anti-starvation cap under sustained load
 let auxPumpTimer: NodeJS.Timeout | null = null;
 let auxRoundRobin = 0; // Alternates tapeSync vs mixdown when both are pending
 
@@ -432,21 +430,11 @@ function buildWorkerStats(): AsioWorkerStats {
 
 function readCaptureBlock(frames: number): boolean {
   const w = Atomics.load(ctrl, SAB_CTRL.CAPTURE_WRITE_IDX) >>> 0;
-  let r = Atomics.load(ctrl, SAB_CTRL.CAPTURE_READ_IDX) >>> 0;
-  let avail = (w - r) >>> 0;
+  const r = Atomics.load(ctrl, SAB_CTRL.CAPTURE_READ_IDX) >>> 0;
+  const avail = (w - r) >>> 0;
+  // Never discard captured input to hide DSP-worker lag. Preserve FIFO sample continuity;
+  // queue pressure is exposed by the existing overrun/deadline counters instead.
   if (avail < frames) return false;
-
-  // Guard against runaway latency buildup: if capture queue exceeds 3 blocks, drop oldest stale blocks.
-  const maxQueue = frames * 3;
-  if (avail > maxQueue) {
-    const dropBlocks = Math.floor((avail - frames) / frames);
-    const dropFrames = dropBlocks * frames;
-    r = (r + dropFrames) >>> 0;
-    Atomics.store(ctrl, SAB_CTRL.CAPTURE_READ_IDX, r | 0);
-    Atomics.add(ctrl, SAB_CTRL.CAPTURE_STALE_DROPS, dropBlocks);
-    avail = (w - r) >>> 0;
-    if (avail < frames) return false;
-  }
 
   const start = r & mask;
   const firstPart = Math.min(frames, cap - start);
@@ -621,7 +609,6 @@ function resetCoalescedSyncRequests(): void {
   pendingSyncRequests.secondary.full = false;
   pendingSyncRequests.secondary.retryUnacked = false;
   pendingSyncRequests.secondary.requestIds.length = 0;
-  skippedAuxCycles = 0;
 }
 
 function hasAnyCoalescedSyncRequest(): boolean {
@@ -840,8 +827,7 @@ function schedulePump(): void {
   if (running && !shuttingDown && hasAnyAuxiliaryWork()) {
     const captureIdle = availableCaptureFrames() < activeBlockFrames;
     const hasDspHeadroom = lastBlockDspUs < fBudgetUs * 0.75;
-    if ((captureIdle && hasDspHeadroom) || skippedAuxCycles >= MAX_AUX_SKIP_CYCLES) {
-      skippedAuxCycles = 0;
+    if (captureIdle && hasDspHeadroom) {
       try {
         runSingleAuxiliaryStep();
       } catch (err) {
@@ -850,11 +836,7 @@ function schedulePump(): void {
           message: err instanceof Error ? err.message : String(err),
         });
       }
-    } else {
-      skippedAuxCycles += 1;
     }
-  } else {
-    skippedAuxCycles = 0;
   }
 
   if (running && !shuttingDown) {
