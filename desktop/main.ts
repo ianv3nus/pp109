@@ -572,7 +572,6 @@ function registerIpcHandlers(): void {
         serviceName: metric.serviceName ?? null,
         workingSetSizeKb: metric.memory?.workingSetSize ?? null,
         privateBytes: metric.memory?.privateBytes ?? null,
-        sharedBytes: metric.memory?.sharedBytes ?? null,
       })),
     };
   });
