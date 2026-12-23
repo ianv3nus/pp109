@@ -354,13 +354,30 @@ export class RecordingEngine {
       Math.max(1, Math.floor(params.durationSeconds * params.session.sampleRate))
     );
 
-    // Erase destination track region first via Ferrite erase model
+    // Render before touching the destination. If offline DSP fails (or returns a
+    // truncated buffer), the existing take must remain intact and playable.
+    let bouncedMono: Float32Array;
+    try {
+      bouncedMono = params.processBounceAudio(durationSamples, plan);
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error
+          ? `Falló el render del bounce; la pista destino no fue modificada: ${error.message}`
+          : 'Falló el render del bounce; la pista destino no fue modificada.',
+      };
+    }
+    if (!(bouncedMono instanceof Float32Array) || bouncedMono.length < durationSamples) {
+      return {
+        ok: false,
+        error: 'El render del bounce devolvió un buffer incompleto; la pista destino no fue modificada.',
+      };
+    }
+
+    // Commit is destructive only after a complete offline render is available.
     params.tape.eraseRange(params.targetTrackIndex, 0, durationSamples, 0);
     params.cassette.magneticState.cumulativeErasePasses += 1;
-
-    // Render full magnetic playback -> mixer -> magnetic record signal chain
-    const bouncedMono = params.processBounceAudio(durationSamples, plan);
-    for (let s = 0; s < bouncedMono.length && s < durationSamples; s++) {
+    for (let s = 0; s < durationSamples; s++) {
       params.tape.writeSample(params.targetTrackIndex, s, bouncedMono[s]);
     }
 
