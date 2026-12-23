@@ -271,6 +271,7 @@ import {
   type MixdownExportConfig,
   type MixdownVersionRecord,
 } from '../session/MixdownExporter';
+import type { RecordingRegion } from '../session/Recording';
 import {
   ChannelMixerState,
   createInitialSessionForMachine,
@@ -787,6 +788,26 @@ export class AudioEngine {
   private activeRecordNrMode: 'dolby-b' | 'off' | undefined = undefined;
   private teac144PrintedRangesKey = '';
   private pendingTeac144Prints: Promise<void> = Promise.resolve();
+  private readonly tapeEditUndoStack: Array<{
+    trackIndex: 0 | 1 | 2 | 3;
+    startSample: number;
+    beforePcm: Float32Array;
+    afterPcm: Float32Array;
+    beforeRegions: RecordingRegion[];
+    afterRegions: RecordingRegion[];
+    label: string;
+  }> = [];
+  private readonly tapeEditRedoStack: Array<{
+    trackIndex: 0 | 1 | 2 | 3;
+    startSample: number;
+    beforePcm: Float32Array;
+    afterPcm: Float32Array;
+    beforeRegions: RecordingRegion[];
+    afterRegions: RecordingRegion[];
+    label: string;
+  }> = [];
+  private tapeEditHistoryBytes = 0;
+  private static readonly MAX_TAPE_EDIT_HISTORY_BYTES = 64 * 1024 * 1024;
   private auxReturnGainState = 0;
   private auxLoopbackState = false;
   private phonesLevelState = 0;
@@ -20210,6 +20231,72 @@ export class AudioEngine {
     this.recomputeTrackSignalActivity();
     this.releaseActiveTakeCompensationIfIdle();
     this.flushPendingPerformanceProfileOrContextRebuild();
+  }
+
+  private cloneRecordingRegions(trackIndex: 0 | 1 | 2 | 3): RecordingRegion[] {
+    return (this.session.tracks[trackIndex]?.recordings ?? []).map((region) => ({ ...region }));
+  }
+
+  private pushTapeEditHistory(entry: {
+    trackIndex: 0 | 1 | 2 | 3;
+    startSample: number;
+    beforePcm: Float32Array;
+    afterPcm: Float32Array;
+    beforeRegions: RecordingRegion[];
+    afterRegions: RecordingRegion[];
+    label: string;
+  }): void {
+    const bytes = entry.beforePcm.byteLength + entry.afterPcm.byteLength;
+    if (bytes > AudioEngine.MAX_TAPE_EDIT_HISTORY_BYTES) return;
+    this.tapeEditRedoStack.length = 0;
+    while (
+      this.tapeEditUndoStack.length > 0 &&
+      this.tapeEditHistoryBytes + bytes > AudioEngine.MAX_TAPE_EDIT_HISTORY_BYTES
+    ) {
+      const discarded = this.tapeEditUndoStack.shift()!;
+      this.tapeEditHistoryBytes -= discarded.beforePcm.byteLength + discarded.afterPcm.byteLength;
+    }
+    this.tapeEditUndoStack.push(entry);
+    this.tapeEditHistoryBytes += bytes;
+  }
+
+  public getTapeEditHistoryStatus(): { canUndo: boolean; canRedo: boolean; undoLabel?: string; redoLabel?: string } {
+    return {
+      canUndo: this.tapeEditUndoStack.length > 0,
+      canRedo: this.tapeEditRedoStack.length > 0,
+      ...(this.tapeEditUndoStack.length > 0 ? { undoLabel: this.tapeEditUndoStack[this.tapeEditUndoStack.length - 1].label } : {}),
+      ...(this.tapeEditRedoStack.length > 0 ? { redoLabel: this.tapeEditRedoStack[this.tapeEditRedoStack.length - 1].label } : {}),
+    };
+  }
+
+  public async undoTapeEdit(): Promise<boolean> {
+    if (this.isActivelyRecordingNow()) return false;
+    await this.pendingTeac144Prints;
+    const entry = this.tapeEditUndoStack.pop();
+    if (!entry) return false;
+    this.tape.writeBlock(entry.trackIndex, entry.startSample, entry.beforePcm);
+    this.session.tracks[entry.trackIndex].recordings = entry.beforeRegions.map((region) => ({ ...region }));
+    this.tapeEditRedoStack.push(entry);
+    this.syncSessionToKernel(true, 'tracks', [entry.trackIndex]);
+    this.persistCurrentWorkspaceToCase();
+    this.recomputeTrackSignalActivity();
+    this.notifyAllListeners();
+    return true;
+  }
+
+  public async redoTapeEdit(): Promise<boolean> {
+    if (this.isActivelyRecordingNow()) return false;
+    await this.pendingTeac144Prints;
+    const entry = this.tapeEditRedoStack.pop();
+    if (!entry) return false;
+    this.tape.writeBlock(entry.trackIndex, entry.startSample, entry.afterPcm);
+    this.session.tracks[entry.trackIndex].recordings = entry.afterRegions.map((region) => ({ ...region }));
+    this.tapeEditUndoStack.push(entry);
+    this.syncSessionToKernel(true, 'tracks', [entry.trackIndex]);
+    this.persistCurrentWorkspaceToCase();
+    this.recomputeTrackSignalActivity();
+    this.notifyAllListeners();
+    return true;
   }
 
   private enqueueTeac144PrintJobs(
