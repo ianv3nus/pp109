@@ -796,6 +796,9 @@ describe('Fase 2 — Reconstrucción física DSP PRE/EQ TEAC 144 y TASCAM 244', 
 
     const g144Line20k = measureFundamentalGainDb((x) => ch144Line.processSample(x).preFaderPreInsert, 20000, sr, 0.05);
     expect(Math.abs(g144Line20k)).toBeLessThan(1e-6);
+    // With both EQ gains at 0 dB, the complete channel EQ path is wire-transparent
+    // even above the modeled op-amp ceiling.
+    expect(ch144Line.processSample(2.2).postEqSample).toBe(2.2);
     expect(ch144Tape.processSample(hot22dB).preFaderPreInsert).toBe(hot22dB);
     expect(ch144Line.processSample(hot22dB).preFaderPreInsert).toBe(hot22dB);
 
