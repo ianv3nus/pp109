@@ -6,6 +6,7 @@ import {
   createMemoryDirectoryAdapter,
   decodePcmWav,
   getLocalProjectRecord,
+  listLocalProjectRecords,
   openProjectFromDirectory,
   parsePortableProjectBundle,
   ProjectAutosaveCoordinator,
@@ -289,11 +290,18 @@ describe('Optimización 10 — Autosave incremental, caché PCM y concurrencia s
       createBackup: true,
     });
     expect(localSave.backupCreated).toBe(true);
-    expect(localSave.record.backups[0].bundle.audioWavBase64).toBe(
-      localSave.record.bundle.audioWavBase64
-    );
+    expect(localSave.record.backups).toHaveLength(1);
+    const projectSummaries = await listLocalProjectRecords();
+    expect(projectSummaries.find((item) => item.projectId === 'proj-inc-local')).not.toHaveProperty('bundle');
     const stored = await getLocalProjectRecord('proj-inc-local');
     expect(stored).not.toBeNull();
+    const storedBackup = await getLocalProjectRecord(
+      'proj-inc-local',
+      localSave.record.backups[0].entry.id
+    );
+    expect(storedBackup?.backups[0].bundle.audioWavBase64).toBe(
+      stored!.bundle.audioWavBase64
+    );
     const parsedLocal = parsePortableProjectBundle(JSON.stringify(stored!.bundle), []);
     expect(parsedLocal.trackBuffers[2]?.length).toBe(track3Tone.length);
 
