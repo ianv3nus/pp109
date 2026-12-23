@@ -5437,9 +5437,10 @@ export class Tascam244DspKernel {
               if (dolbyArr) encoded = dolbyArr[dolbyIdx].processSample(recFeed);
             }
           }
-          if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
-          const tapeMagnetized = tapeStg.processRecordSample(encoded);
-          let magnetized = tapeMagnetized;
+          // Record path order: noise-reduction encoder -> physical record head -> magnetic tape medium.
+          // The head is the electrical-to-magnetic transducer; tape hysteresis, MOL/SOL saturation,
+          // bias tilt and wear are then imprinted into the samples that are physically written.
+          let headDrive = encoded;
           if (teac144RecordHeads && previewTeac144RecordHeads) {
             const recHead = trackRecActive
               ? teac144RecordHeads[ch]
@@ -5454,7 +5455,7 @@ export class Tascam244DspKernel {
               trackRecActive && snap.headEngagement > 0.04 ? snap.headEngagement : 1.0;
             if (fOnFallback) dspForensicCounters.dynamicHeadCalls += 1;
             recHead.updateDynamicHeadGeometry(recHeadEng, recHeadVel, couplerSpacingLoss, false);
-            magnetized = recHead.processRecordSample(tapeMagnetized);
+            headDrive = recHead.processRecordSample(headDrive);
           } else if (tascam244RecordHeads && previewTascam244RecordHeads) {
             const recHead = trackRecActive
               ? tascam244RecordHeads[ch]
@@ -5468,7 +5469,7 @@ export class Tascam244DspKernel {
             const recHeadEng =
               trackRecActive && snap.headEngagement > 0.04 ? snap.headEngagement : 1.0;
             recHead.updateDynamicHeadGeometry(recHeadEng, recHeadVel, couplerSpacingLoss, false);
-            magnetized = recHead.processRecordSample(tapeMagnetized);
+            headDrive = recHead.processRecordSample(headDrive);
           } else if (fostex250RecordHeads && previewFostex250RecordHeads) {
             const recHead = trackRecActive
               ? fostex250RecordHeads[ch]
@@ -5482,8 +5483,11 @@ export class Tascam244DspKernel {
             const recHeadEng =
               trackRecActive && snap.headEngagement > 0.04 ? snap.headEngagement : 1.0;
             recHead.updateDynamicHeadGeometry(recHeadEng, recHeadVel, couplerSpacingLoss, false);
-            magnetized = recHead.processRecordSample(tapeMagnetized);
+            headDrive = recHead.processRecordSample(headDrive);
           }
+
+          if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
+          const magnetized = tapeStg.processRecordSample(headDrive);
 
           // Etapa B (RECORD LEVEL): señal efectiva inmediatamente antes de escritura en cinta (`magnetized`),
           // reflejando preamp, inserts, EQ, fader, routing, bus L/R + master (en SYNC), codificación NR (DBX/Dolby B/Dolby C), MagneticTapeStage y cabezal de grabación TEAC 144 si aplica.
