@@ -362,7 +362,7 @@ export class TransportEngine {
       this.tapeSpeedIps = ips === 1.875 ? 1.875 : 3.75;
     }
     if (this.state === 'PLAY' || this.state === 'RECORD') {
-      this.linearVelocity = this.computeTargetPlayVelocity(this.state);
+      this.linearVelocity = this.computeTargetPlayVelocity();
     }
   }
 
@@ -432,7 +432,7 @@ export class TransportEngine {
 
   private computeTargetPlayVelocity(targetState: TransportStateName = 'PLAY'): number {
     const nominalV = this.getActiveNominalSpeedMetersPerSec();
-    const effectivePitch = targetState === 'PLAY' && (!this.hasPitchEnableSwitch || this.pitchEnabled)
+    const effectivePitch = !this.hasPitchEnableSwitch || this.pitchEnabled
       ? this.pitchFraction
       : 0;
     // Zero pitch is the native transport speed, not an active pitch transform.
@@ -459,7 +459,7 @@ export class TransportEngine {
     this.pendingPlayTarget = null;
     this.brakeTarget = null;
     this.headEngagement = 1.0;
-    this.linearVelocity = this.computeTargetPlayVelocity(isRecTarget ? 'RECORD' : 'PLAY');
+    this.linearVelocity = this.computeTargetPlayVelocity();
     this.state = isRecTarget ? 'RECORD' : 'PLAY';
   }
 
@@ -471,7 +471,7 @@ export class TransportEngine {
     } else if (this.state === 'PLAY') {
       // Direct Punch-In while playing: pitch affects playback only, never the record pass.
       this.state = 'RECORD';
-      this.linearVelocity = this.computeTargetPlayVelocity('RECORD');
+      this.linearVelocity = this.computeTargetPlayVelocity();
     }
   }
 
@@ -592,7 +592,7 @@ export class TransportEngine {
       ((this.state === 'STARTING' || this.state === 'SETTLING') && this.pendingPlayTarget === 'RECORD')
         ? 'RECORD'
         : 'PLAY';
-    const effectivePitch = motionTargetState === 'PLAY' && (!this.hasPitchEnableSwitch || this.pitchEnabled)
+    const effectivePitch = !this.hasPitchEnableSwitch || this.pitchEnabled
       ? this.pitchFraction
       : 0;
     const targetPlayV = nominalV * (1 + effectivePitch);
@@ -852,7 +852,7 @@ export class TransportEngine {
   ): { minVel: number; maxVel: number } {
     const dt = dtSeconds <= 0 ? 0 : dtSeconds >= 0.1 ? 0.1 : dtSeconds;
     const nominalV = this.getActiveNominalSpeedMetersPerSec();
-    const effectivePitch = this.state === 'PLAY' && (!this.hasPitchEnableSwitch || this.pitchEnabled)
+    const effectivePitch = !this.hasPitchEnableSwitch || this.pitchEnabled
       ? this.pitchFraction
       : 0;
     const targetPlayV = nominalV * (1 + effectivePitch);
