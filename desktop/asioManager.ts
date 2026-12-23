@@ -451,7 +451,14 @@ export class DesktopAsioManager {
   }
 
   private async stopWorkerAndWaitAck(timeoutMs = 150): Promise<void> {
-    if (!this.worker || !this.workerReady) return;
+    if (!this.worker) return;
+    // A Worker does not accept commands from this manager until its ready event.
+    // If stop arrives during startup, cancel any queued start before it can be
+    // flushed by the ready handler. The native stream can then be stopped safely.
+    if (!this.workerReady) {
+      this.pendingWorkerCommands = this.pendingWorkerCommands.filter((cmd) => cmd.type !== 'start');
+      return;
+    }
     await new Promise<void>((resolve) => {
       let settled = false;
       const done = () => {
