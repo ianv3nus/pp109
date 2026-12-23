@@ -5437,10 +5437,11 @@ export class Tascam244DspKernel {
               if (dolbyArr) encoded = dolbyArr[dolbyIdx].processSample(recFeed);
             }
           }
-          if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
-          const tapeMagnetized = tapeStg.processRecordSample(encoded);
-          let magnetized = tapeMagnetized;
+          let magnetized: number;
           if (teac144RecordHeads && previewTeac144RecordHeads) {
+            // TEAC 144: encoder -> physical R/P record head -> magnetic tape medium.
+            // The head is the electrical-to-magnetic transducer; the tape stage then imprints
+            // hysteresis/remanence, MOL/SOL saturation, bias response and coercivity aging.
             const recHead = trackRecActive
               ? teac144RecordHeads[ch]
               : previewTeac144RecordHeads[ch];
@@ -5454,35 +5455,43 @@ export class Tascam244DspKernel {
               trackRecActive && snap.headEngagement > 0.04 ? snap.headEngagement : 1.0;
             if (fOnFallback) dspForensicCounters.dynamicHeadCalls += 1;
             recHead.updateDynamicHeadGeometry(recHeadEng, recHeadVel, couplerSpacingLoss, false);
-            magnetized = recHead.processRecordSample(tapeMagnetized);
-          } else if (tascam244RecordHeads && previewTascam244RecordHeads) {
-            const recHead = trackRecActive
-              ? tascam244RecordHeads[ch]
-              : previewTascam244RecordHeads[ch];
-            const couplerSpacingLoss =
-              trackRecActive && useCoupler ? this.headCoupler.getSpacingLossSeverity(ch) : 0;
-            const recHeadVel =
-              trackRecActive && snap.linearVelocityMetersPerSec > 0.02
-                ? snap.linearVelocityMetersPerSec
-                : nominalSpeed;
-            const recHeadEng =
-              trackRecActive && snap.headEngagement > 0.04 ? snap.headEngagement : 1.0;
-            recHead.updateDynamicHeadGeometry(recHeadEng, recHeadVel, couplerSpacingLoss, false);
-            magnetized = recHead.processRecordSample(tapeMagnetized);
-          } else if (fostex250RecordHeads && previewFostex250RecordHeads) {
-            const recHead = trackRecActive
-              ? fostex250RecordHeads[ch]
-              : previewFostex250RecordHeads[ch];
-            const couplerSpacingLoss =
-              trackRecActive && useCoupler ? this.headCoupler.getSpacingLossSeverity(ch) : 0;
-            const recHeadVel =
-              trackRecActive && snap.linearVelocityMetersPerSec > 0.02
-                ? snap.linearVelocityMetersPerSec
-                : nominalSpeed;
-            const recHeadEng =
-              trackRecActive && snap.headEngagement > 0.04 ? snap.headEngagement : 1.0;
-            recHead.updateDynamicHeadGeometry(recHeadEng, recHeadVel, couplerSpacingLoss, false);
-            magnetized = recHead.processRecordSample(tapeMagnetized);
+            const headDrive = recHead.processRecordSample(encoded);
+            if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
+            magnetized = tapeStg.processRecordSample(headDrive);
+          } else {
+            // Preserve the existing recording order for the other machine profiles.
+            if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
+            const tapeMagnetized = tapeStg.processRecordSample(encoded);
+            magnetized = tapeMagnetized;
+            if (tascam244RecordHeads && previewTascam244RecordHeads) {
+              const recHead = trackRecActive
+                ? tascam244RecordHeads[ch]
+                : previewTascam244RecordHeads[ch];
+              const couplerSpacingLoss =
+                trackRecActive && useCoupler ? this.headCoupler.getSpacingLossSeverity(ch) : 0;
+              const recHeadVel =
+                trackRecActive && snap.linearVelocityMetersPerSec > 0.02
+                  ? snap.linearVelocityMetersPerSec
+                  : nominalSpeed;
+              const recHeadEng =
+                trackRecActive && snap.headEngagement > 0.04 ? snap.headEngagement : 1.0;
+              recHead.updateDynamicHeadGeometry(recHeadEng, recHeadVel, couplerSpacingLoss, false);
+              magnetized = recHead.processRecordSample(tapeMagnetized);
+            } else if (fostex250RecordHeads && previewFostex250RecordHeads) {
+              const recHead = trackRecActive
+                ? fostex250RecordHeads[ch]
+                : previewFostex250RecordHeads[ch];
+              const couplerSpacingLoss =
+                trackRecActive && useCoupler ? this.headCoupler.getSpacingLossSeverity(ch) : 0;
+              const recHeadVel =
+                trackRecActive && snap.linearVelocityMetersPerSec > 0.02
+                  ? snap.linearVelocityMetersPerSec
+                  : nominalSpeed;
+              const recHeadEng =
+                trackRecActive && snap.headEngagement > 0.04 ? snap.headEngagement : 1.0;
+              recHead.updateDynamicHeadGeometry(recHeadEng, recHeadVel, couplerSpacingLoss, false);
+              magnetized = recHead.processRecordSample(tapeMagnetized);
+            }
           }
 
           // Etapa B (RECORD LEVEL): señal efectiva inmediatamente antes de escritura en cinta (`magnetized`),
