@@ -155,6 +155,10 @@ async function main() {
   }
 
   report.hostInfo = addon.getHostInfo();
+  const asyncWakeProbe = await addon.waitForCaptureBlockAsync(0, 1);
+  if (typeof asyncWakeProbe !== 'boolean') {
+    throw new Error('waitForCaptureBlockAsync() did not resolve to a boolean.');
+  }
   const drivers = await addon.enumerateDrivers();
   report.drivers = Array.isArray(drivers) ? drivers : [];
   report.backendSummary.driverDetected = report.drivers.length > 0;
