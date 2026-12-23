@@ -370,7 +370,7 @@ export class TransportEngine {
     if (!this.hasPitchEnableSwitch) return;
     this.pitchEnabled = enabled;
     if (this.state === 'PLAY' || this.state === 'RECORD') {
-      this.linearVelocity = this.computeTargetPlayVelocity(this.state);
+      this.linearVelocity = this.computeTargetPlayVelocity();
     }
   }
 
