@@ -13248,7 +13248,6 @@ export class AudioEngine {
           serviceName: string | null;
           workingSetSizeKb: number | null;
           privateBytes: number | null;
-          sharedBytes: number | null;
         }>;
       } | null;
       if (snap) {
