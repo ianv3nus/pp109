@@ -220,7 +220,6 @@ export interface ForensicMemorySnapshot {
     serviceName: string | null;
     workingSetSizeKb: number | null;
     privateBytes: number | null;
-    sharedBytes: number | null;
   }>;
   rendererHeapUsedBytes: number | null;
   rendererHeapTotalBytes: number | null;
@@ -1260,8 +1259,7 @@ export function formatForensicCsv(report: ForensicReport): string {
     for (const p of report.memory.electronProcesses ?? []) {
       rows.push(
         ['electronProcess', `${p.pid}.workingSetSizeKb`, p.workingSetSizeKb ?? '', 'KB'],
-        ['electronProcess', `${p.pid}.privateBytes`, p.privateBytes ?? '', 'bytes'],
-        ['electronProcess', `${p.pid}.sharedBytes`, p.sharedBytes ?? '', 'bytes']
+        ['electronProcess', `${p.pid}.privateBytes`, p.privateBytes ?? '', 'bytes']
       );
     }
   }
