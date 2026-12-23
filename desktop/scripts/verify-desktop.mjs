@@ -113,8 +113,30 @@ async function verifyAsioWorkerLifecycle() {
     const ready = await waitForMessage('ready', 15000);
     assert.equal(ready.nativeWaitAvailable, false, 'DSP Worker must not load a native wait addon');
     assert.equal(ready.nativeWaitError, null, 'DSP Worker must initialize without native addon errors');
+    const ctrlView = new Int32Array(ctrlSab);
+    const captureView = new Float32Array(captureSab);
+    const renderView = new Float32Array(renderSab);
     worker.postMessage({ type: 'start' });
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    // Inject one synthetic 256-frame planar capture block into the same SAB ring
+    // written by the native ASIO callback. The Worker must poll, consume and render it.
+    for (let ch = 0; ch < 6; ch++) {
+      captureView.fill(0.125, ch * 4096, ch * 4096 + 256);
+    }
+    Atomics.store(ctrlView, 8, 256);  // CAPTURE_WRITE_IDX
+    Atomics.store(ctrlView, 12, 1);   // CAPTURE_WRITE_SEQ
+    const blockDeadline = Date.now() + 3000;
+    while ((Atomics.load(ctrlView, 9) >>> 0) < 256 || (Atomics.load(ctrlView, 10) >>> 0) < 256) {
+      if (Date.now() >= blockDeadline) {
+        throw new Error('DSP Worker did not consume and render the synthetic 256-frame SAB block');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    assert.equal(Atomics.load(ctrlView, 9) >>> 0, 256, 'DSP Worker must consume exactly one capture block');
+    assert.equal(Atomics.load(ctrlView, 10) >>> 0, 256, 'DSP Worker must publish one render block');
+    for (let i = 0; i < 256; i++) {
+      assert.ok(Number.isFinite(renderView[i]), 'DSP Worker render output must contain finite samples');
+      assert.ok(Number.isFinite(renderView[4096 + i]), 'DSP Worker stereo render output must contain finite samples');
+    }
     worker.postMessage({ type: 'stop' });
     await waitForMessage('stopAck', 3000);
     console.log('[verify-desktop] OK: DSP Worker ready/start/1ms-poll/stop lifecycle (44.1 kHz / 256).');
