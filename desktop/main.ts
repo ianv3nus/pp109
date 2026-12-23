@@ -542,9 +542,6 @@ function registerIpcHandlers(): void {
         };
     const comm = worker ? { ...worker.comm, ...ipc } : { ...createEmptyCommCounters(), ...ipc };
     const mem = process.memoryUsage();
-    const rendererMemory = mainWindow && !mainWindow.isDestroyed()
-      ? await mainWindow.webContents.getProcessMemoryInfo().catch(() => null)
-      : null;
     const rendererJsMemory = mainWindow && !mainWindow.isDestroyed()
       ? await mainWindow.webContents.executeJavaScript(`
           (() => {
@@ -564,7 +561,6 @@ function registerIpcHandlers(): void {
       workingSetSizeKb: metric.memory?.workingSetSize ?? null,
       peakWorkingSetSizeKb: metric.memory?.peakWorkingSetSize ?? null,
       privateBytesKb: metric.memory?.privateBytes ?? null,
-      sharedBytesKb: metric.memory?.sharedBytes ?? null,
     }));
     return {
       worker,
@@ -590,12 +586,6 @@ function registerIpcHandlers(): void {
         gcEvents: mainGcEvents,
         gcTotalMs: mainGcTotalMs,
       },
-      rendererMemory: rendererMemory ? {
-        workingSetSizeKb: rendererMemory.workingSetSize ?? null,
-        peakWorkingSetSizeKb: rendererMemory.peakWorkingSetSize ?? null,
-        privateBytesKb: rendererMemory.privateBytes ?? null,
-        sharedBytesKb: rendererMemory.sharedBytes ?? null,
-      } : null,
       rendererJsMemory,
       electronProcesses: processMemory,
     };
@@ -890,9 +880,6 @@ if (!gotSingleInstanceLock) {
               : null,
             privateMb: metric.memory?.privateBytes != null
               ? Number((metric.memory.privateBytes / 1024).toFixed(1))
-              : null,
-            sharedMb: metric.memory?.sharedBytes != null
-              ? Number((metric.memory.sharedBytes / 1024).toFixed(1))
               : null,
           }));
           const main = process.memoryUsage();
