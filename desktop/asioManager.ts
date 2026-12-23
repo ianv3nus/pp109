@@ -513,7 +513,8 @@ export class DesktopAsioManager {
             this.latencyRefreshInFlight = false;
           });
       }
-      if (!this.recoveringFromReset && this.addon.consumeResetRequested()) {
+      // Do not consume the one-shot native reset flag while another control operation owns the ASIO host.
+      if (!this.activeControlOp && !this.recoveringFromReset && this.addon.consumeResetRequested()) {
         this.recoveringFromReset = true;
         void this.recoverDevice().finally(() => {
           this.recoveringFromReset = false;
