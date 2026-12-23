@@ -3220,6 +3220,29 @@ export const App: React.FC = () => {
             </select>
           </div>
 
+          <div className="flex md:hidden items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              aria-label="Deshacer última edición de cinta"
+              title={tapeEditHistoryStatus.undoLabel ?? 'Deshacer'}
+              disabled={!tapeEditHistoryStatus.canUndo}
+              onClick={() => void engine.undoTapeEdit().then(refreshSnapshot)}
+              className="px-1 text-[13px] leading-none disabled:opacity-30"
+            >
+              ↶
+            </button>
+            <button
+              type="button"
+              aria-label="Rehacer última edición de cinta"
+              title={tapeEditHistoryStatus.redoLabel ?? 'Rehacer'}
+              disabled={!tapeEditHistoryStatus.canRedo}
+              onClick={() => void engine.redoTapeEdit().then(refreshSnapshot)}
+              className="px-1 text-[13px] leading-none disabled:opacity-30"
+            >
+              ↷
+            </button>
+          </div>
+
           <div
             style={{ color: 'var(--case-ink-muted)' }}
             className="hidden xl:flex items-center gap-1 text-[9px] font-mono tabular-nums min-w-0 truncate"
