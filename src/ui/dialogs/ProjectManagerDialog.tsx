@@ -443,7 +443,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                     Proyecto activo: {activeProject.name}
                   </div>
                   <div style={{ color: 'var(--case-ink-muted)' }} className="font-mono text-[10.5px]">
-                    Modo: {activeProject.storageMode === 'directory' ? `Carpeta (${activeProject.directoryName ?? 'vinculada'})` : 'Almacenamiento local (IndexedDB)'} ·{' '}
+                    Modo: {activeProject.storageMode === 'directory' ? `Carpeta (${activeProject.directoryName ?? 'vinculada'}) + índice local` : 'Almacenamiento local (IndexedDB)'} ·{' '}
                     {getSessionSampleRateInfo(activeSampleRate).title} ·{' '}
                     {activeProject.dirty ? 'Cambios sin guardar' : 'Al día'}
                     {activeProject.lastSavedAtIso
@@ -463,7 +463,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                     checked={activeProject.autosaveEnabled}
                     onChange={(e) => onToggleAutosave(e.target.checked)}
                   />
-                  Autosave (30 s)
+                  Autoguardado (30 s; al detener)
                 </label>
               </div>
 
@@ -475,12 +475,12 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                   onClick={() =>
                     void runAction(
                       () => onSaveCurrentProject({ createBackup: true, pickDirectoryIfUnlinked: false }),
-                      'Proyecto y pistas WAV 24-bit guardados.'
+                      'Proyecto y pistas WAV 24-bit guardados en el destino activo.'
                     )
                   }
                   className="case-drawn-btn-accent px-3 py-1 text-xs font-display font-bold cursor-pointer disabled:opacity-50"
                 >
-                  Guardar proyecto
+                  Guardar ahora
                 </button>
                 {fsaSupported && (
                   <button
@@ -495,7 +495,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                     }
                     className="case-drawn-btn px-2.5 py-1 text-xs font-mono font-bold cursor-pointer disabled:opacity-50"
                   >
-                    Vincular / Guardar en carpeta
+                    {activeProject.storageMode === 'directory' ? 'Guardar en carpeta vinculada' : 'Vincular carpeta y guardar'}
                   </button>
                 )}
                 <button
