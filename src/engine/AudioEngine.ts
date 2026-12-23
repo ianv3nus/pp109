@@ -13191,7 +13191,7 @@ export class AudioEngine {
       electronProcesses: [],
       rendererHeapUsedBytes: perfMem?.usedJSHeapSize ?? null,
       rendererHeapTotalBytes: perfMem?.totalJSHeapSize ?? null,
-      note: 'Memoria tomada off-RT al capturar snapshot. Eventos de GC medidos únicamente en proceso Main (Electron) sin hooks en el hilo de audio ni ASIO.',
+      note: 'Memoria tomada off-RT. El RSS del Worker Thread es el RSS del proceso Main compartido y no debe sumarse otra vez; heap/external/ArrayBuffers del Worker sí son específicos del hilo.',
     };
     let processCpu: ForensicProcessCpuSnapshot = {
       mainPercent: null,
