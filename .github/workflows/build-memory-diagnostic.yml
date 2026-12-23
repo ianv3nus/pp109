@@ -1,0 +1,95 @@
+name: Build TEAC 144 memory diagnostic
+
+on:
+  push:
+    branches:
+      - fix/asio-auxiliary-backpressure
+    paths:
+      - "desktop/main.ts"
+      - "desktop/scripts/verify-desktop.mjs"
+      - "src/**"
+      - "package.json"
+      - "bun.lock*"
+      - ".github/workflows/build-memory-diagnostic.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "desktop/main.ts"
+      - "src/**"
+      - "package.json"
+      - "bun.lock*"
+      - ".github/workflows/build-memory-diagnostic.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows diagnostic installers
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Test project persistence and incremental autosave
+        run: bunx --package vitest vitest run src/tests/session/IncrementalAutosaveAndPcmCache.test.ts
+
+      - name: Type-check web app
+        run: npm run lint
+
+      - name: Type-check desktop layer
+        run: npm run lint:desktop
+
+      - name: Build application
+        run: npm run build:app
+
+      - name: Verify desktop build
+        run: npm run check:desktop
+
+      - name: Build Windows installer and portable
+        run: npm run dist:win:nsis && npm run dist:win:portable
+
+      - name: Verify generated files
+        shell: pwsh
+        run: |
+          $files = @("release/TEAC144_SETUP.exe", "release/TEAC144_PORTABLE.exe")
+          foreach ($file in $files) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "No se generó $file"
+            }
+            if ((Get-Item -LiteralPath $file).Length -le 0) {
+              throw "$file está vacío"
+            }
+            Write-Host "OK $file ($((Get-Item -LiteralPath $file).Length) bytes)"
+          }
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $(Split-Path -Leaf $file)"
+          }
+          [System.IO.File]::WriteAllLines(
+            (Join-Path (Resolve-Path "release") "SHA256SUMS.txt"),
+            $lines,
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+      - name: Upload diagnostic build
+        uses: actions/upload-artifact@v4
+        with:
+          name: teac144-memory-diagnostic-windows-x64
+          if-no-files-found: error
+          path: |
+            release/TEAC144_SETUP.exe
+            release/TEAC144_PORTABLE.exe
+            release/SHA256SUMS.txt

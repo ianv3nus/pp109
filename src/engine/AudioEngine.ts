@@ -4528,7 +4528,7 @@ export class AudioEngine {
       deviceName: null,
       driverName: null,
       sampleRateHz: this.session.sampleRate,
-      bufferFrames: 128,
+      bufferFrames: 256,
       exclusiveMode: false,
       synchronizedAdcDacCallback: false,
       reportedInputLatencyMs: null,
@@ -4584,6 +4584,72 @@ export class AudioEngine {
     return req;
   }
 
+  /**
+   * Native ASIO owns the realtime DSP while active. Release the disconnected Web Audio
+   * processor instead of keeping a second full DSP kernel resident in a suspended context.
+   * Pending tape writes must be synchronized by the caller before this method is invoked.
+   */
+  private releaseWebAudioDspRuntimeForNative(): void {
+    const worklet = this.workletNode;
+    if (worklet) {
+      try {
+        worklet.port.postMessage({ type: 'dispose' });
+      } catch {
+        // The processor may already have stopped; continue releasing host references.
+      }
+      worklet.port.onmessage = null;
+      worklet.onprocessorerror = null;
+      try {
+        this.inputMerger?.disconnect(worklet);
+      } catch {
+        // ignore
+      }
+      try {
+        worklet.disconnect();
+      } catch {
+        // ignore
+      }
+      this.workletNode = null;
+    }
+
+    const fallback = this.fallbackProcessorNode;
+    if (fallback) {
+      fallback.onaudioprocess = null;
+      try {
+        this.inputMerger?.disconnect(fallback);
+      } catch {
+        // ignore
+      }
+      try {
+        fallback.disconnect();
+      } catch {
+        // ignore
+      }
+      this.fallbackProcessorNode = null;
+    }
+
+    // Also release any local fallback kernel left after an earlier node teardown.
+    this.releaseLocalKernel();
+    this.fallbackIdentityInputs = null;
+    this.fallbackSilentInput = null;
+    this.fallbackInResamplers = null;
+    this.fallbackOutResamplerL = null;
+    this.fallbackOutResamplerR = null;
+    this.fallbackInQueue = null;
+    this.fallbackInRingReadIdx = null;
+    this.fallbackInRingCount = null;
+    this.fallbackResampIn = null;
+    this.fallbackOutL = null;
+    this.fallbackOutR = null;
+    this.fallbackLineOutL = null;
+    this.fallbackLineOutR = null;
+    this.workletSyncedState = null;
+    this.workletMayHavePendingTapeSync = false;
+    this.clearAllPendingTapeSyncWaiters();
+    this.clearStaleWorkletTelemetryState();
+    this.resetFallbackPerInputAlignmentState();
+  }
+
   public async configureNativeAudioBackend(config: {
     deviceId?: string;
     backendPreference?: NativeBackendSelectionMode;
@@ -4620,11 +4686,28 @@ export class AudioEngine {
       await this.changeSessionSampleRate(targetRate, { createBackupCassette: false });
     }
 
+    // Preserve the last committed tape data before retiring the Web Audio DSP core.
+    if (
+      this.workletNode &&
+      this.audioBackend === 'audioworklet' &&
+      this.workletMayHavePendingTapeSync
+    ) {
+      await this.syncWorkletTapeToMain(true, 1200);
+      if (this.workletMayHavePendingTapeSync) {
+        const error = 'No se puede cambiar a ASIO: quedan escrituras de cinta sin confirmar desde AudioWorklet.';
+        return {
+          ok: false,
+          status: bridge.getStatus?.() ?? this.createFallbackNativeStatus('web-audioworklet', error),
+          error,
+        };
+      }
+    }
+
     const result = await bridge.configureAndStart({
       deviceId: config.deviceId,
       backendPreference: selection,
       sampleRateHz: targetRate,
-      preferredBufferFrames: config.preferredBufferFrames ?? 64,
+      preferredBufferFrames: config.preferredBufferFrames ?? 256,
       channelCount: config.channelCount ?? Math.max(2, this.availablePhysicalInputs),
     });
     this.nativeAudioStatus = result.status;
@@ -4638,27 +4721,13 @@ export class AudioEngine {
       this.nativeAudioEngaged = true;
       this.audioEngineError = null;
       this.lastAudioErrorCategory = 'none';
-      // Isolate Web Audio destination output and suspend browser AudioContext
-      // while Desktop native exclusive/ASIO audio owns the DAC to prevent double monitoring or duplicate DSP execution.
-      if (this.workletNode) {
-        try {
-          this.workletNode.disconnect();
-        } catch {
-          // ignore
-        }
-      }
-      if (this.fallbackProcessorNode) {
-        try {
-          this.fallbackProcessorNode.disconnect();
-        } catch {
-          // ignore
-        }
-      }
+      // ASIO is now the sole realtime owner: dispose the disconnected Web Audio DSP core
+      // (or fallback local kernel) so it cannot retain a second full engine in memory.
+      this.releaseWebAudioDspRuntimeForNative();
       if (this.ctx && typeof this.ctx.suspend === 'function' && this.ctx.state === 'running') {
         void this.ctx.suspend().catch(() => undefined);
       }
       this.syncAudioRateStatus(result.status.sampleRateHz || targetRate);
-      this.workletSyncedState = null;
       this.postWorkletMessage(this.buildInitStateMessage(true, true));
       if (this.inspectedReelTapeSlotId !== null) {
         this.postWorkletMessage({
@@ -4692,17 +4761,30 @@ export class AudioEngine {
         // ignore stop failure during teardown
       }
     }
-    if (this.ctx && this.workletNode && this.audioBackend === 'audioworklet') {
-      if (typeof this.ctx.resume === 'function' && this.ctx.state === 'suspended') {
-        void this.ctx.resume().catch(() => undefined);
+    if (this.ctx && this.audioBackend === 'audioworklet') {
+      await this.resumeAudioContextIfNeeded(this.ctx);
+      if (!this.workletNode) {
+        await this.attachAudioWorkletProcessor(this.ctx);
+      } else {
+        try {
+          this.workletNode.connect(this.ctx.destination);
+        } catch {
+          // ignore duplicate or already-connected node
+        }
+        this.workletSyncedState = null;
+        this.postWorkletMessage(this.buildInitStateMessage(true, true));
       }
-      try {
-        this.workletNode.connect(this.ctx.destination);
-      } catch {
-        // ignore
+    } else if (this.ctx && this.audioBackend === 'scriptprocessor-fallback') {
+      await this.resumeAudioContextIfNeeded(this.ctx);
+      if (!this.fallbackProcessorNode) {
+        this.attachScriptProcessorFallback(this.ctx);
+      } else {
+        try {
+          this.fallbackProcessorNode.connect(this.ctx.destination);
+        } catch {
+          // ignore duplicate or already-connected node
+        }
       }
-      this.workletSyncedState = null;
-      this.postWorkletMessage(this.buildInitStateMessage(true, true));
     }
     this.recomputeAndPushLatencyCompensation(true);
     this.onUpdate?.();
@@ -4730,18 +4812,11 @@ export class AudioEngine {
     if (this.nativeAudioEngaged) {
       this.audioEngineError = null;
       this.lastAudioErrorCategory = 'none';
-      if (this.workletNode) {
-        try {
-          this.workletNode.disconnect();
-        } catch {
-          // ignore
-        }
-      }
+      this.releaseWebAudioDspRuntimeForNative();
       if (this.ctx && typeof this.ctx.suspend === 'function' && this.ctx.state === 'running') {
         void this.ctx.suspend().catch(() => undefined);
       }
       this.syncAudioRateStatus(result.status.sampleRateHz || this.session.sampleRate);
-      this.workletSyncedState = null;
       this.postWorkletMessage(this.buildInitStateMessage(true, true));
     } else if (result.error) {
       this.audioEngineError = result.error;
@@ -13106,14 +13181,18 @@ export class AudioEngine {
       mainHeapUsedBytes: null,
       mainHeapTotalBytes: null,
       mainExternalBytes: null,
+      mainArrayBuffersBytes: null,
       mainGcEvents: 0,
       mainGcTotalMs: 0,
       workerRssBytes: null,
       workerHeapUsedBytes: null,
       workerHeapTotalBytes: null,
+      workerExternalBytes: null,
+      workerArrayBuffersBytes: null,
+      electronProcesses: [],
       rendererHeapUsedBytes: perfMem?.usedJSHeapSize ?? null,
       rendererHeapTotalBytes: perfMem?.totalJSHeapSize ?? null,
-      note: 'Memoria tomada off-RT al capturar snapshot. Eventos de GC medidos únicamente en proceso Main (Electron) sin hooks en el hilo de audio ni ASIO.',
+      note: 'Memoria tomada off-RT. El RSS del Worker Thread es el RSS del proceso Main compartido y no debe sumarse otra vez; heap/external/ArrayBuffers del Worker sí son específicos del hilo.',
     };
     let processCpu: ForensicProcessCpuSnapshot = {
       mainPercent: null,
@@ -13130,7 +13209,7 @@ export class AudioEngine {
       deviceName: null,
       driverName: null,
       sampleRateHz: this.session.sampleRate || PROJECT_SAMPLE_RATE,
-      bufferFrames: 128,
+      bufferFrames: 256,
       callbackAvgUs: 0,
       callbackP50Us: null,
       callbackP95Us: 0,
@@ -13144,7 +13223,9 @@ export class AudioEngine {
     };
     const commSummary = createEmptyCommCounters();
 
-    if (this.nativeAudioEngaged && this.nativeBridge?.getForensicSnapshot) {
+    // Desktop process memory is useful even while transport is STOP or Web Audio owns audio.
+    // The read-only IPC snapshot does not initialize or load the native ASIO addon.
+    if (this.nativeBridge?.getForensicSnapshot) {
       const snap = (await this.nativeBridge.getForensicSnapshot().catch(() => null)) as {
         worker?: ForensicWorkerSnapshot | null;
         asioNative?: ForensicAsioNativeSnapshot;
@@ -13157,9 +13238,17 @@ export class AudioEngine {
           heapUsedBytes: number;
           heapTotalBytes: number;
           externalBytes: number;
+          arrayBuffersBytes?: number;
           gcEvents: number;
           gcTotalMs: number;
         };
+        electronProcesses?: Array<{
+          pid: number;
+          type: string;
+          serviceName: string | null;
+          workingSetSizeKb: number | null;
+          privateBytes: number | null;
+        }>;
       } | null;
       if (snap) {
         worker = snap.worker ?? null;
@@ -13175,11 +13264,13 @@ export class AudioEngine {
             userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
           };
         }
+        memory.electronProcesses = snap.electronProcesses ?? [];
         if (snap.mainMemory) {
           memory.mainRssBytes = snap.mainMemory.rssBytes;
           memory.mainHeapUsedBytes = snap.mainMemory.heapUsedBytes;
           memory.mainHeapTotalBytes = snap.mainMemory.heapTotalBytes;
           memory.mainExternalBytes = snap.mainMemory.externalBytes;
+          memory.mainArrayBuffersBytes = snap.mainMemory.arrayBuffersBytes ?? null;
           memory.mainGcEvents = snap.mainMemory.gcEvents;
           memory.mainGcTotalMs = snap.mainMemory.gcTotalMs;
         }
@@ -13187,9 +13278,13 @@ export class AudioEngine {
           memory.workerRssBytes = worker.workerMemory.rssBytes;
           memory.workerHeapUsedBytes = worker.workerMemory.heapUsedBytes;
           memory.workerHeapTotalBytes = worker.workerMemory.heapTotalBytes;
+          memory.workerExternalBytes = worker.workerMemory.externalBytes ?? null;
+          memory.workerArrayBuffersBytes = worker.workerMemory.arrayBuffersBytes ?? null;
         }
       }
-    } else {
+    }
+
+    if (!this.nativeAudioEngaged) {
       workletOnly = await this.requestWorkletForensicSnapshot(1500);
       if (workletOnly) {
         commSummary.tapeSyncCount = workletOnly.tapeSyncCount;
@@ -21331,6 +21426,11 @@ export class AudioEngine {
   }
 
   public dispose(): void {
+    // Make teardown one-shot before invoking callbacks from stop(). A listener may
+    // synchronously trigger another dispose; repeated teardown must not retain or
+    // release the same native/WebAudio resources more than once.
+    if (this.disposed) return;
+    this.disposed = true;
     this.stop();
     this.postWorkletMessage({ type: 'dispose' });
     this.nativeAudioEngaged = false;
@@ -21491,11 +21591,8 @@ export class AudioEngine {
     this.deviceEnumerationSeq += 1;
     this.caseHost.clearPermanentReferenceBundle();
     this.caseHost.clearAllWorkspaces();
-    if (!this.disposed) {
-      this.disposed = true;
-      if (decrementActiveAudioEngineCount() === 0) {
-        clearPrintedDemoCache();
-      }
+    if (decrementActiveAudioEngineCount() === 0) {
+      clearPrintedDemoCache();
     }
   }
 }

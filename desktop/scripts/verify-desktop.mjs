@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Worker } from 'node:worker_threads';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +25,51 @@ assert.ok(fs.existsSync(preloadBundlePath), 'Missing desktop/dist/preload.cjs');
 assert.ok(fs.existsSync(path.join(rootDir, 'desktop', 'dist', 'asioDspWorker.cjs')), 'Missing desktop/dist/asioDspWorker.cjs');
 const mainCode = fs.readFileSync(mainBundlePath, 'utf8');
 const preloadCode = fs.readFileSync(preloadBundlePath, 'utf8');
+const workerBundlePath = path.join(rootDir, 'desktop', 'dist', 'asioDspWorker.cjs');
+const workerCode = fs.readFileSync(workerBundlePath, 'utf8');
+const workerExecutableCode = workerCode.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+assert.ok(!/createRequire|process\.dlopen|teac144_asio\.node/.test(workerExecutableCode), 'DSP Worker executable code must never load the native ASIO addon');
+assert.ok(/FALLBACK_POLL_INTERVAL_MS = 1/.test(workerCode), 'DSP Worker must use bounded 1 ms SAB polling without native addon loading');
+const mainSource = fs.readFileSync(path.join(rootDir, 'desktop', 'main.ts'), 'utf8');
+const audioEngineSource = fs.readFileSync(path.join(rootDir, 'src', 'engine', 'AudioEngine.ts'), 'utf8');
+assert.ok(
+  /private releaseWebAudioDspRuntimeForNative\(\)[\s\S]{0,1400}worklet\.port\.postMessage\(\{ type: 'dispose' \}\)/.test(audioEngineSource),
+  'Native ASIO takeover must dispose the disconnected Web Audio DSP core'
+);
+assert.ok(
+  /fallback\.onaudioprocess = null[\s\S]{0,700}this\.releaseLocalKernel\(\)/.test(audioEngineSource),
+  'Native ASIO takeover must detach the ScriptProcessor callback and release its local DSP kernel'
+);
+assert.ok(
+  /syncWorkletTapeToMain\(true, 1200\)[\s\S]{0,500}if \(this\.workletMayHavePendingTapeSync\)/.test(audioEngineSource),
+  'Native ASIO takeover must not discard unconfirmed tape writes'
+);
+assert.ok(
+  /if \(!this\.workletNode\)[\s\S]{0,160}await this\.attachAudioWorkletProcessor\(this\.ctx\)/.test(audioEngineSource),
+  'Stopping native ASIO must recreate the released AudioWorklet DSP core'
+);
+assert.ok(
+  /const processMemory = app\.getAppMetrics\(\)\.map/.test(mainSource) &&
+    /electronProcesses: processMemory/.test(mainSource),
+  'Forensic snapshot must expose per-process Electron memory metrics'
+);
+const asioManagerSource = fs.readFileSync(path.join(rootDir, 'desktop', 'asioManager.ts'), 'utf8');
+assert.ok(
+  /if \(!this\.workerReady\)[\s\S]{0,320}pendingWorkerCommands = this\.pendingWorkerCommands\.filter\(\(cmd\) => cmd\.type !== 'start'\)/.test(asioManagerSource),
+  'Stopping ASIO during Worker startup must cancel a queued start command'
+);
+assert.ok(
+  /operationBeforeStop = this\.activeControlOp;[\s\S]{0,600}while \(this\.activeControlOp !== null/.test(asioManagerSource),
+  'ASIO stop must wait for an in-flight control operation instead of racing start/recover'
+);
+assert.ok(
+  /if \(!this\.activeControlOp && !this\.recoveringFromReset && this\.addon\.consumeResetRequested\(\)\)/.test(asioManagerSource),
+  'ASIO reset recovery must not consume the reset flag while another control operation is active'
+);
+assert.ok(
+  /if \(!acknowledged && this\.worker === worker\)[\s\S]{0,500}await worker\.terminate\(\)/.test(asioManagerSource),
+  'A Worker that misses stop acknowledgement must be terminated before ASIO shared rings are reset'
+);
 assert.ok(/contextIsolation:\s*true/.test(mainCode), 'main.cjs must set contextIsolation: true');
 assert.ok(/nodeIntegration:\s*false/.test(mainCode), 'main.cjs must set nodeIntegration: false');
 assert.ok(/sandbox:\s*true/.test(mainCode), 'main.cjs must set sandbox: true');
@@ -40,6 +86,97 @@ assert.ok(!/\/app\/applet/.test(preloadCode), 'preload.cjs must not contain loca
 assert.ok(/exposeInMainWorld\(["']teac144Desktop["']/.test(preloadCode), 'preload.cjs must expose teac144Desktop bridge');
 assert.ok(/exposeInMainWorld\(["']__CASE_NATIVE_AUDIO_BRIDGE__["']/.test(preloadCode), 'preload.cjs must expose __CASE_NATIVE_AUDIO_BRIDGE__ bridge');
 assert.ok(!/\b(fs|child_process|net|http|https)\b/.test(preloadCode), 'preload.cjs must not expose Node IO modules');
+
+// 2b. Exercise the bundled DSP Worker lifecycle without a physical ASIO driver.
+async function verifyAsioWorkerLifecycle() {
+  const ctrlSab = new SharedArrayBuffer(32 * Int32Array.BYTES_PER_ELEMENT);
+  const captureSab = new SharedArrayBuffer(6 * 4096 * Float32Array.BYTES_PER_ELEMENT);
+  const renderSab = new SharedArrayBuffer(2 * 4096 * Float32Array.BYTES_PER_ELEMENT);
+  const worker = new Worker(workerBundlePath, {
+    workerData: {
+      ctrlSab,
+      captureSab,
+      renderSab,
+      inputChannels: 6,
+      outputChannels: 2,
+      capacityFrames: 4096,
+      deviceSampleRate: 44100,
+      projectSampleRate: 44100,
+      blockFrames: 256,
+    },
+  });
+  const waitForMessage = (type, timeoutMs) => new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      worker.off('message', onMessage);
+      worker.off('error', onError);
+    };
+    const onMessage = (message) => {
+      if (message?.type === 'error' || (message?.type === 'outbound' && message.message?.type === 'error')) {
+        cleanup();
+        reject(new Error(message.message?.message || message.message || 'DSP Worker reported an error'));
+      } else if (message?.type === type) {
+        cleanup();
+        resolve(message);
+      }
+    };
+    const onError = (error) => {
+      cleanup();
+      reject(error);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`DSP Worker timed out waiting for "${type}" after ${timeoutMs} ms`));
+    }, timeoutMs);
+    worker.on('message', onMessage);
+    worker.once('error', onError);
+  });
+
+  try {
+    const ready = await waitForMessage('ready', 15000);
+    assert.equal(ready.nativeWaitAvailable, false, 'DSP Worker must not load a native wait addon');
+    assert.equal(ready.nativeWaitError, null, 'DSP Worker must initialize without native addon errors');
+    // A single idle TEAC DSP core must stay bounded. Catch accidental duplicate cores
+    // or runaway initialization allocations before packaging an installer.
+    worker.postMessage({ type: 'getForensicSnapshot', requestId: 'startup-memory' });
+    const memorySnapshot = await waitForMessage('forensicSnapshot', 5000);
+    const workerHeapBytes = memorySnapshot.snapshot?.workerMemory?.heapUsedBytes;
+    assert.ok(
+      Number.isFinite(workerHeapBytes) && workerHeapBytes < 256 * 1024 * 1024,
+      `Idle DSP Worker heap must stay below 256 MiB (got ${workerHeapBytes} bytes)`
+    );
+    const ctrlView = new Int32Array(ctrlSab);
+    const captureView = new Float32Array(captureSab);
+    const renderView = new Float32Array(renderSab);
+    worker.postMessage({ type: 'start' });
+    // Inject one synthetic 256-frame planar capture block into the same SAB ring
+    // written by the native ASIO callback. The Worker must poll, consume and render it.
+    for (let ch = 0; ch < 6; ch++) {
+      captureView.fill(0.125, ch * 4096, ch * 4096 + 256);
+    }
+    Atomics.store(ctrlView, 8, 256);  // CAPTURE_WRITE_IDX
+    Atomics.store(ctrlView, 12, 1);   // CAPTURE_WRITE_SEQ
+    const blockDeadline = Date.now() + 3000;
+    while ((Atomics.load(ctrlView, 9) >>> 0) < 256 || (Atomics.load(ctrlView, 10) >>> 0) < 256) {
+      if (Date.now() >= blockDeadline) {
+        throw new Error('DSP Worker did not consume and render the synthetic 256-frame SAB block');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    assert.equal(Atomics.load(ctrlView, 9) >>> 0, 256, 'DSP Worker must consume exactly one capture block');
+    assert.equal(Atomics.load(ctrlView, 10) >>> 0, 256, 'DSP Worker must publish one render block');
+    for (let i = 0; i < 256; i++) {
+      assert.ok(Number.isFinite(renderView[i]), 'DSP Worker render output must contain finite samples');
+      assert.ok(Number.isFinite(renderView[4096 + i]), 'DSP Worker stereo render output must contain finite samples');
+    }
+    worker.postMessage({ type: 'stop' });
+    await waitForMessage('stopAck', 3000);
+    console.log('[verify-desktop] OK: DSP Worker ready/start/1ms-poll/stop lifecycle (44.1 kHz / 256).');
+  } finally {
+    await worker.terminate();
+  }
+}
+await verifyAsioWorkerLifecycle();
 
 // 3. dist/index.html uses relative URLs only
 assert.ok(fs.existsSync(distIndexPath), 'Missing dist/index.html (run build:web first)');

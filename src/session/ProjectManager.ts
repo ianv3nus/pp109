@@ -1566,9 +1566,28 @@ export interface StoredLocalProjectRecord {
   }>;
 }
 
+/** Lightweight project index; never contains PCM or Base64 audio payloads. */
+export interface StoredLocalProjectSummary {
+  projectId: string;
+  name: string;
+  machineId: MachineId;
+  sampleRate: SessionSampleRate;
+  updatedAtIso: string;
+  backups: Array<{ entry: ProjectBackupEntry }>;
+}
+
+interface StoredProjectBackup {
+  projectId: string;
+  backupId: string;
+  entry: ProjectBackupEntry;
+  bundle: PortableCaseProjectBundle;
+}
+
 const PROJECTS_DB_NAME = 'case_projects_v1';
-const PROJECTS_DB_VERSION = 1;
+const PROJECTS_DB_VERSION = 2;
 const STORE_PROJECTS = 'projects';
+const STORE_PROJECT_INDEX = 'project_index';
+const STORE_PROJECT_BACKUPS = 'project_backups';
 
 const memoryProjectsFallback = new Map<string, StoredLocalProjectRecord>();
 let cachedProjectsDbPromise: Promise<IDBDatabase> | null = null;
@@ -1577,10 +1596,50 @@ function openProjectsDb(): Promise<IDBDatabase> {
   if (cachedProjectsDbPromise) return cachedProjectsDbPromise;
   cachedProjectsDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(PROJECTS_DB_NAME, PROJECTS_DB_VERSION);
-    req.onupgradeneeded = () => {
+    req.onupgradeneeded = (event) => {
       const db = req.result;
+      const tx = req.transaction;
       if (!db.objectStoreNames.contains(STORE_PROJECTS)) {
         db.createObjectStore(STORE_PROJECTS, { keyPath: 'projectId' });
+      }
+      const indexStore = db.objectStoreNames.contains(STORE_PROJECT_INDEX)
+        ? tx!.objectStore(STORE_PROJECT_INDEX)
+        : db.createObjectStore(STORE_PROJECT_INDEX, { keyPath: 'projectId' });
+      const backupStore = db.objectStoreNames.contains(STORE_PROJECT_BACKUPS)
+        ? tx!.objectStore(STORE_PROJECT_BACKUPS)
+        : db.createObjectStore(STORE_PROJECT_BACKUPS, { keyPath: ['projectId', 'backupId'] });
+      if (!backupStore.indexNames.contains('projectId')) {
+        backupStore.createIndex('projectId', 'projectId', { unique: false });
+      }
+
+      // One-time v1 -> v2 migration: split the large embedded backup array out
+      // of each project record so routine saves no longer rewrite old audio.
+      if (event.oldVersion < 2 && event.oldVersion > 0) {
+        const legacyCursorReq = tx!.objectStore(STORE_PROJECTS).openCursor();
+        legacyCursorReq.onsuccess = () => {
+          const cursor = legacyCursorReq.result;
+          if (!cursor) return;
+          const legacy = cursor.value as StoredLocalProjectRecord;
+          const backups = Array.isArray(legacy.backups) ? legacy.backups : [];
+          for (const backup of backups) {
+            backupStore.put({
+              projectId: legacy.projectId,
+              backupId: backup.entry.id,
+              entry: backup.entry,
+              bundle: backup.bundle,
+            } satisfies StoredProjectBackup);
+          }
+          indexStore.put({
+            projectId: legacy.projectId,
+            name: legacy.name,
+            machineId: legacy.machineId,
+            sampleRate: legacy.sampleRate,
+            updatedAtIso: legacy.updatedAtIso,
+            backups: backups.map(({ entry }) => ({ entry })),
+          } satisfies StoredLocalProjectSummary);
+          cursor.update({ ...legacy, backups: [] });
+          cursor.continue();
+        };
       }
     };
     req.onsuccess = () => {
@@ -1601,7 +1660,7 @@ function openProjectsDb(): Promise<IDBDatabase> {
 export async function saveLocalProjectRecord(
   payload: SaveProjectPayload
 ): Promise<{
-  record: StoredLocalProjectRecord;
+  record: StoredLocalProjectSummary;
   backupCreated: boolean;
   skippedDuplicateBackup: boolean;
 }> {
@@ -1621,108 +1680,188 @@ export async function saveLocalProjectRecord(
   if (payload.shouldAbort?.()) {
     throw new ProjectSaveDeferredError();
   }
-  const existing = await getLocalProjectRecord(payload.projectId);
-  const backups = existing ? [...existing.backups] : [];
-  const lastBackupHash = backups.length > 0 ? backups[backups.length - 1].entry.contentHash : undefined;
+
+  const existingSummary = await getLocalProjectSummary(payload.projectId);
+  const backupEntries = existingSummary ? [...existingSummary.backups] : [];
+  const lastBackupHash = backupEntries.length > 0
+    ? backupEntries[backupEntries.length - 1].entry.contentHash
+    : undefined;
 
   let backupCreated = false;
   let skippedDuplicateBackup = false;
+  let newBackup: StoredProjectBackup | null = null;
   if (payload.createBackup) {
     if (lastBackupHash && lastBackupHash === manifest.contentHash) {
       skippedDuplicateBackup = true;
-      if (lastBackupHash) {
-        manifest.lastBackupContentHash = lastBackupHash;
-      }
+      manifest.lastBackupContentHash = lastBackupHash;
     } else {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       const id = `bkp-${stamp}-${manifest.contentHash.slice(0, 6)}`;
       manifest.lastBackupId = id;
       manifest.lastBackupContentHash = manifest.contentHash;
-      const bkpEntry: ProjectBackupEntry = {
+      const entry: ProjectBackupEntry = {
         id,
         relativePath: `Backups/${id}.caseproj.json`,
         createdAtIso: manifest.updatedAtIso,
         contentHash: manifest.contentHash,
         sampleRate: manifest.sampleRate,
       };
-      backups.push({
-        entry: bkpEntry,
+      newBackup = {
+        projectId: manifest.projectId,
+        backupId: id,
+        entry,
         bundle: {
           packageType: 'case-portable-project',
           schemaVersion: 1,
           manifest,
           audioWavBase64: bundle.audioWavBase64,
         },
-      });
-      // Keep bounded backup history (latest 20 snapshots)
-      if (backups.length > 20) {
-        backups.splice(0, backups.length - 20);
+      };
+      backupEntries.push({ entry });
+      if (backupEntries.length > 20) {
+        backupEntries.splice(0, backupEntries.length - 20);
       }
       backupCreated = true;
     }
   }
 
   if (payload.incrementalCache) {
-    if (manifest.lastBackupId) {
-      payload.incrementalCache.lastBackupId = manifest.lastBackupId;
-    }
+    if (manifest.lastBackupId) payload.incrementalCache.lastBackupId = manifest.lastBackupId;
     if (manifest.lastBackupContentHash) {
       payload.incrementalCache.lastBackupContentHash = manifest.lastBackupContentHash;
     }
   }
 
-  const record: StoredLocalProjectRecord = {
+  const summary: StoredLocalProjectSummary = {
     projectId: manifest.projectId,
     name: manifest.name,
     machineId: manifest.machineId,
     sampleRate: manifest.sampleRate,
     updatedAtIso: manifest.updatedAtIso,
-    bundle,
-    backups,
+    backups: backupEntries,
   };
 
   if (typeof indexedDB === 'undefined') {
-    memoryProjectsFallback.set(record.projectId, record);
-    return { record, backupCreated, skippedDuplicateBackup };
+    const existing = memoryProjectsFallback.get(summary.projectId);
+    const backups = existing ? [...existing.backups] : [];
+    if (newBackup) backups.push({ entry: newBackup.entry, bundle: newBackup.bundle });
+    if (backups.length > 20) backups.splice(0, backups.length - 20);
+    memoryProjectsFallback.set(summary.projectId, { ...summary, bundle, backups });
+    return { record: summary, backupCreated, skippedDuplicateBackup };
   }
 
   const db = await openProjectsDb();
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_PROJECTS, 'readwrite');
-    tx.objectStore(STORE_PROJECTS).put(record);
+    const tx = db.transaction(
+      [STORE_PROJECTS, STORE_PROJECT_INDEX, STORE_PROJECT_BACKUPS],
+      'readwrite'
+    );
+    tx.objectStore(STORE_PROJECTS).put({
+      projectId: summary.projectId,
+      name: summary.name,
+      machineId: summary.machineId,
+      sampleRate: summary.sampleRate,
+      updatedAtIso: summary.updatedAtIso,
+      bundle,
+    });
+    tx.objectStore(STORE_PROJECT_INDEX).put(summary);
+    const backupStore = tx.objectStore(STORE_PROJECT_BACKUPS);
+    if (newBackup) backupStore.put(newBackup);
+    const retainedIds = new Set(backupEntries.map(({ entry }) => entry.id));
+    for (const oldBackup of existingSummary?.backups ?? []) {
+      if (!retainedIds.has(oldBackup.entry.id)) {
+        backupStore.delete([summary.projectId, oldBackup.entry.id]);
+      }
+    }
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('Guardado local cancelado.'));
   });
-  return { record, backupCreated, skippedDuplicateBackup };
+  return { record: summary, backupCreated, skippedDuplicateBackup };
 }
 
 export async function getLocalProjectRecord(
-  projectId: string
+  projectId: string,
+  backupId?: string
 ): Promise<StoredLocalProjectRecord | null> {
   if (typeof indexedDB === 'undefined') {
-    return memoryProjectsFallback.get(projectId) ?? null;
+    const record = memoryProjectsFallback.get(projectId);
+    if (!record) return null;
+    return {
+      ...record,
+      backups: backupId
+        ? record.backups.filter((backup) => backup.entry.id === backupId)
+        : [],
+    };
   }
   const db = await openProjectsDb();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_PROJECTS, 'readonly');
-    const req = tx.objectStore(STORE_PROJECTS).get(projectId);
-    req.onsuccess = () => resolve((req.result as StoredLocalProjectRecord | undefined) ?? null);
+    const stores = backupId
+      ? [STORE_PROJECTS, STORE_PROJECT_BACKUPS]
+      : [STORE_PROJECTS];
+    const tx = db.transaction(stores, 'readonly');
+    const projectReq = tx.objectStore(STORE_PROJECTS).get(projectId);
+    const backupReq = backupId
+      ? tx.objectStore(STORE_PROJECT_BACKUPS).get([projectId, backupId])
+      : null;
+    tx.oncomplete = () => {
+      const project = projectReq.result as Omit<StoredLocalProjectRecord, 'backups'> | undefined;
+      if (!project) {
+        resolve(null);
+        return;
+      }
+      const backup = backupReq?.result as StoredProjectBackup | undefined;
+      resolve({
+        ...project,
+        backups: backup ? [{ entry: backup.entry, bundle: backup.bundle }] : [],
+      });
+    };
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function getLocalProjectSummary(
+  projectId: string
+): Promise<StoredLocalProjectSummary | null> {
+  if (typeof indexedDB === 'undefined') {
+    const record = memoryProjectsFallback.get(projectId);
+    return record ? {
+      projectId: record.projectId,
+      name: record.name,
+      machineId: record.machineId,
+      sampleRate: record.sampleRate,
+      updatedAtIso: record.updatedAtIso,
+      backups: record.backups.map(({ entry }) => ({ entry })),
+    } : null;
+  }
+  const db = await openProjectsDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_PROJECT_INDEX, 'readonly');
+    const req = tx.objectStore(STORE_PROJECT_INDEX).get(projectId);
+    req.onsuccess = () => resolve((req.result as StoredLocalProjectSummary | undefined) ?? null);
     req.onerror = () => reject(req.error);
   });
 }
 
-export async function listLocalProjectRecords(): Promise<StoredLocalProjectRecord[]> {
+export async function listLocalProjectRecords(): Promise<StoredLocalProjectSummary[]> {
   if (typeof indexedDB === 'undefined') {
-    return Array.from(memoryProjectsFallback.values()).sort((a, b) =>
-      b.updatedAtIso.localeCompare(a.updatedAtIso)
-    );
+    return Array.from(memoryProjectsFallback.values())
+      .map((record) => ({
+        projectId: record.projectId,
+        name: record.name,
+        machineId: record.machineId,
+        sampleRate: record.sampleRate,
+        updatedAtIso: record.updatedAtIso,
+        backups: record.backups.map(({ entry }) => ({ entry })),
+      }))
+      .sort((a, b) => b.updatedAtIso.localeCompare(a.updatedAtIso));
   }
   const db = await openProjectsDb();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_PROJECTS, 'readonly');
-    const req = tx.objectStore(STORE_PROJECTS).getAll();
+    const tx = db.transaction(STORE_PROJECT_INDEX, 'readonly');
+    const req = tx.objectStore(STORE_PROJECT_INDEX).getAll();
     req.onsuccess = () => {
-      const list = (req.result as StoredLocalProjectRecord[]) || [];
+      const list = (req.result as StoredLocalProjectSummary[]) || [];
       list.sort((a, b) => b.updatedAtIso.localeCompare(a.updatedAtIso));
       resolve(list);
     };
@@ -1737,8 +1876,21 @@ export async function deleteLocalProjectRecord(projectId: string): Promise<void>
   }
   const db = await openProjectsDb();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_PROJECTS, 'readwrite');
+    const tx = db.transaction(
+      [STORE_PROJECTS, STORE_PROJECT_INDEX, STORE_PROJECT_BACKUPS],
+      'readwrite'
+    );
     tx.objectStore(STORE_PROJECTS).delete(projectId);
+    tx.objectStore(STORE_PROJECT_INDEX).delete(projectId);
+    const backupStore = tx.objectStore(STORE_PROJECT_BACKUPS);
+    const cursorReq = backupStore.index('projectId').openCursor(IDBKeyRange.only(projectId));
+    cursorReq.onsuccess = () => {
+      const cursor = cursorReq.result;
+      if (cursor) {
+        cursor.delete();
+        cursor.continue();
+      }
+    };
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });

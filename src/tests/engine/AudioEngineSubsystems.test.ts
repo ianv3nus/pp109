@@ -272,4 +272,12 @@ describe('AudioEngine extracted subsystems (Etapa 2 B)', () => {
       engine.dispose();
     }
   });
+
+  it('makes AudioEngine disposal idempotent', () => {
+    const engine = new AudioEngine();
+    expect(() => {
+      engine.dispose();
+      engine.dispose();
+    }).not.toThrow();
+  });
 });

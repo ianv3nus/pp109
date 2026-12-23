@@ -8,6 +8,7 @@ import {
   buildProjectSaveArtifactsAsync,
   deleteLocalProjectRecord,
   getLocalProjectRecord,
+  getLocalProjectSummary,
   listLocalProjectRecords,
   openProjectFromDirectory,
   parsePortableProjectBundle,
@@ -20,7 +21,7 @@ import {
   saveProjectCopyToDirectory,
   saveProjectToDirectory,
   serializePortableProjectBundleAsync,
-  type StoredLocalProjectRecord,
+  type StoredLocalProjectSummary,
 } from '../session/ProjectManager';
 import type { CassetteLengthCode } from '../cassette/CassetteFormat';
 import type { ActiveProjectUiState, ProjectDialogMode } from '../ui/dialogs/ProjectManagerDialog';
@@ -450,7 +451,7 @@ export const App: React.FC = () => {
     autosaveCoordinatorRef.current = new ProjectAutosaveCoordinator();
   }
   const autosaveCoordinator = autosaveCoordinatorRef.current;
-  const [localProjects, setLocalProjects] = useState<StoredLocalProjectRecord[]>([]);
+  const [localProjects, setLocalProjects] = useState<StoredLocalProjectSummary[]>([]);
   const [lastProjectInspection, setLastProjectInspection] = useState<ProjectOpenInspection | null>(null);
   const [activeProject, setActiveProject] = useState<ActiveProjectUiState>(() => ({
     projectId: `proj-init-${Date.now()}`,
@@ -648,7 +649,11 @@ export const App: React.FC = () => {
                 ? 'Sin cambios desde el último respaldo (duplicado evitado)'
                 : prev.lastBackupStatusNote,
           }));
-          await refreshLocalProjects();
+          // Only refresh the heavyweight project index while its dialog is visible.
+          // ProjectManagerDialog refreshes on open; autosave must not compete with the next take/channel arm.
+          if (openDialogRef.current === 'projects') {
+            await refreshLocalProjects();
+          }
         },
         options,
         () => engine.isTransportActiveOrRecording()
@@ -915,12 +920,15 @@ export const App: React.FC = () => {
 
   const handleOpenLocalProject = useCallback(
     async (projectId: string, backupId?: string) => {
-      const rec = await getLocalProjectRecord(projectId);
+      const [rec, summary] = await Promise.all([
+        getLocalProjectRecord(projectId, backupId),
+        getLocalProjectSummary(projectId),
+      ]);
       if (!rec) {
         throw new Error('No se encontró el proyecto en almacenamiento local.');
       }
       const targetBundle = backupId
-        ? rec.backups.find((b) => b.entry.id === backupId)?.bundle ?? rec.bundle
+        ? rec.backups[0]?.bundle ?? rec.bundle
         : rec.bundle;
       await engine.ensureAudioInputDevices().catch(() => {});
       const { inspection, trackBuffers } = parsePortableProjectBundle(
@@ -945,8 +953,8 @@ export const App: React.FC = () => {
         autosaveEnabled: inspection.manifest.autosaveEnabled ?? true,
         dirty: false,
         lastSavedAtIso: inspection.manifest.updatedAtIso,
-        lastBackupAtIso: rec.backups[rec.backups.length - 1]?.entry.createdAtIso ?? null,
-        lastBackupStatusNote: `${rec.backups.length} respaldo(s) disponibles`,
+        lastBackupAtIso: summary?.backups[summary.backups.length - 1]?.entry.createdAtIso ?? null,
+        lastBackupStatusNote: `${summary?.backups.length ?? 0} respaldo(s) disponibles`,
       };
       setActiveProject(nextProjState);
       activeProjectRef.current = nextProjState;

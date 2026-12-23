@@ -1,13 +1,13 @@
 /**
  * Project Audio Standard:
  * - Supported session work sample rates: 44,100 Hz (PERFORMANCE) and 48,000 Hz (REFERENCE)
- * - Default/canonical reference sample rate for legacy sessions: 48,000 Hz
+ * - Default working sample rate: 44,100 Hz
  * - Primary PCM storage / mixdown export depth: 24-bit signed integer PCM
  * - Internal DSP processing format: 32-bit floating point (Float32Array / IEEE float)
  */
 export type SessionSampleRate = 44100 | 48000;
 export const SESSION_SAMPLE_RATES: readonly SessionSampleRate[] = [44100, 48000];
-export const PROJECT_SAMPLE_RATE = 48000;
+export const PROJECT_SAMPLE_RATE = 44100;
 export const PROJECT_PCM_BIT_DEPTH = 24 as const;
 export const PROJECT_INTERNAL_FORMAT = 'float32' as const;
 export const MAX_PHYSICAL_AUDIO_CHANNELS = 32 as const;

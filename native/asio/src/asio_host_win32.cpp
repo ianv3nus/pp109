@@ -740,7 +740,7 @@ class Win32AsioHost final : public IAsioHost {
       snap.deviceName = activeDeviceName_;
       snap.driverName = activeDriverName_;
       snap.sampleRateHz = activeSampleRateHz_;
-      snap.bufferFrames = hasActiveCaps_ ? activeCaps_.bufferFrames : 128;
+      snap.bufferFrames = hasActiveCaps_ ? activeCaps_.bufferFrames : 256;
       snap.hasInputLatency = hasActiveCaps_ && activeCaps_.hasInputLatency;
       snap.reportedInputLatencyMs = hasActiveCaps_ ? activeCaps_.reportedInputLatencyMs : 0.0;
       snap.hasOutputLatency = hasActiveCaps_ && activeCaps_.hasOutputLatency;
@@ -802,7 +802,7 @@ class Win32AsioHost final : public IAsioHost {
   std::string activeDeviceId_;
   std::string activeDeviceName_;
   std::string activeDriverName_;
-  std::uint32_t activeSampleRateHz_ = 48000;
+  std::uint32_t activeSampleRateHz_ = 44100;
   bool hasActiveCaps_ = false;
   AsioCapabilities activeCaps_{};
 };
@@ -2898,7 +2898,7 @@ class Win32CwAsioHost final : public IAsioHost {
       snap.deviceName = activeDeviceName_;
       snap.driverName = activeDriverName_;
       snap.sampleRateHz = activeSampleRateHz_;
-      snap.bufferFrames = hasActiveCaps_ ? activeCaps_.bufferFrames : 128;
+      snap.bufferFrames = hasActiveCaps_ ? activeCaps_.bufferFrames : 256;
       snap.hasInputLatency = hasActiveCaps_ && activeCaps_.hasInputLatency;
       snap.reportedInputLatencyMs = hasActiveCaps_ ? activeCaps_.reportedInputLatencyMs : 0.0;
       snap.hasOutputLatency = hasActiveCaps_ && activeCaps_.hasOutputLatency;
@@ -2981,7 +2981,7 @@ class Win32CwAsioHost final : public IAsioHost {
   std::string activeDeviceId_;
   std::string activeDeviceName_;
   std::string activeDriverName_;
-  std::uint32_t activeSampleRateHz_ = 48000;
+  std::uint32_t activeSampleRateHz_ = 44100;
   bool hasActiveCaps_ = false;
   AsioCapabilities activeCaps_{};
 };

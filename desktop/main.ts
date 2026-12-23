@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { PerformanceObserver } from 'node:perf_hooks';
 import { DesktopAsioManager } from './asioManager';
 import { AsioDiagnosticLogger } from './asioDiagnosticLogger';
@@ -136,15 +137,21 @@ function registerDistProtocol(distDir: string): void {
       return new Response('Forbidden', { status: 403 });
     }
     try {
-      const data = await fs.promises.readFile(targetPath);
+      // Stream packaged assets directly from disk. readFile() + Uint8Array() duplicated
+      // every JS/WASM/audio/image asset in the Electron main process before Chromium
+      // consumed it, causing avoidable peak private bytes on low-memory machines.
+      const response = await net.fetch(pathToFileURL(targetPath).toString());
+      if (!response.ok) {
+        return new Response('Not Found', { status: 404 });
+      }
+      const headers = new Headers(response.headers);
       const ext = path.extname(targetPath).toLowerCase();
-      const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
-      return new Response(new Uint8Array(data), {
-        status: 200,
-        headers: {
-          'Content-Type': contentType,
-          'Cache-Control': 'no-cache',
-        },
+      headers.set('Content-Type', MIME_TYPES[ext] ?? 'application/octet-stream');
+      headers.set('Cache-Control', 'no-cache');
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
       });
     } catch {
       return new Response('Not Found', { status: 404 });
@@ -271,8 +278,8 @@ function buildIdleNativeStatus(reason: string | null = null): Record<string, unk
     deviceId: null,
     deviceName: null,
     driverName: null,
-    sampleRateHz: 48000,
-    bufferFrames: 128,
+    sampleRateHz: 44100,
+    bufferFrames: 256,
     exclusiveMode: false,
     synchronizedAdcDacCallback: false,
     reportedInputLatencyMs: null,
@@ -446,7 +453,7 @@ function registerIpcHandlers(): void {
           ok: false,
           captured: new Float32Array(0),
           sampleRateHz: req.sampleRateHz,
-          bufferFrames: 128,
+          bufferFrames: 256,
           backend: 'native-asio-bridge',
           driverName: '',
           deviceName: '',
@@ -465,7 +472,7 @@ function registerIpcHandlers(): void {
           ok: false,
           captured: new Float32Array(0),
           sampleRateHz: req.sampleRateHz,
-          bufferFrames: 128,
+          bufferFrames: 256,
           backend: 'native-asio-bridge',
           driverName: '',
           deviceName: '',
@@ -517,8 +524,8 @@ function registerIpcHandlers(): void {
           deviceState: 'unavailable',
           deviceName: null,
           driverName: null,
-          sampleRateHz: 48000,
-          bufferFrames: 128,
+          sampleRateHz: 44100,
+          bufferFrames: 256,
           callbackAvgUs: 0,
           callbackP50Us: null,
           callbackP95Us: 0,
@@ -542,6 +549,26 @@ function registerIpcHandlers(): void {
         };
     const comm = worker ? { ...worker.comm, ...ipc } : { ...createEmptyCommCounters(), ...ipc };
     const mem = process.memoryUsage();
+    const rendererJsMemory = mainWindow && !mainWindow.isDestroyed()
+      ? await mainWindow.webContents.executeJavaScript(`
+          (() => {
+            const m = performance && 'memory' in performance ? performance.memory : null;
+            return m ? {
+              usedJsHeapSizeBytes: m.usedJSHeapSize ?? null,
+              totalJsHeapSizeBytes: m.totalJSHeapSize ?? null,
+              jsHeapSizeLimitBytes: m.jsHeapSizeLimit ?? null,
+            } : null;
+          })()
+        `, true).catch(() => null)
+      : null;
+    const processMemory = app.getAppMetrics().map((metric) => ({
+      pid: metric.pid,
+      type: metric.type,
+      serviceName: metric.serviceName ?? null,
+      workingSetSizeKb: metric.memory?.workingSetSize ?? null,
+      peakWorkingSetSizeKb: metric.memory?.peakWorkingSetSize ?? null,
+      privateBytesKb: metric.memory?.privateBytes ?? null,
+    }));
     return {
       worker,
       asioNative,
@@ -562,9 +589,12 @@ function registerIpcHandlers(): void {
         heapUsedBytes: mem.heapUsed,
         heapTotalBytes: mem.heapTotal,
         externalBytes: mem.external,
+        arrayBuffersBytes: mem.arrayBuffers,
         gcEvents: mainGcEvents,
         gcTotalMs: mainGcTotalMs,
       },
+      rendererJsMemory,
+      electronProcesses: processMemory,
     };
   });
   ipcMain.handle(
@@ -757,13 +787,66 @@ function createMainWindow(): BrowserWindow {
 
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
+  // Observe renderer main-thread stalls without changing audio processing or UI behavior.
+  win.webContents.on('did-finish-load', () => {
+    void win.webContents.executeJavaScript(`(() => {
+      if (window.__teac144LongTaskStats) return;
+      const stats = { count: 0, totalMs: 0, maxMs: 0, recentMs: [] };
+      window.__teac144LongTaskStats = stats;
+      try {
+        const observer = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            const duration = Number(entry.duration) || 0;
+            stats.count += 1;
+            stats.totalMs += duration;
+            stats.maxMs = Math.max(stats.maxMs, duration);
+            stats.recentMs.push(Number(duration.toFixed(1)));
+            if (stats.recentMs.length > 12) stats.recentMs.shift();
+          }
+        });
+        observer.observe({ type: 'longtask', buffered: true });
+      } catch {
+        stats.unavailable = true;
+      }
+    })()`).catch(() => undefined);
+  });
+
   win.webContents.on('will-navigate', (event, targetUrl) => {
     if (!isAllowedAppOrigin(targetUrl, devServerUrl)) {
       event.preventDefault();
     }
   });
 
+  const logRendererFailureMemory = (reason: string) => {
+    try {
+      const processes = app.getAppMetrics().map((metric) => ({
+        pid: metric.pid,
+        type: metric.type,
+        serviceName: metric.serviceName ?? null,
+        cpuPercent: metric.cpu?.percentCPUUsage != null
+          ? Number(metric.cpu.percentCPUUsage.toFixed(1))
+          : null,
+        workingSetMb: metric.memory?.workingSetSize != null
+          ? Number((metric.memory.workingSetSize / 1024).toFixed(1))
+          : null,
+        privateMb: metric.memory?.privateBytes != null
+          ? Number((metric.memory.privateBytes / 1024).toFixed(1))
+          : null,
+      }));
+      getStartupDiagLogger().log('WARN', 'renderer-memory-at-failure', reason, {
+        processCount: processes.length,
+        processes,
+      });
+    } catch (error) {
+      getStartupDiagLogger().log('WARN', 'renderer-memory-at-failure', 'Could not capture process memory', {
+        reason,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
   win.webContents.on('render-process-gone', (_event, details) => {
+    logRendererFailureMemory('render-process-gone');
     getStartupDiagLogger().log('ERROR', 'renderer', 'render-process-gone', {
       reason: details.reason,
       exitCode: details.exitCode,
@@ -771,6 +854,7 @@ function createMainWindow(): BrowserWindow {
   });
 
   win.on('unresponsive', () => {
+    logRendererFailureMemory('BrowserWindow became unresponsive');
     getStartupDiagLogger().log('WARN', 'renderer', 'BrowserWindow became unresponsive');
   });
 
@@ -842,6 +926,83 @@ if (!gotSingleInstanceLock) {
     });
     createMainWindow();
 
+    // Low-overhead startup memory census. This records actual Electron process
+    // working sets/private bytes after Chromium has initialized, without touching
+    // the audio graph, ASIO backend, or DSP buffers.
+    const startupMemoryTimers = [3000, 15000, 60000, 120000, 300000].map((delayMs) => {
+      const timer = setTimeout(async () => {
+        try {
+          const metrics = app.getAppMetrics().map((metric) => ({
+            pid: metric.pid,
+            type: metric.type,
+            serviceName: metric.serviceName ?? null,
+            workingSetMb: metric.memory?.workingSetSize != null
+              ? Number((metric.memory.workingSetSize / 1024).toFixed(1))
+              : null,
+            privateMb: metric.memory?.privateBytes != null
+              ? Number((metric.memory.privateBytes / 1024).toFixed(1))
+              : null,
+          }));
+          const main = process.memoryUsage();
+          let renderer = null;
+          const win = mainWindow;
+          if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+            renderer = await win.webContents.executeJavaScript(`(() => {
+              const memory = performance && 'memory' in performance ? performance.memory : null;
+              const resources = performance.getEntriesByType('resource');
+              let transferBytes = 0;
+              let decodedBytes = 0;
+              for (const item of resources) {
+                transferBytes += Number(item.transferSize || 0);
+                decodedBytes += Number(item.decodedBodySize || 0);
+              }
+              return {
+                jsHeapUsedMb: memory ? Number((memory.usedJSHeapSize / 1048576).toFixed(1)) : null,
+                jsHeapTotalMb: memory ? Number((memory.totalJSHeapSize / 1048576).toFixed(1)) : null,
+                jsHeapLimitMb: memory ? Number((memory.jsHeapSizeLimit / 1048576).toFixed(1)) : null,
+                domNodeCount: document.getElementsByTagName('*').length,
+                canvasCount: document.getElementsByTagName('canvas').length,
+                mediaElementCount: document.querySelectorAll('audio,video').length,
+                resourceEntryCount: resources.length,
+                resourceTransferMb: Number((transferBytes / 1048576).toFixed(1)),
+                resourceDecodedMb: Number((decodedBytes / 1048576).toFixed(1)),
+                visibilityState: document.visibilityState,
+                longTasks: window.__teac144LongTaskStats ? {
+                  count: window.__teac144LongTaskStats.count,
+                  totalMs: Number(window.__teac144LongTaskStats.totalMs.toFixed(1)),
+                  maxMs: Number(window.__teac144LongTaskStats.maxMs.toFixed(1)),
+                  recentMs: window.__teac144LongTaskStats.recentMs.slice(),
+                  unavailable: Boolean(window.__teac144LongTaskStats.unavailable),
+                } : null,
+              };
+            })()`, true).catch((error) => ({
+              unavailable: error instanceof Error ? error.message : String(error),
+            }));
+          }
+          getStartupDiagLogger().log('INFO', 'startup-memory', 'Electron process memory census', {
+            elapsedMs: delayMs,
+            mainPid: process.pid,
+            mainRssMb: Number((main.rss / 1048576).toFixed(1)),
+            mainHeapUsedMb: Number((main.heapUsed / 1048576).toFixed(1)),
+            mainExternalMb: Number((main.external / 1048576).toFixed(1)),
+            processCount: metrics.length,
+            totalWorkingSetMb: Number(metrics.reduce((sum, item) => sum + (item.workingSetMb ?? 0), 0).toFixed(1)),
+            totalPrivateMb: Number(metrics.reduce((sum, item) => sum + (item.privateMb ?? 0), 0).toFixed(1)),
+            processes: metrics,
+            renderer,
+          });
+        } catch (error) {
+          getStartupDiagLogger().log('WARN', 'startup-memory', 'Memory census failed', {
+            elapsedMs: delayMs,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }, delayMs);
+      timer.unref?.();
+      return timer;
+    });
+    app.once('before-quit', () => startupMemoryTimers.forEach((timer) => clearTimeout(timer)));
+
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         createMainWindow();
@@ -861,9 +1022,23 @@ if (!gotSingleInstanceLock) {
     );
   });
 
-  app.on('before-quit', () => {
-    asioManager?.dispose();
+  let audioShutdownStarted = false;
+  let audioShutdownComplete = false;
+  app.on('before-quit', (event) => {
+    if (audioShutdownComplete) return;
+    event.preventDefault();
+    if (audioShutdownStarted) return;
+    audioShutdownStarted = true;
+    const manager = asioManager;
     asioManager = null;
+    void (async () => {
+      try {
+        await manager?.dispose();
+      } finally {
+        audioShutdownComplete = true;
+        app.quit();
+      }
+    })();
   });
 
   app.on('window-all-closed', () => {

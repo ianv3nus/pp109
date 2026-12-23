@@ -463,7 +463,6 @@ export const DEFAULT_TAPE_SYNC_MAX_BYTES_PER_BATCH = 128 * 1024;
 export const DEFAULT_REALTIME_MIXDOWN_BATCH_FRAMES = 2048;
 export const DEFAULT_REALTIME_MIXDOWN_RING_CAPACITY = 32768;
 const MAX_UNACKED_SLICES_PER_CHUNK = 4;
-const MAX_COALESCED_REQUEST_IDS = 32;
 const CHUNK_KEY_STRIDE = 1_048_576;
 
 const MAX_WORKLET_INPUT_CHANNELS = 6;
@@ -1426,10 +1425,9 @@ export class WorkletProcessorCore {
     const ringR = this.mixdownRingR!;
     const cap = this.mixdownRingCapacity;
 
-    // Backpressure: if incoming block exceeds free space, emit one bounded batch to free room.
-    if (this.mixdownRingCount + frameCount > cap) {
-      this.flushMixdownBatch(this.mixdownBatchFrames, false);
-    }
+    // Never allocate, copy or postMessage from the real-time audio block to relieve
+    // backpressure. The host auxiliary scheduler drains this ring outside process().
+    // If the bounded ring is exhausted, account for the exact lost frame count below.
     const freeSpace = cap - this.mixdownRingCount;
     const toWrite = frameCount <= freeSpace ? frameCount : freeSpace;
     if (toWrite < frameCount) {
@@ -1827,9 +1825,6 @@ export class WorkletProcessorCore {
     const maxTracks = state.maxTracks;
 
     if (requestId && !state.requestIds.includes(requestId)) {
-      if (state.requestIds.length >= MAX_COALESCED_REQUEST_IDS) {
-        state.requestIds.shift();
-      }
       state.requestIds.push(requestId);
     }
 

@@ -1081,7 +1081,7 @@ describe('Etapa 7 — Benchmarks comparativos, SRC nativo, compatibilidad 44.1/4
       await engine.createNewSession({ sampleRate: sessionSr });
       expect(PROJECT_PCM_BIT_DEPTH).toBe(24);
       expect(PROJECT_INTERNAL_FORMAT).toBe('float32');
-      expect(PROJECT_SAMPLE_RATE).toBe(48000);
+      expect(PROJECT_SAMPLE_RATE).toBe(44100);
       expect(getSessionSampleRateInfo(sessionSr).sampleRate).toBe(sessionSr);
 
       const n = sessionSr; // 1.0 s tone

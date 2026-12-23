@@ -31,7 +31,7 @@ export interface AsioHostInfo {
 
 export interface AsioNativeAddon {
   getHostInfo(): AsioHostInfo;
-  enumerateDrivers(): Array<Record<string, unknown>>;
+  enumerateDrivers(): Promise<Array<Record<string, unknown>>>;
   attachSharedBuffers(
     ctrlView: Int32Array,
     captureView: Float32Array,
@@ -45,25 +45,26 @@ export interface AsioNativeAddon {
     sampleRateHz: number;
     preferredBufferFrames: number;
     channelCount?: number;
-  }): {
+  }): Promise<{
     ok: boolean;
     error?: string;
     status: Record<string, unknown>;
     capabilities?: Record<string, unknown>;
-  };
-  stop(): { ok: boolean; error?: string; status: Record<string, unknown> };
-  recover(): {
+  }>;
+  stop(): Promise<{ ok: boolean; error?: string; status: Record<string, unknown> }>;
+  recover(): Promise<{
     ok: boolean;
     error?: string;
     status: Record<string, unknown>;
     capabilities?: Record<string, unknown>;
-  };
-  openControlPanel(): { ok: boolean; error?: string; status: Record<string, unknown> };
+  }>;
+  openControlPanel(): Promise<{ ok: boolean; error?: string; status: Record<string, unknown> }>;
   getCapabilities(): Record<string, unknown> | null;
   getStatus(): Record<string, unknown>;
   waitForCaptureBlock(lastSeq: number, timeoutMs: number): boolean;
+  waitForCaptureBlockAsync?(lastSeq: number, timeoutMs: number): Promise<boolean>;
   consumeResetRequested(): boolean;
-  refreshLatenciesIfNeeded?(): boolean;
+  refreshLatenciesIfNeeded?(): Promise<boolean>;
   armLoopbackProbe(req: {
     inputChannelIndex: number;
     outputChannelIndex: number;
@@ -83,7 +84,7 @@ export interface AsioNativeAddon {
     measurementScope?: string;
     captured: Float32Array | null;
   };
-  dispose(): boolean;
+  dispose(): Promise<boolean>;
   setDiagnosticLogPath?(filePath: string): boolean;
   consumeDiagnosticEvents?(): string[];
 }
@@ -128,6 +129,8 @@ export class DesktopAsioManager {
   private workerReady = false;
   private workerNativeWaitAvailable = false;
   private workerNativeWaitError: string | null = null;
+  private captureWakeEnabled = false;
+  private captureWakeInFlight = false;
   private pendingWorkerCommands: AsioWorkerCommand[] = [];
   private latestWorkerStats: AsioWorkerStats = {
     dspAvgUs: 0,
@@ -149,6 +152,7 @@ export class DesktopAsioManager {
     nativeWaitError: null,
   };
   private monitorTimer: NodeJS.Timeout | null = null;
+  private latencyRefreshInFlight = false;
   private recoveringFromReset = false;
   private dspNeedsResync = false;
   private stopAckWaiters: Array<() => void> = [];
@@ -217,7 +221,6 @@ export class DesktopAsioManager {
           'start',
           'stop',
           'recover',
-          'waitForCaptureBlock',
           'dispose',
         ];
         const missingExports = requiredExports.filter((fn) => typeof mod[fn] !== 'function');
@@ -245,7 +248,8 @@ export class DesktopAsioManager {
           this.logger.log('INFO', 'addon-load', 'Native addon loaded successfully', {
             addonPath: candidate,
             hasDiagnosticHooks: typeof mod.setDiagnosticLogPath === 'function',
-            nativeWaitAvailable: true,
+            nativeWaitAvailable: false,
+            workerCaptureMode: 'bounded-sab-polling-1ms',
             hostInfo,
           });
           return;
@@ -345,8 +349,7 @@ export class DesktopAsioManager {
       deviceSampleRate: sampleRateHz,
       projectSampleRate,
       blockFrames,
-      addonPath: this.addonPath,
-      requireNativeWait: true,
+      nativeWakeAvailable: typeof this.addon?.waitForCaptureBlockAsync === 'function',
     };
 
     const worker = new Worker(workerEntry, { workerData });
@@ -363,21 +366,17 @@ export class DesktopAsioManager {
           nativeWaitAvailable: ev.nativeWaitAvailable,
           nativeWaitError: ev.nativeWaitError,
         };
-        if (!ev.nativeWaitAvailable) {
-          const reason =
-            ev.nativeWaitError ??
-            'El worker ASIO no pudo inicializar waitForCaptureBlock(); se detiene el stream para evitar busy-spin.';
+        if (!ev.nativeWaitAvailable && ev.nativeWaitError) {
+          const reason = ev.nativeWaitError;
           this.pendingWorkerCommands = [];
           this.logger.log('ERROR', 'dsp-worker', reason);
           this.stopMonitorTimer();
           if (this.addon) {
-            try {
-              this.addon.stop();
-            } catch (err) {
-              this.logger.log('ERROR', 'stop', 'Exception during addon.stop() after native wait failure', {
+            void this.addon.stop().catch((err) => {
+              this.logger.log('ERROR', 'stop', 'Exception during addon.stop() after worker wait initialization failure', {
                 error: err instanceof Error ? err.message : String(err),
               });
-            }
+            });
           }
           const status = this.getStatus();
           status.state = 'error';
@@ -386,6 +385,9 @@ export class DesktopAsioManager {
           status.lastError = reason;
           this.callbacks.onStatusChange(status);
           return;
+        }
+        if (!ev.nativeWaitAvailable) {
+          this.logger.log('INFO', 'dsp-worker', 'Worker uses bounded 1 ms SAB polling; native addon remains loaded only in Electron Main.');
         }
         while (this.pendingWorkerCommands.length > 0) {
           const cmd = this.pendingWorkerCommands.shift();
@@ -452,20 +454,47 @@ export class DesktopAsioManager {
     this.worker = worker;
   }
 
-  private async stopWorkerAndWaitAck(timeoutMs = 150): Promise<void> {
-    if (!this.worker || !this.workerReady) return;
-    await new Promise<void>((resolve) => {
+  private async stopWorkerAndWaitAck(timeoutMs = 1000): Promise<void> {
+    if (!this.worker) return;
+    // A Worker does not accept commands from this manager until its ready event.
+    // If stop arrives during startup, cancel any queued start before it can be
+    // flushed by the ready handler. The native stream can then be stopped safely.
+    if (!this.workerReady) {
+      this.pendingWorkerCommands = this.pendingWorkerCommands.filter((cmd) => cmd.type !== 'start');
+      return;
+    }
+    const worker = this.worker;
+    const acknowledged = await new Promise<boolean>((resolve) => {
       let settled = false;
-      const done = () => {
+      const onAck = () => done(true);
+      const done = (acknowledged: boolean) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        resolve();
+        const waiterIndex = this.stopAckWaiters.indexOf(onAck);
+        if (waiterIndex >= 0) this.stopAckWaiters.splice(waiterIndex, 1);
+        resolve(acknowledged);
       };
-      const timer = setTimeout(done, timeoutMs);
-      this.stopAckWaiters.push(done);
+      const timer = setTimeout(() => done(false), timeoutMs);
+      this.stopAckWaiters.push(onAck);
       this.postWorker({ type: 'stop' });
     });
+    if (!acknowledged && this.worker === worker) {
+      // Never reset native SAB rings while a timed-out Worker could still be
+      // reading/writing them. Termination is the safety barrier before addon.stop().
+      this.logger.log('WARN', 'stop', 'DSP Worker did not acknowledge stop; terminating it before resetting ASIO shared buffers.');
+      this.worker = null;
+      this.workerReady = false;
+      this.pendingWorkerCommands = [];
+      try {
+        await worker.terminate();
+      } catch (err) {
+        this.logger.log('ERROR', 'stop', 'Failed to terminate unresponsive DSP Worker', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+        throw err;
+      }
+    }
   }
 
   private dispatchWorkerCommand(worker: Worker, cmd: AsioWorkerCommand): void {
@@ -488,14 +517,63 @@ export class DesktopAsioManager {
     }
   }
 
+  private startCaptureWakeLoop(): void {
+    if (!this.addon?.waitForCaptureBlockAsync || !this.ctrlView) return;
+    this.captureWakeEnabled = true;
+    this.waitForNextCaptureWake();
+  }
+
+  private stopCaptureWakeLoop(): void {
+    this.captureWakeEnabled = false;
+  }
+
+  private waitForNextCaptureWake(): void {
+    const addon = this.addon;
+    const ctrl = this.ctrlView;
+    if (!this.captureWakeEnabled || this.captureWakeInFlight || !addon?.waitForCaptureBlockAsync || !ctrl) return;
+    this.captureWakeInFlight = true;
+    const lastSeq = Atomics.load(ctrl, SAB_CTRL.CAPTURE_WRITE_SEQ) >>> 0;
+    void addon.waitForCaptureBlockAsync(lastSeq, 1000)
+      .then((woken) => {
+        if (this.captureWakeEnabled && woken) this.postWorker({ type: 'captureWake' });
+      })
+      .catch((err) => {
+        if (this.captureWakeEnabled) {
+          this.logger.log('ERROR', 'capture-wake', 'Native asynchronous capture wait failed; switching DSP worker to bounded polling fallback.', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+          this.captureWakeEnabled = false;
+          this.postWorker({ type: 'captureWakeFallback' });
+        }
+      })
+      .finally(() => {
+        this.captureWakeInFlight = false;
+        if (this.captureWakeEnabled) this.waitForNextCaptureWake();
+      });
+  }
+
   private startMonitorTimer(): void {
     this.stopMonitorTimer();
     this.monitorTimer = setInterval(() => {
       if (!this.addon) return;
-      if (typeof this.addon.refreshLatenciesIfNeeded === 'function') {
-        this.addon.refreshLatenciesIfNeeded();
+      if (
+        typeof this.addon.refreshLatenciesIfNeeded === 'function' &&
+        !this.latencyRefreshInFlight
+      ) {
+        this.latencyRefreshInFlight = true;
+        void this.addon
+          .refreshLatenciesIfNeeded()
+          .catch((err) => {
+            this.logger.log('WARN', 'latency-refresh', 'Background ASIO latency refresh failed', {
+              error: err instanceof Error ? err.message : String(err),
+            });
+          })
+          .finally(() => {
+            this.latencyRefreshInFlight = false;
+          });
       }
-      if (!this.recoveringFromReset && this.addon.consumeResetRequested()) {
+      // Do not consume the one-shot native reset flag while another control operation owns the ASIO host.
+      if (!this.activeControlOp && !this.recoveringFromReset && this.addon.consumeResetRequested()) {
         this.recoveringFromReset = true;
         void this.recoverDevice().finally(() => {
           this.recoveringFromReset = false;
@@ -533,8 +611,8 @@ export class DesktopAsioManager {
       deviceId: null,
       deviceName: null,
       driverName: null,
-      sampleRateHz: 48000,
-      bufferFrames: 128,
+      sampleRateHz: 44100,
+      bufferFrames: 256,
       exclusiveMode: false,
       synchronizedAdcDacCallback: false,
       reportedInputLatencyMs: null,
@@ -594,12 +672,8 @@ export class DesktopAsioManager {
     const resolvedLastError =
       base.lastError ??
       (base.state !== 'running' && this.lastEnumerateError ? this.lastEnumerateError : undefined);
-    const addonHasNativeWait = typeof this.addon.waitForCaptureBlock === 'function';
-    const nativeWaitAvailable =
-      this.worker && this.workerReady ? this.workerNativeWaitAvailable : addonHasNativeWait;
-    const nativeWaitError =
-      this.workerNativeWaitError ??
-      (addonHasNativeWait ? null : 'Falta waitForCaptureBlock en el addon nativo ASIO.');
+    const nativeWaitAvailable = this.workerNativeWaitAvailable;
+    const nativeWaitError = this.workerNativeWaitError;
     return {
       ...base,
       ...(resolvedLastError !== undefined ? { lastError: resolvedLastError } : {}),
@@ -658,7 +732,7 @@ export class DesktopAsioManager {
       }
       this.logger.log('INFO', 'enumerate', 'Starting ASIO driver enumeration (single-flight)');
       try {
-        const list = addon.enumerateDrivers();
+        const list = await addon.enumerateDrivers();
         const elapsedMs = Date.now() - t0;
         const postStatus = addon.getStatus();
         if (postStatus.state === 'error' && postStatus.lastError) {
@@ -750,13 +824,6 @@ export class DesktopAsioManager {
         this.callbacks.onStatusChange(status);
         return { ok: false, status, error };
       }
-      if (typeof addon.waitForCaptureBlock !== 'function') {
-        const error = 'El addon ASIO no exporta waitForCaptureBlock(); no se puede iniciar el stream sin espera nativa eficiente.';
-        this.logger.log('ERROR', 'start', error);
-        const status = this.buildUnavailableStatus(error);
-        this.callbacks.onStatusChange(status);
-        return { ok: false, status, error };
-      }
       if (!this.ensureSharedBuffers()) {
         const error = 'No se pudieron vincular los SharedArrayBuffers lock-free con el addon ASIO.';
         this.logger.log('ERROR', 'start', error);
@@ -765,11 +832,13 @@ export class DesktopAsioManager {
         return { ok: false, status, error };
       }
 
+      // Stop the native wake waiter before resetting the ASIO capture ring.
+      this.stopCaptureWakeLoop();
       // Ensure any running worker finishes its in-flight drain before addon.start() resets SAB rings.
       await this.stopWorkerAndWaitAck();
-      let res: ReturnType<AsioNativeAddon['start']>;
+      let res: Awaited<ReturnType<AsioNativeAddon['start']>>;
       try {
-        res = addon.start({
+        res = await addon.start({
           deviceId: config.deviceId,
           sampleRateHz: config.sampleRateHz,
           preferredBufferFrames: config.preferredBufferFrames,
@@ -802,6 +871,7 @@ export class DesktopAsioManager {
         this.ensureWorker(activeSr, activeBuf);
         this.postWorker({ type: 'resetStats' });
         this.postWorker({ type: 'start' });
+        this.startCaptureWakeLoop();
         this.startMonitorTimer();
       } else {
         this.logger.log('ERROR', 'start', 'ASIO start failed; Web Audio fallback remains active', {
@@ -824,14 +894,35 @@ export class DesktopAsioManager {
 
   public async stopStream(): Promise<Record<string, unknown>> {
     this.logger.log('INFO', 'stop', 'stopStream requested');
+    // Stop must not overtake an in-flight start/recover operation. Otherwise the
+    // native STA queue can stop the driver while the start continuation still
+    // creates the DSP Worker and posts a fresh start command.
+    const operationBeforeStop = this.activeControlOp;
+    if (operationBeforeStop) {
+      const waitDeadline = Date.now() + 32000;
+      while (this.activeControlOp !== null && Date.now() < waitDeadline) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      }
+      if (this.activeControlOp !== null) {
+        const error = `No se pudo detener ASIO de forma segura: sigue en curso la operación ${this.activeControlOp}.`;
+        this.logger.log('ERROR', 'stop', error, { operationBeforeStop });
+        const status = this.getStatus();
+        status.lastError = error;
+        return status;
+      }
+      if (operationBeforeStop === 'stop') {
+        return this.getStatus();
+      }
+    }
     const prevOp = this.activeControlOp;
     this.activeControlOp = 'stop';
     try {
       this.stopMonitorTimer();
+      this.stopCaptureWakeLoop();
       await this.stopWorkerAndWaitAck();
       if (this.addon) {
         try {
-          const stopRes = this.addon.stop();
+          const stopRes = await this.addon.stop();
           this.logger.log(stopRes.ok ? 'INFO' : 'WARN', 'stop', 'addon.stop() finished', {
             ok: stopRes.ok,
             error: stopRes.error ?? null,
@@ -872,16 +963,13 @@ export class DesktopAsioManager {
         this.logger.log('ERROR', 'recover', error);
         return { ok: false, status: this.buildUnavailableStatus(error), error };
       }
-      if (typeof addon.waitForCaptureBlock !== 'function') {
-        const error = 'El addon ASIO no exporta waitForCaptureBlock(); no se puede recuperar el stream sin espera nativa eficiente.';
-        this.logger.log('ERROR', 'recover', error);
-        return { ok: false, status: this.buildUnavailableStatus(error), error };
-      }
+      // Disable the native capture waiter before recover stops and resets the ASIO pipeline.
+      this.stopCaptureWakeLoop();
       // Wait until worker finishes any in-flight drain before native recover resets SAB rings.
       await this.stopWorkerAndWaitAck();
-      let res: ReturnType<AsioNativeAddon['recover']>;
+      let res: Awaited<ReturnType<AsioNativeAddon['recover']>>;
       try {
-        res = addon.recover();
+        res = await addon.recover();
       } catch (err) {
         const error = `Excepción al recuperar ASIO: ${err instanceof Error ? err.message : String(err)}`;
         this.logger.log('ERROR', 'recover', error);
@@ -892,11 +980,12 @@ export class DesktopAsioManager {
         return { ok: false, status, error };
       }
       if (res.ok) {
-        const activeSr = Number(res.status.sampleRateHz) || 48000;
-        const activeBuf = Number(res.status.bufferFrames) || 128;
+        const activeSr = Number(res.status.sampleRateHz) || 44100;
+        const activeBuf = Number(res.status.bufferFrames) || 256;
         this.logger.log('INFO', 'recover', 'ASIO device recovered', { activeSr, activeBuf });
         this.ensureWorker(activeSr, activeBuf);
         this.postWorker({ type: 'start' });
+        this.startCaptureWakeLoop();
         this.startMonitorTimer();
       } else {
         this.logger.log('ERROR', 'recover', 'ASIO recover failed', {
@@ -937,7 +1026,7 @@ export class DesktopAsioManager {
     }
     this.activeControlOp = 'controlPanel';
     try {
-      const res = this.addon.openControlPanel();
+      const res = await this.addon.openControlPanel();
       this.logger.log(res.ok ? 'INFO' : 'WARN', 'controlPanel', 'openControlPanel completed', {
         ok: res.ok,
         error: res.error ?? null,
@@ -994,7 +1083,7 @@ export class DesktopAsioManager {
         ok: false,
         captured: empty,
         sampleRateHz: req.sampleRateHz,
-        bufferFrames: 128,
+        bufferFrames: 256,
         backend: 'native-asio-bridge',
         driverName: '',
         deviceName: '',
@@ -1012,7 +1101,7 @@ export class DesktopAsioManager {
         ok: false,
         captured: empty,
         sampleRateHz: req.sampleRateHz,
-        bufferFrames: Number(caps?.bufferFrames) || 128,
+        bufferFrames: Number(caps?.bufferFrames) || 256,
         backend: 'native-asio-bridge',
         driverName: String(caps?.driverName ?? ''),
         deviceName: String(caps?.deviceName ?? ''),
@@ -1032,7 +1121,7 @@ export class DesktopAsioManager {
           ok: true,
           captured: snap.captured,
           sampleRateHz: snap.sampleRateHz,
-          bufferFrames: Number(caps?.bufferFrames) || 128,
+          bufferFrames: Number(caps?.bufferFrames) || 256,
           backend: 'native-asio-bridge',
           driverName: String(caps?.driverName ?? ''),
           deviceName: String(caps?.deviceName ?? ''),
@@ -1051,7 +1140,7 @@ export class DesktopAsioManager {
       ok: false,
       captured: empty,
       sampleRateHz: req.sampleRateHz,
-      bufferFrames: Number(caps?.bufferFrames) || 128,
+      bufferFrames: Number(caps?.bufferFrames) || 256,
       backend: 'native-asio-bridge',
       driverName: String(caps?.driverName ?? ''),
       deviceName: String(caps?.deviceName ?? ''),
@@ -1106,7 +1195,7 @@ export class DesktopAsioManager {
   public getForensicAsioNativeSnapshot(): ForensicAsioNativeSnapshot {
     const limitations: string[] = [
       'RtMetrics no exporta p50 de onBufferSwitch (solo avg, p95, p99, max y jitter).',
-      'RtMetrics usa ventana móvil fija de 512 callbacks (~1.36 s @ 48 kHz / 128); p95/p99 reflejan los últimos 512 bloques mientras max es acumulado hasta reset.',
+      'RtMetrics usa ventana móvil fija de 512 callbacks (~2.97 s @ 44.1 kHz / 256); p95/p99 reflejan los últimos 512 bloques mientras max es acumulado hasta reset.',
     ];
     if (!this.addon) {
       limitations.push('Addon nativo ASIO no cargado en esta sesión.');
@@ -1115,8 +1204,8 @@ export class DesktopAsioManager {
         deviceState: 'unavailable',
         deviceName: null,
         driverName: null,
-        sampleRateHz: 48000,
-        bufferFrames: 128,
+        sampleRateHz: 44100,
+        bufferFrames: 256,
         callbackAvgUs: 0,
         callbackP50Us: null,
         callbackP95Us: 0,
@@ -1141,8 +1230,8 @@ export class DesktopAsioManager {
       deviceState: String(base.state ?? 'unknown'),
       deviceName: typeof base.deviceName === 'string' ? base.deviceName : null,
       driverName: typeof base.driverName === 'string' ? base.driverName : null,
-      sampleRateHz: Number(base.sampleRateHz) || 48000,
-      bufferFrames: Number(base.bufferFrames) || 128,
+      sampleRateHz: Number(base.sampleRateHz) || 44100,
+      bufferFrames: Number(base.bufferFrames) || 256,
       callbackAvgUs: Number(base.callbackAvgUs) || 0,
       callbackP50Us: null,
       callbackP95Us: Number(base.callbackP95Us) || 0,
@@ -1175,17 +1264,54 @@ export class DesktopAsioManager {
     });
   }
 
-  public dispose(): void {
+  public async dispose(): Promise<void> {
     this.stopMonitorTimer();
+    this.stopCaptureWakeLoop();
+    // Do not race native disposal against an in-flight enumerate/start/stop/recover/control-panel
+    // operation or a latency refresh. Native STA operations already have bounded timeouts.
+    const shutdownDeadline = Date.now() + 32000;
+    while (
+      (this.activeControlOp !== null || this.latencyRefreshInFlight) &&
+      Date.now() < shutdownDeadline
+    ) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    }
+    if (this.activeControlOp !== null || this.latencyRefreshInFlight) {
+      this.logger.log(
+        'WARN',
+        'dispose',
+        'Timed out waiting for an in-flight ASIO control operation; native host disposal will use its own safety guard.',
+        { activeControlOp: this.activeControlOp, latencyRefreshInFlight: this.latencyRefreshInFlight }
+      );
+    }
     if (this.worker) {
       this.postWorker({ type: 'shutdown' });
-      const w = this.worker;
+      const worker = this.worker;
       this.worker = null;
       this.workerReady = false;
-      void w.terminate();
+      try {
+        await worker.terminate();
+      } catch (err) {
+        this.logger.log('WARN', 'dispose', 'DSP worker termination reported an error', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
     if (this.addon) {
-      this.addon.dispose();
+      try {
+        const safeToDestroy = await this.addon.dispose();
+        if (!safeToDestroy) {
+          this.logger.log(
+            'WARN',
+            'dispose',
+            'Native ASIO host did not confirm safe destruction; preserving native state to avoid use-after-free.'
+          );
+        }
+      } catch (err) {
+        this.logger.log('ERROR', 'dispose', 'Native ASIO addon disposal failed', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
     this.ctrlSab = null;
     this.captureSab = null;

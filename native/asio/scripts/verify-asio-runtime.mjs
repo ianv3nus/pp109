@@ -20,6 +20,7 @@ const REQUIRED_EXPORTS = [
   'getCapabilities',
   'getStatus',
   'waitForCaptureBlock',
+  'waitForCaptureBlockAsync',
   'consumeResetRequested',
   'refreshLatenciesIfNeeded',
   'armLoopbackProbe',
@@ -43,6 +44,7 @@ async function sleep(ms) {
 }
 
 async function main() {
+  let addonDisposed = false;
   const buildAddonPath = path.join(repoRoot, 'native', 'asio', 'build', 'Release', 'teac144_asio.node');
   const resourcesAddonPath = path.join(repoRoot, 'resources', 'asio', 'teac144_asio.node');
   const workerPath = path.join(repoRoot, 'desktop', 'dist', 'asioDspWorker.cjs');
@@ -153,7 +155,11 @@ async function main() {
   }
 
   report.hostInfo = addon.getHostInfo();
-  const drivers = addon.enumerateDrivers();
+  const asyncWakeProbe = await addon.waitForCaptureBlockAsync(0, 1);
+  if (typeof asyncWakeProbe !== 'boolean') {
+    throw new Error('waitForCaptureBlockAsync() did not resolve to a boolean.');
+  }
+  const drivers = await addon.enumerateDrivers();
   report.drivers = Array.isArray(drivers) ? drivers : [];
   report.backendSummary.driverDetected = report.drivers.length > 0;
 
@@ -191,17 +197,15 @@ async function main() {
       }
 
       const supportedRates = Array.isArray(target.supportedSampleRatesHz) ? target.supportedSampleRatesHz : [];
-      const sampleRateHz = supportedRates.includes(48000)
-        ? 48000
-        : supportedRates[0] ?? 48000;
+      const sampleRateHz = supportedRates.includes(44100)
+        ? 44100
+        : supportedRates[0] ?? 44100;
       const supportedBufs = Array.isArray(target.supportedBufferFrames) ? target.supportedBufferFrames : [];
-      const preferredBufferFrames = supportedBufs.includes(128)
-        ? 128
-        : supportedBufs.includes(256)
-          ? 256
-          : supportedBufs[0] ?? 128;
+      const preferredBufferFrames = supportedBufs.includes(256)
+        ? 256
+        : supportedBufs[0] ?? 256;
 
-      const startRes = addon.start({
+      const startRes = await addon.start({
         deviceId: String(target.id ?? ''),
         sampleRateHz,
         preferredBufferFrames,
@@ -231,14 +235,15 @@ async function main() {
           report.backendSummary.activeBackend = 'native-asio-bridge';
         }
 
-        const stopRes = addon.stop();
+        const stopRes = await addon.stop();
         report.streamProbe.closedCleanly = Boolean(stopRes?.ok);
       }
     } catch (err) {
       report.streamProbe.error = err instanceof Error ? err.message : String(err);
     } finally {
       try {
-        addon.dispose();
+        await addon.dispose();
+        addonDisposed = true;
         if (report.streamProbe.initialized && !report.streamProbe.closedCleanly) {
           report.streamProbe.closedCleanly = true;
         }
@@ -272,9 +277,10 @@ async function main() {
   );
 
   output(report);
-  if (asJson && report.exports.ok && typeof addon.dispose === 'function') {
+  if (asJson && report.exports.ok && typeof addon.dispose === 'function' && !addonDisposed) {
     try {
-      addon.dispose();
+      await addon.dispose();
+      addonDisposed = true;
     } catch {
       // ignore cleanup error after report output
     }

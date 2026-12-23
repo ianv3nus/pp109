@@ -1,6 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { performance } from 'node:perf_hooks';
-import { createRequire } from 'node:module';
 import {
   WorkletProcessorCore,
   type WorkletInboundMessage,
@@ -39,32 +38,16 @@ const outCh = initData.outputChannels;
 const cap = initData.capacityFrames;
 const mask = cap - 1;
 
-// Real ASIO mode requires native waitForCaptureBlock (SetEvent on Win32 / eventfd on Linux).
-// Only standalone software tests (addonPath === null && requireNativeWait === false) use the timed fallback.
-const requireNativeWait = initData.requireNativeWait ?? initData.addonPath !== null;
-const FALLBACK_POLL_INTERVAL_MS = 4;
-let nativeWaitForCapture: ((lastSeq: number, timeoutMs: number) => boolean) | null = null;
-let nativeWaitError: string | null = null;
-if (initData.addonPath) {
-  try {
-    const req = createRequire(__filename);
-    const addon = req(initData.addonPath) as {
-      waitForCaptureBlock?: (lastSeq: number, timeoutMs: number) => boolean;
-    };
-    if (typeof addon.waitForCaptureBlock === 'function') {
-      nativeWaitForCapture = addon.waitForCaptureBlock.bind(addon);
-    } else {
-      nativeWaitError = `Addon ASIO en ${initData.addonPath} no exporta waitForCaptureBlock().`;
-    }
-  } catch (err) {
-    nativeWaitError = `No se pudo cargar el addon ASIO en ${initData.addonPath}: ${
-      err instanceof Error ? err.message : String(err)
-    }`;
-  }
-} else if (requireNativeWait) {
-  nativeWaitError = 'Falta addonPath para inicializar waitForCaptureBlock() en el worker ASIO.';
+// Never load a native Node addon from this Worker. Electron explicitly warns that
+// process.dlopen/native module initialization is not Worker-thread safe. Electron Main
+// owns the addon and forwards native capture-wake notifications to this Worker.
+const FALLBACK_POLL_INTERVAL_MS = 1;
+function resolveNativeWaitForCapture(): ((lastSeq: number, timeoutMs: number) => boolean) | null {
+  return null;
 }
-const nativeWaitAvailable = nativeWaitForCapture !== null;
+const nativeWaitForCapture = resolveNativeWaitForCapture();
+let nativeWakeAvailable = Boolean(initData.nativeWakeAvailable);
+const nativeWaitError: string | null = null;
 
 function postEvent(ev: AsioWorkerEvent): void {
   let transfers: ArrayBuffer[] = [];
@@ -144,7 +127,6 @@ interface CoalescedSyncRequest {
   retryUnacked: boolean;
   requestIds: string[];
 }
-const MAX_COALESCED_REQ_IDS = 32;
 const pendingSyncRequests: {
   primary: CoalescedSyncRequest;
   secondary: CoalescedSyncRequest;
@@ -163,7 +145,7 @@ let waitWriteIdx = 0;
 let waitCount = 0;
 let waitMaxUs = 0;
 
-// Forensic instrumentation (off by default, preallocated 32768-slot rings = ~87s @ 48k/128)
+// Forensic instrumentation (off by default, preallocated 32768-slot rings = ~190s @ 44.1k/256)
 let forensicEnabled = false;
 let forensicStartMs = 0;
 let fTimerCalls = 0;
@@ -249,7 +231,7 @@ function setForensicWorkerEnabled(enabled: boolean): void {
 
 function buildForensicWorkerSnapshot(): ForensicWorkerSnapshot {
   const elapsedMs = forensicStartMs > 0 ? Math.max(0, performance.now() - forensicStartMs) : 0;
-  const budgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 2666.667;
+  const budgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 5804.989;
   const comm = createEmptyCommCounters();
   comm.sabBlocksCaptured = fSabBlocksCaptured;
   comm.sabBlocksProcessed = fSabBlocksProcessed;
@@ -278,6 +260,8 @@ function buildForensicWorkerSnapshot(): ForensicWorkerSnapshot {
       rssBytes: mu.rss,
       heapUsedBytes: mu.heapUsed,
       heapTotalBytes: mu.heapTotal,
+      externalBytes: mu.external,
+      arrayBuffersBytes: mu.arrayBuffers,
     };
   } catch {
     workerMemory = null;
@@ -369,7 +353,7 @@ function buildWorkerStats(): AsioWorkerStats {
     sabCaptureWaitP99Us = wView[Math.min(waitCount - 1, Math.floor(waitCount * 0.99))];
   }
 
-  const dspBudgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 2666.7;
+  const dspBudgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 5804.989;
   const n = timingCount;
   if (n === 0) {
     return {
@@ -388,7 +372,7 @@ function buildWorkerStats(): AsioWorkerStats {
       captureSabStaleDrops: Atomics.load(ctrl, SAB_CTRL.CAPTURE_STALE_DROPS) >>> 0,
       renderSabOverflowDrops: Atomics.load(ctrl, SAB_CTRL.RENDER_OVERFLOW_DROPS) >>> 0,
       workerDeadlineMisses: Atomics.load(ctrl, SAB_CTRL.WORKER_DEADLINE_MISSES) >>> 0,
-      nativeWaitAvailable,
+      nativeWaitAvailable: nativeWakeAvailable,
       nativeWaitError,
     };
   }
@@ -425,7 +409,7 @@ function buildWorkerStats(): AsioWorkerStats {
     captureSabStaleDrops: Atomics.load(ctrl, SAB_CTRL.CAPTURE_STALE_DROPS) >>> 0,
     renderSabOverflowDrops: Atomics.load(ctrl, SAB_CTRL.RENDER_OVERFLOW_DROPS) >>> 0,
     workerDeadlineMisses: Atomics.load(ctrl, SAB_CTRL.WORKER_DEADLINE_MISSES) >>> 0,
-    nativeWaitAvailable,
+    nativeWaitAvailable: nativeWakeAvailable,
     nativeWaitError,
   };
 }
@@ -529,7 +513,7 @@ function writeRenderBlock(frames: number): boolean {
 }
 
 function drainPendingCaptureBlocks(): number {
-  const budgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 2666.7;
+  const budgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 5804.989;
   let drained = 0;
   while (readCaptureBlock(activeBlockFrames)) {
     const t0 = performance.now();
@@ -639,9 +623,6 @@ function enqueueCoalescedSyncRequest(msg: Extract<WorkletInboundMessage, { type:
   if (msg.full) slot.full = true;
   if (msg.retryUnacked) slot.retryUnacked = true;
   if (msg.requestId && !slot.requestIds.includes(msg.requestId)) {
-    if (slot.requestIds.length >= MAX_COALESCED_REQ_IDS) {
-      slot.requestIds.shift();
-    }
     slot.requestIds.push(msg.requestId);
   }
   if (!running && !shuttingDown) {
@@ -717,7 +698,7 @@ function schedulePump(): void {
   let drained = 0;
   let fastTimeoutReturn = false;
   let fPumpWorkStartMs = 0;
-  const fBudgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 2666.667;
+  const fBudgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 5804.989;
   if (forensicEnabled) {
     const entryMs = performance.now();
     if (fLastPumpEntryMs > 0) {
@@ -858,15 +839,16 @@ function schedulePump(): void {
   }
 
   if (running && !shuttingDown) {
-    if (!nativeWaitForCapture) {
+    if (!nativeWakeAvailable) {
       backoffTimer = setTimeout(schedulePump, FALLBACK_POLL_INTERVAL_MS);
-    } else if (fastTimeoutReturn || (drained === 0 && consecutiveEmptyWakes >= 3)) {
+    } else if (nativeWaitForCapture && (fastTimeoutReturn || (drained === 0 && consecutiveEmptyWakes >= 3))) {
       // Anti-spin guard: if native wait returned false immediately or repeated wakeups occur
       // with no full capture block available, yield with a timed wait instead of setImmediate.
       backoffTimer = setTimeout(schedulePump, fastTimeoutReturn ? FALLBACK_POLL_INTERVAL_MS : 1);
-    } else {
+    } else if (nativeWaitForCapture) {
       pollTimer = setImmediate(schedulePump);
     }
+    // In native-wake mode, remain idle until Electron Main forwards the next ASIO event.
   }
 }
 
@@ -923,7 +905,7 @@ port.on('message', (cmd: AsioWorkerCommand) => {
       break;
     }
     case 'start': {
-      if (requireNativeWait && !nativeWaitAvailable) {
+      if (nativeWaitError) {
         const message =
           nativeWaitError ??
           'waitForCaptureBlock() no está disponible en el worker ASIO; se bloquea el inicio para evitar busy-spin.';
@@ -939,6 +921,15 @@ port.on('message', (cmd: AsioWorkerCommand) => {
         lastSeenSeq = Atomics.load(ctrl, SAB_CTRL.CAPTURE_WRITE_SEQ) >>> 0;
         schedulePump();
       }
+      break;
+    }
+    case 'captureWake': {
+      if (running && !shuttingDown) schedulePump();
+      break;
+    }
+    case 'captureWakeFallback': {
+      nativeWakeAvailable = false;
+      if (running && !shuttingDown) schedulePump();
       break;
     }
     case 'stop': {
@@ -984,37 +975,8 @@ port.on('message', (cmd: AsioWorkerCommand) => {
   }
 });
 
-function warmupDisposableCore(): void {
-  const frames = activeBlockFrames;
-  const dummyCore = new WorkletProcessorCore(
-    activeSampleRateHz,
-    () => {},
-    undefined,
-    'teac-144',
-    {
-      projectSampleRate: initData.projectSampleRate,
-      performanceProfile: 'balanced',
-    }
-  );
-  const warmInputs = Array.from({ length: inCh }, () => new Float32Array(frames));
-  const discardL = new Float32Array(frames);
-  const discardR = new Float32Array(frames);
-  for (let b = 0; b < 64; b++) {
-    for (let i = 0; i < frames; i++) {
-      warmInputs[0][i] = Math.sin((b * frames + i) * 0.11) * 0.25;
-    }
-    dummyCore.process(warmInputs, discardL, discardR, frames);
-  }
-  for (let ch = 0; ch < inCh; ch++) warmInputs[ch].fill(0);
-  dummyCore.handleMessage({ type: 'play' });
-  for (let b = 0; b < 256; b++) {
-    dummyCore.process(warmInputs, discardL, discardR, frames);
-  }
-  dummyCore.handleMessage({ type: 'stop' });
-  dummyCore.handleMessage({ type: 'dispose' });
-}
 
-if (requireNativeWait && !nativeWaitAvailable) {
+if (nativeWaitError) {
   postEvent({
     type: 'error',
     message:
@@ -1022,9 +984,9 @@ if (requireNativeWait && !nativeWaitAvailable) {
       'waitForCaptureBlock() no está disponible en el worker ASIO; no se iniciará el bucle de procesamiento.',
   });
 } else {
-  // Warm up V8 JIT paths using a throwaway silent core before signaling ready.
-  // Leaves the real `core` instance completely untouched and writes zero audio to renderSab.
-  warmupDisposableCore();
+  // Do not construct a second throwaway DSP core during startup. The production core
+  // is already initialized above; duplicate warm-up doubled peak DSP allocations and
+  // ran hundreds of unnecessary blocks before the device became ready.
 }
 
-postEvent({ type: 'ready', nativeWaitAvailable, nativeWaitError });
+postEvent({ type: 'ready', nativeWaitAvailable: nativeWakeAvailable, nativeWaitError });

@@ -70,14 +70,15 @@ export interface AsioWorkerInitData {
   deviceSampleRate: number;
   projectSampleRate: 44100 | 48000;
   blockFrames: number;
-  addonPath: string | null;
-  requireNativeWait?: boolean;
+  nativeWakeAvailable: boolean;
 }
 
 export type AsioWorkerCommand =
   | { type: 'dspMessage'; message: unknown }
   | { type: 'configure'; sampleRateHz: number; blockFrames: number }
   | { type: 'start' }
+  | { type: 'captureWake' }
+  | { type: 'captureWakeFallback' }
   | { type: 'stop' }
   | { type: 'resetStats' }
   | { type: 'setForensicEnabled'; enabled: boolean }

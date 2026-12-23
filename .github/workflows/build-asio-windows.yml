@@ -9,6 +9,20 @@ on:
       - "native/asio/**"
       - "electron-builder.yml"
       - ".github/workflows/build-asio-windows.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "native/asio/**"
+      - "desktop/**"
+      - "src/engine/**"
+      - "src/audio/**"
+      - "electron-builder.yml"
+      - ".github/workflows/build-asio-windows.yml"
+
+concurrency:
+  group: asio-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -214,6 +228,29 @@ jobs:
           ASIO_TARGET_ELECTRON: "1"
         run: npm run build:asio
 
+      - name: Compile and run native ASIO realtime pipeline tests
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vsPath = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath).Trim()
+          if ([string]::IsNullOrWhiteSpace($vsPath)) {
+            Write-Error "No se encontró Visual Studio Build Tools para ejecutar rt_pipeline_test.cpp."
+            exit 1
+          }
+          $vsDevCmd = Join-Path $vsPath 'Common7\Tools\VsDevCmd.bat'
+          if (-not (Test-Path -Path $vsDevCmd -PathType Leaf)) {
+            Write-Error "No se encontró VsDevCmd.bat: $vsDevCmd"
+            exit 1
+          }
+          $testSource = Join-Path $PWD 'native\asio\tests\rt_pipeline_test.cpp'
+          $testExe = Join-Path $env:RUNNER_TEMP 'teac144-asio-rt-pipeline-test.exe'
+          $compileAndRun = 'call "{0}" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /std:c++20 /EHsc /O2 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /I"{1}" "{2}" /Fe:"{3}" && "{3}"' -f $vsDevCmd, (Join-Path $PWD 'native\asio\src'), $testSource, $testExe
+          & cmd.exe /d /s /c $compileAndRun
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Los tests nativos de realtime pipeline fallaron (exit $LASTEXITCODE)."
+            exit $LASTEXITCODE
+          }
+          Write-Host "OK: rt_pipeline_test.cpp compilado y ejecutado en Windows x64."
+
       - name: Verify cwasio_lib static C target was built without Steinberg SDK
         run: |
           $buildRoot = Join-Path $PWD 'native\asio\build'
@@ -364,7 +401,7 @@ jobs:
             Write-Host "OK: Electron executable encontrado en $electronExe"
           }
 
-      - name: Verify addon loading in Electron 45.8.2 and all 15 N-API exports
+      - name: Verify addon loading in Electron 45.8.2 and all 16 N-API exports
         run: |
           $electronExe = Join-Path $PWD 'node_modules\electron\dist\electron.exe'
           $verifyScript = Join-Path $PWD 'native\asio\scripts\verify-asio-runtime.mjs'
@@ -530,8 +567,8 @@ jobs:
             Write-Error "Versión N-API insuficiente: $($report.runtime.napiVersion) (< $env:EXPECTED_NAPI_MIN_VERSION)"
             exit 1
           }
-          if (-not $report.exports.ok -or [int]$report.exports.foundCount -ne 15 -or $report.exports.missing.Count -ne 0) {
-            Write-Error "Faltan exports requeridos: $($report.exports.foundCount)/15 (missing: $($report.exports.missing -join ', '))"
+          if (-not $report.exports.ok -or [int]$report.exports.foundCount -ne 16 -or $report.exports.missing.Count -ne 0) {
+            Write-Error "Faltan exports requeridos: $($report.exports.foundCount)/16 (missing: $($report.exports.missing -join ', '))"
             exit 1
           }
           if (-not $report.files.addonCopyMatches) {
@@ -846,6 +883,60 @@ jobs:
 
           Write-Host "SHA256SUMS.txt de instaladores:"
           Get-Content -Path $shaSumsPath
+
+      - name: Smoke-test actual NSIS installation and extracted runtime files
+        run: |
+          $installer = Join-Path $PWD 'release\TEAC144_SETUP.exe'
+          $installRoot = Join-Path $env:RUNNER_TEMP ('teac144-install-smoke-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $installRoot -Force | Out-Null
+
+          Write-Host "Ejecutando instalador NSIS real en modo silencioso: $installRoot"
+          $process = Start-Process -FilePath $installer -ArgumentList @('/S', "/D=$installRoot") -Wait -PassThru
+          if ($process.ExitCode -ne 0) {
+            Write-Error "El instalador NSIS terminó con código $($process.ExitCode)."
+            exit $process.ExitCode
+          }
+
+          $requiredFiles = @(
+            (Join-Path $installRoot 'TEAC144.exe'),
+            (Join-Path $installRoot 'resources\app.asar'),
+            (Join-Path $installRoot 'resources\asio\teac144_asio.node'),
+            (Join-Path $installRoot 'resources\app.asar.unpacked\desktop\dist\asioDspWorker.cjs')
+          )
+          foreach ($file in $requiredFiles) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              Write-Error "La instalación terminó pero falta un archivo extraído: $file"
+              Get-ChildItem -LiteralPath $installRoot -Recurse -File -ErrorAction SilentlyContinue |
+                Select-Object -ExpandProperty FullName | Write-Host
+              exit 1
+            }
+            if ((Get-Item -LiteralPath $file).Length -le 0) {
+              Write-Error "El archivo extraído está vacío: $file"
+              exit 1
+            }
+            Write-Host "OK extraído: $file"
+          }
+
+          $installedAddon = Join-Path $installRoot 'resources\asio\teac144_asio.node'
+          $installedHash = (Get-FileHash -LiteralPath $installedAddon -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($installedHash -ne $env:ADDON_SHA256.ToLowerInvariant()) {
+            Write-Error "El addon instalado no coincide con el compilado: $installedHash != $($env:ADDON_SHA256)"
+            exit 1
+          }
+
+          $uninstaller = Get-ChildItem -LiteralPath $installRoot -File |
+            Where-Object { $_.Name -match '^(Uninstall.*|unins.*)\.exe$' } |
+            Select-Object -First 1
+          if (-not $uninstaller) {
+            Write-Error "No se encontró el desinstalador NSIS dentro de $installRoot."
+            exit 1
+          }
+          $remove = Start-Process -FilePath $uninstaller.FullName -ArgumentList @('/S') -Wait -PassThru
+          if ($remove.ExitCode -ne 0) {
+            Write-Error "El desinstalador de prueba terminó con código $($remove.ExitCode)."
+            exit $remove.ExitCode
+          }
+          Write-Host "OK: instalación real, extracción de archivos, SHA-256 del addon y desinstalación silenciosa verificadas."
 
       - name: Upload Windows x64 installers artifact
         uses: actions/upload-artifact@v4
