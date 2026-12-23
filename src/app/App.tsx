@@ -8,6 +8,7 @@ import {
   buildProjectSaveArtifactsAsync,
   deleteLocalProjectRecord,
   getLocalProjectRecord,
+  getLocalProjectSummary,
   listLocalProjectRecords,
   openProjectFromDirectory,
   parsePortableProjectBundle,
@@ -948,8 +949,8 @@ export const App: React.FC = () => {
         autosaveEnabled: inspection.manifest.autosaveEnabled ?? true,
         dirty: false,
         lastSavedAtIso: inspection.manifest.updatedAtIso,
-        lastBackupAtIso: rec.backups[rec.backups.length - 1]?.entry.createdAtIso ?? null,
-        lastBackupStatusNote: `${rec.backups.length} respaldo(s) disponibles`,
+        lastBackupAtIso: summary?.backups[summary.backups.length - 1]?.entry.createdAtIso ?? null,
+        lastBackupStatusNote: `${summary?.backups.length ?? 0} respaldo(s) disponibles`,
       };
       setActiveProject(nextProjState);
       activeProjectRef.current = nextProjState;
