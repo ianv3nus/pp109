@@ -459,18 +459,38 @@ export class DesktopAsioManager {
       this.pendingWorkerCommands = this.pendingWorkerCommands.filter((cmd) => cmd.type !== 'start');
       return;
     }
-    await new Promise<void>((resolve) => {
+    const worker = this.worker;
+    const acknowledged = await new Promise<boolean>((resolve) => {
       let settled = false;
-      const done = () => {
+      const onAck = () => done(true);
+      const done = (acknowledged: boolean) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        resolve();
+        const waiterIndex = this.stopAckWaiters.indexOf(onAck);
+        if (waiterIndex >= 0) this.stopAckWaiters.splice(waiterIndex, 1);
+        resolve(acknowledged);
       };
-      const timer = setTimeout(done, timeoutMs);
-      this.stopAckWaiters.push(done);
+      const timer = setTimeout(() => done(false), timeoutMs);
+      this.stopAckWaiters.push(onAck);
       this.postWorker({ type: 'stop' });
     });
+    if (!acknowledged && this.worker === worker) {
+      // Never reset native SAB rings while a timed-out Worker could still be
+      // reading/writing them. Termination is the safety barrier before addon.stop().
+      this.logger.log('WARN', 'stop', 'DSP Worker did not acknowledge stop; terminating it before resetting ASIO shared buffers.');
+      this.worker = null;
+      this.workerReady = false;
+      this.pendingWorkerCommands = [];
+      try {
+        await worker.terminate();
+      } catch (err) {
+        this.logger.log('ERROR', 'stop', 'Failed to terminate unresponsive DSP Worker', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+        throw err;
+      }
+    }
   }
 
   private dispatchWorkerCommand(worker: Worker, cmd: AsioWorkerCommand): void {
