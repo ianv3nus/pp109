@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { PerformanceObserver } from 'node:perf_hooks';
 import { DesktopAsioManager } from './asioManager';
 import { AsioDiagnosticLogger } from './asioDiagnosticLogger';
@@ -136,15 +137,21 @@ function registerDistProtocol(distDir: string): void {
       return new Response('Forbidden', { status: 403 });
     }
     try {
-      const data = await fs.promises.readFile(targetPath);
+      // Stream packaged assets directly from disk. readFile() + Uint8Array() duplicated
+      // every JS/WASM/audio/image asset in the Electron main process before Chromium
+      // consumed it, causing avoidable peak private bytes on low-memory machines.
+      const response = await net.fetch(pathToFileURL(targetPath).toString());
+      if (!response.ok) {
+        return new Response('Not Found', { status: 404 });
+      }
+      const headers = new Headers(response.headers);
       const ext = path.extname(targetPath).toLowerCase();
-      const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
-      return new Response(new Uint8Array(data), {
-        status: 200,
-        headers: {
-          'Content-Type': contentType,
-          'Cache-Control': 'no-cache',
-        },
+      headers.set('Content-Type', MIME_TYPES[ext] ?? 'application/octet-stream');
+      headers.set('Cache-Control', 'no-cache');
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
       });
     } catch {
       return new Response('Not Found', { status: 404 });
