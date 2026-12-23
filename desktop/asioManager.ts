@@ -672,7 +672,7 @@ export class DesktopAsioManager {
     const resolvedLastError =
       base.lastError ??
       (base.state !== 'running' && this.lastEnumerateError ? this.lastEnumerateError : undefined);
-    const nativeWaitAvailable = false;
+    const nativeWaitAvailable = this.workerNativeWaitAvailable;
     const nativeWaitError = this.workerNativeWaitError;
     return {
       ...base,
