@@ -70,8 +70,6 @@ export interface AsioWorkerInitData {
   deviceSampleRate: number;
   projectSampleRate: 44100 | 48000;
   blockFrames: number;
-  addonPath: string | null;
-  requireNativeWait?: boolean;
 }
 
 export type AsioWorkerCommand =
