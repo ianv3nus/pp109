@@ -31,6 +31,55 @@ function updateChan(arr: ChannelMixerState[], idx: number, patch: Partial<Channe
   arr[idx] = { ...arr[idx], ...patch };
 }
 
+describe('TEAC 144 printed tape metadata', () => {
+  it('merges printed ranges and invalidates only overwritten/erased samples', () => {
+    const cassette = createCassetteState({ id: 'cas-print-ranges', label: 'Print ranges' });
+    const tape = new SparseTapeMedium(
+      cassette.totalLengthMeters,
+      TASCAM_244_CASSETTE_FORMAT.nominalSpeedMetersPerSec,
+      44100
+    );
+    tape.markPrintedRange(0, 100, 200);
+    tape.markPrintedRange(0, 190, 240);
+    expect(tape.hasPrintedRanges()).toBe(true);
+    expect(tape.isSamplePrinted(0, 99)).toBe(false);
+    expect(tape.isSamplePrinted(0, 100)).toBe(true);
+    expect(tape.isSamplePrinted(0, 239)).toBe(true);
+    expect(tape.isSamplePrinted(0, 240)).toBe(false);
+
+    tape.eraseRange(0, 150, 175, 0);
+    expect(tape.isSamplePrinted(0, 149)).toBe(true);
+    expect(tape.isSamplePrinted(0, 150)).toBe(false);
+    expect(tape.isSamplePrinted(0, 174)).toBe(false);
+    expect(tape.isSamplePrinted(0, 175)).toBe(true);
+
+    tape.writeBlock(0, 180, new Float32Array(8).fill(0.25));
+    expect(tape.isSamplePrinted(0, 179)).toBe(true);
+    expect(tape.isSamplePrinted(0, 180)).toBe(false);
+    expect(tape.isSamplePrinted(0, 187)).toBe(false);
+    expect(tape.isSamplePrinted(0, 188)).toBe(true);
+  });
+
+  it('restores printed ranges from session recording metadata', () => {
+    const cassette = createCassetteState({ id: 'cas-print-restore', label: 'Print restore' });
+    const session = createInitialTascam244Session({ id: 'sess-print-restore', cassetteId: cassette.id });
+    const engine = new RecordingEngine();
+    engine.commitRecordedRegion({
+      session,
+      cassette,
+      trackIndex: 0,
+      startMeters: 0.5,
+      endMeters: 1.5,
+      generation: 1,
+      recordingLevel: 0,
+      dbxEnabled: false,
+      nrMode: 'dolby-b',
+      printVersion: 1,
+    });
+    expect(session.tracks[0].recordings[0].printVersion).toBe(1);
+  });
+});
+
 describe('Offline renderer track capture', () => {
   it('returns four independent post-playback track buffers only when requested', () => {
     const sampleRate = 44100;
