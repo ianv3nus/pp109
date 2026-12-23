@@ -15513,8 +15513,15 @@ export class AudioEngine {
           const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
           if (now - sliceStartedAt >= 6 && cursor < trimmedLen) {
             await new Promise<void>((resolve) => {
-              if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
-              else setTimeout(resolve, 0);
+              let settled = false;
+              const finish = () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(fallbackTimer);
+                resolve();
+              };
+              const fallbackTimer = setTimeout(finish, 16);
+              if (typeof requestAnimationFrame === 'function') requestAnimationFrame(finish);
             });
             if (tape.getTrackRevision(t) !== revision || this.tape !== tape) {
               throw new Error('La pista cambió mientras se preparaba el PCM para guardar. Volvé a detener el transporte e intentá guardar nuevamente.');
