@@ -20,7 +20,7 @@ import {
   saveProjectCopyToDirectory,
   saveProjectToDirectory,
   serializePortableProjectBundleAsync,
-  type StoredLocalProjectRecord,
+  type StoredLocalProjectSummary,
 } from '../session/ProjectManager';
 import type { CassetteLengthCode } from '../cassette/CassetteFormat';
 import type { ActiveProjectUiState, ProjectDialogMode } from '../ui/dialogs/ProjectManagerDialog';
@@ -450,7 +450,7 @@ export const App: React.FC = () => {
     autosaveCoordinatorRef.current = new ProjectAutosaveCoordinator();
   }
   const autosaveCoordinator = autosaveCoordinatorRef.current;
-  const [localProjects, setLocalProjects] = useState<StoredLocalProjectRecord[]>([]);
+  const [localProjects, setLocalProjects] = useState<StoredLocalProjectSummary[]>([]);
   const [lastProjectInspection, setLastProjectInspection] = useState<ProjectOpenInspection | null>(null);
   const [activeProject, setActiveProject] = useState<ActiveProjectUiState>(() => ({
     projectId: `proj-init-${Date.now()}`,
