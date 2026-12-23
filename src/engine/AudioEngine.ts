@@ -807,6 +807,7 @@ export class AudioEngine {
     label: string;
   }> = [];
   private tapeEditHistoryBytes = 0;
+  private tapeEditHistoryContextKey = '';
   private static readonly MAX_TAPE_EDIT_HISTORY_BYTES = 64 * 1024 * 1024;
   private auxReturnGainState = 0;
   private auxLoopbackState = false;
@@ -20245,6 +20246,15 @@ export class AudioEngine {
     this.flushPendingPerformanceProfileOrContextRebuild();
   }
 
+  private ensureTapeEditHistoryContext(): void {
+    const key = `${this.session.id}:${this.tape.tapeInstanceId}`;
+    if (key === this.tapeEditHistoryContextKey) return;
+    this.tapeEditUndoStack.length = 0;
+    this.tapeEditRedoStack.length = 0;
+    this.tapeEditHistoryBytes = 0;
+    this.tapeEditHistoryContextKey = key;
+  }
+
   private cloneRecordingRegions(trackIndex: 0 | 1 | 2 | 3): RecordingRegion[] {
     return (this.session.tracks[trackIndex]?.recordings ?? []).map((region) => ({ ...region }));
   }
@@ -20258,6 +20268,7 @@ export class AudioEngine {
     afterRegions: RecordingRegion[];
     label: string;
   }): void {
+    this.ensureTapeEditHistoryContext();
     const bytes = entry.beforePcm.byteLength + entry.afterPcm.byteLength;
     if (bytes > AudioEngine.MAX_TAPE_EDIT_HISTORY_BYTES) return;
     for (const redoEntry of this.tapeEditRedoStack) {
@@ -20276,6 +20287,7 @@ export class AudioEngine {
   }
 
   public getTapeEditHistoryStatus(): { canUndo: boolean; canRedo: boolean; undoLabel?: string; redoLabel?: string } {
+    this.ensureTapeEditHistoryContext();
     return {
       canUndo: this.tapeEditUndoStack.length > 0,
       canRedo: this.tapeEditRedoStack.length > 0,
@@ -20285,6 +20297,7 @@ export class AudioEngine {
   }
 
   public async undoTapeEdit(): Promise<boolean> {
+    this.ensureTapeEditHistoryContext();
     if (this.isActivelyRecordingNow()) return false;
     this.stop();
     await this.pendingTeac144Prints;
@@ -20301,6 +20314,7 @@ export class AudioEngine {
   }
 
   public async redoTapeEdit(): Promise<boolean> {
+    this.ensureTapeEditHistoryContext();
     if (this.isActivelyRecordingNow()) return false;
     this.stop();
     await this.pendingTeac144Prints;
