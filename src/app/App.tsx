@@ -3149,6 +3149,7 @@ export const App: React.FC = () => {
     () => snapshot.automation.lanes.filter((l) => l.points.length > 0).length,
     [snapshot.automation.lanes]
   );
+  const tapeEditHistoryStatus = engine.getTapeEditHistoryStatus();
 
   return (
     <UiDragCoalesceProvider value={uiDragCoalesceValue}>
@@ -3293,6 +3294,26 @@ export const App: React.FC = () => {
             className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
           >
             Guardar{activeProject.dirty ? ' *' : ''}
+          </button>
+          <button
+            type="button"
+            data-testid="tape-undo-btn"
+            disabled={!tapeEditHistoryStatus.canUndo}
+            onClick={() => void engine.undoTapeEdit().then(refreshSnapshot)}
+            title={tapeEditHistoryStatus.undoLabel ?? 'Deshacer última edición de cinta'}
+            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+          >
+            Deshacer
+          </button>
+          <button
+            type="button"
+            data-testid="tape-redo-btn"
+            disabled={!tapeEditHistoryStatus.canRedo}
+            onClick={() => void engine.redoTapeEdit().then(refreshSnapshot)}
+            title={tapeEditHistoryStatus.redoLabel ?? 'Rehacer última edición de cinta'}
+            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+          >
+            Rehacer
           </button>
           <button
             type="button"
