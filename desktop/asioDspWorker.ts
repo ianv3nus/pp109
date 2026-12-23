@@ -409,7 +409,7 @@ function buildWorkerStats(): AsioWorkerStats {
     captureSabStaleDrops: Atomics.load(ctrl, SAB_CTRL.CAPTURE_STALE_DROPS) >>> 0,
     renderSabOverflowDrops: Atomics.load(ctrl, SAB_CTRL.RENDER_OVERFLOW_DROPS) >>> 0,
     workerDeadlineMisses: Atomics.load(ctrl, SAB_CTRL.WORKER_DEADLINE_MISSES) >>> 0,
-    nativeWaitAvailable,
+    nativeWaitAvailable: nativeWakeAvailable,
     nativeWaitError,
   };
 }
