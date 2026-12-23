@@ -780,6 +780,30 @@ function createMainWindow(): BrowserWindow {
 
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
+  // Observe renderer main-thread stalls without changing audio processing or UI behavior.
+  win.webContents.on('did-finish-load', () => {
+    void win.webContents.executeJavaScript(`(() => {
+      if (window.__teac144LongTaskStats) return;
+      const stats = { count: 0, totalMs: 0, maxMs: 0, recentMs: [] };
+      window.__teac144LongTaskStats = stats;
+      try {
+        const observer = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            const duration = Number(entry.duration) || 0;
+            stats.count += 1;
+            stats.totalMs += duration;
+            stats.maxMs = Math.max(stats.maxMs, duration);
+            stats.recentMs.push(Number(duration.toFixed(1)));
+            if (stats.recentMs.length > 12) stats.recentMs.shift();
+          }
+        });
+        observer.observe({ type: 'longtask', buffered: true });
+      } catch {
+        stats.unavailable = true;
+      }
+    })()`).catch(() => undefined);
+  });
+
   win.webContents.on('will-navigate', (event, targetUrl) => {
     if (!isAllowedAppOrigin(targetUrl, devServerUrl)) {
       event.preventDefault();
@@ -936,6 +960,13 @@ if (!gotSingleInstanceLock) {
                 resourceTransferMb: Number((transferBytes / 1048576).toFixed(1)),
                 resourceDecodedMb: Number((decodedBytes / 1048576).toFixed(1)),
                 visibilityState: document.visibilityState,
+                longTasks: window.__teac144LongTaskStats ? {
+                  count: window.__teac144LongTaskStats.count,
+                  totalMs: Number(window.__teac144LongTaskStats.totalMs.toFixed(1)),
+                  maxMs: Number(window.__teac144LongTaskStats.maxMs.toFixed(1)),
+                  recentMs: window.__teac144LongTaskStats.recentMs.slice(),
+                  unavailable: Boolean(window.__teac144LongTaskStats.unavailable),
+                } : null,
               };
             })()`, true).catch((error) => ({
               unavailable: error instanceof Error ? error.message : String(error),
