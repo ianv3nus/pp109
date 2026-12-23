@@ -903,7 +903,7 @@ port.on('message', (cmd: AsioWorkerCommand) => {
       break;
     }
     case 'start': {
-      if (requireNativeWait && !nativeWaitAvailable) {
+      if (nativeWaitError) {
         const message =
           nativeWaitError ??
           'waitForCaptureBlock() no está disponible en el worker ASIO; se bloquea el inicio para evitar busy-spin.';
@@ -994,7 +994,7 @@ function warmupDisposableCore(): void {
   dummyCore.handleMessage({ type: 'dispose' });
 }
 
-if (requireNativeWait && !nativeWaitAvailable) {
+if (nativeWaitError) {
   postEvent({
     type: 'error',
     message:
