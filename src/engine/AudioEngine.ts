@@ -3949,10 +3949,15 @@ export class AudioEngine {
       this.hardwareConfig.cassette.defaultFormatSpec.nominalSpeedMetersPerSec;
     for (let track = 0; track < 4; track++) {
       const recordings = this.session.tracks[track]?.recordings ?? [];
+      const activeWriteStart = this.activeRecordStartMeters !== null &&
+        this.activeRecordTracks.includes(track)
+        ? metersToSampleIndex(this.activeRecordStartMeters, sampleRate, speed)
+        : null;
       for (const region of recordings) {
         if (region.printVersion !== 1) continue;
         const start = metersToSampleIndex(region.startPosition, sampleRate, speed);
-        const end = metersToSampleIndex(region.endPosition, sampleRate, speed);
+        let end = metersToSampleIndex(region.endPosition, sampleRate, speed);
+        if (activeWriteStart !== null) end = Math.min(end, activeWriteStart);
         if (end > start) ranges[track].push({ start, end });
       }
       ranges[track].sort((a, b) => a.start - b.start);
@@ -15423,7 +15428,8 @@ export class AudioEngine {
         this.workletMayHavePendingTapeSync ||
         this.isTransportActiveOrRecording());
     if (needsWorkletSync) {
-      await this.syncWorkletTapeToMain(Boolean(options?.fullWorkletSync));
+      const synchronized = await this.syncWorkletTapeToMain(Boolean(options?.fullWorkletSync));
+      if (synchronized) this.syncTeac144PrintedRangesToTape();
     }
 
     const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
