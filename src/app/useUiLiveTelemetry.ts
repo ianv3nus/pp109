@@ -17,18 +17,24 @@ export const UI_COUNTER_INTERVAL_MS = 100;
 export const UI_LOW_POWER_METERS_INTERVAL_MS = 100;
 export const UI_LOW_POWER_TIMELINE_INTERVAL_MS = 150;
 
-const LOW_POWER_STORAGE_KEY = 'teac144:ui-low-power';
+export const LOW_POWER_STORAGE_KEY = 'teac144:ui-low-power';
 
-function readInitialLowPowerMode(): boolean {
+function syncLowPowerDomAndStorage(enabled: boolean): void {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.setAttribute('data-ui-eco', enabled ? 'true' : 'false');
+  }
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return false;
-    return window.localStorage.getItem(LOW_POWER_STORAGE_KEY) === '1';
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(LOW_POWER_STORAGE_KEY, enabled ? '1' : '0');
+    }
   } catch {
-    return false;
+    // Ignore storage errors in restricted contexts
   }
 }
 
-let lowPowerMode = readInitialLowPowerMode();
+// Always start in ECO ON mode on every launch/reload, ignoring any prior localStorage value.
+let lowPowerMode = true;
+syncLowPowerDomAndStorage(lowPowerMode);
 const lowPowerListeners = new Set<() => void>();
 
 export function isLowPowerVisualMode(): boolean {
@@ -37,19 +43,9 @@ export function isLowPowerVisualMode(): boolean {
 
 export function setLowPowerVisualMode(enabled: boolean): void {
   const next = Boolean(enabled);
+  syncLowPowerDomAndStorage(next);
   if (lowPowerMode === next) return;
   lowPowerMode = next;
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      if (next) {
-        window.localStorage.setItem(LOW_POWER_STORAGE_KEY, '1');
-      } else {
-        window.localStorage.removeItem(LOW_POWER_STORAGE_KEY);
-      }
-    }
-  } catch {
-    // Ignore storage errors in restricted contexts
-  }
   for (const listener of lowPowerListeners) {
     listener();
   }
@@ -72,7 +68,7 @@ export function useLowPowerVisualMode(): boolean {
   return useSyncExternalStore(
     subscribeLowPowerVisualMode,
     isLowPowerVisualMode,
-    () => false
+    () => true
   );
 }
 

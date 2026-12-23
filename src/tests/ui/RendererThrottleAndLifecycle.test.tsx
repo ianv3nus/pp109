@@ -3,6 +3,7 @@ import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import {
+  LOW_POWER_STORAGE_KEY,
   UI_LOW_POWER_METERS_INTERVAL_MS,
   UI_LOW_POWER_TIMELINE_INTERVAL_MS,
   UI_METERS_INTERVAL_MS,
@@ -10,9 +11,13 @@ import {
   UI_TIMELINE_INTERVAL_MS,
   createThrottledTelemetrySubscriber,
   createUiLiveTelemetrySubscriber,
+  getUiMetersIntervalMs,
+  getUiTimelineIntervalMs,
   hasCriticalTelemetryTransition,
+  isLowPowerVisualMode,
   setLowPowerVisualMode,
 } from '../../app/useUiLiveTelemetry';
+import App from '../../app/App';
 import { useInputSignalFeed } from '../../app/useInputSignalFeed';
 import { createIdleStageMeterTelemetry } from '../../dsp/metering/ChannelMeter';
 import { AudioEngine, type EngineLiveTelemetry } from '../../engine/AudioEngine';
@@ -28,7 +33,7 @@ import { MeterBridge244 } from '../../ui/meters/MeterBridge244';
 import { TapeTimelinePanel } from '../../ui/transport/TapeTimelinePanel';
 
 afterEach(() => {
-  setLowPowerVisualMode(false);
+  setLowPowerVisualMode(true);
   Object.defineProperty(document, 'hidden', {
     configurable: true,
     get: () => false,
@@ -222,6 +227,7 @@ describe('Renderer visual throttling, Eco mode & lifecycle', () => {
   });
 
   it('uses consolidated telemetry subscription in TapeTimelinePanel, throttles playhead writes, and preserves seek/loops', () => {
+    setLowPowerVisualMode(false);
     vi.useFakeTimers();
     vi.setSystemTime(1000);
 
@@ -374,6 +380,7 @@ describe('Renderer visual throttling, Eco mode & lifecycle', () => {
   });
 
   it('keeps zero-allocation LED signature consistent and triggers CLIP immediately without throttle flood', () => {
+    setLowPowerVisualMode(false);
     vi.useFakeTimers();
     vi.setSystemTime(1000);
 
@@ -593,5 +600,202 @@ describe('Renderer visual throttling, Eco mode & lifecycle', () => {
       />
     );
     expect(fireEvent.click(screen.getByTestId('timeline-set-in-btn'))).toBe(true);
+  });
+
+  it('boots in ECO ON even if localStorage previously stored OFF, syncs DOM/button/storage, and allows session toggle', async () => {
+    // 1. Fresh boot with stale OFF in localStorage must still force ECO ON immediately
+    window.localStorage.setItem(LOW_POWER_STORAGE_KEY, '0');
+    document.documentElement.setAttribute('data-ui-eco', 'false');
+
+    vi.resetModules();
+    const freshTelemetry = await import('../../app/useUiLiveTelemetry');
+    expect(freshTelemetry.isLowPowerVisualMode()).toBe(true);
+    expect(document.documentElement.getAttribute('data-ui-eco')).toBe('true');
+    expect(window.localStorage.getItem(LOW_POWER_STORAGE_KEY)).toBe('1');
+    expect(freshTelemetry.getUiMetersIntervalMs()).toBe(UI_LOW_POWER_METERS_INTERVAL_MS);
+    expect(freshTelemetry.getUiTimelineIntervalMs()).toBe(UI_LOW_POWER_TIMELINE_INTERVAL_MS);
+
+    // 2. Also verify our main module instance boots coherently with App UI
+    setLowPowerVisualMode(true);
+    const { container, unmount } = render(<App />);
+    const btn = screen.getByTestId('toggle-ui-eco-btn');
+    const appRoot = container.querySelector('[data-ui-eco]');
+
+    expect(btn.textContent?.trim()).toBe('ECO ON');
+    expect(btn.getAttribute('aria-pressed')).toBe('true');
+    expect(document.documentElement.getAttribute('data-ui-eco')).toBe('true');
+    expect(appRoot?.getAttribute('data-ui-eco')).toBe('true');
+    expect(window.localStorage.getItem(LOW_POWER_STORAGE_KEY)).toBe('1');
+    expect(getUiMetersIntervalMs()).toBe(UI_LOW_POWER_METERS_INTERVAL_MS);
+    expect(getUiTimelineIntervalMs()).toBe(UI_LOW_POWER_TIMELINE_INTERVAL_MS);
+
+    // 3. Manual deactivation during session -> ECO OFF, normal intervals, CSS & storage synced
+    fireEvent.click(btn);
+    expect(btn.textContent?.trim()).toBe('ECO OFF');
+    expect(btn.getAttribute('aria-pressed')).toBe('false');
+    expect(document.documentElement.getAttribute('data-ui-eco')).toBe('false');
+    expect(appRoot?.getAttribute('data-ui-eco')).toBe('false');
+    expect(window.localStorage.getItem(LOW_POWER_STORAGE_KEY)).toBe('0');
+    expect(isLowPowerVisualMode()).toBe(false);
+    expect(getUiMetersIntervalMs()).toBe(UI_METERS_INTERVAL_MS);
+    expect(getUiTimelineIntervalMs()).toBe(UI_TIMELINE_INTERVAL_MS);
+
+    // 4. Manual reactivation during session -> ECO ON again
+    fireEvent.click(btn);
+    expect(btn.textContent?.trim()).toBe('ECO ON');
+    expect(btn.getAttribute('aria-pressed')).toBe('true');
+    expect(document.documentElement.getAttribute('data-ui-eco')).toBe('true');
+    expect(appRoot?.getAttribute('data-ui-eco')).toBe('true');
+    expect(window.localStorage.getItem(LOW_POWER_STORAGE_KEY)).toBe('1');
+    expect(isLowPowerVisualMode()).toBe(true);
+    expect(getUiMetersIntervalMs()).toBe(UI_LOW_POWER_METERS_INTERVAL_MS);
+    expect(getUiTimelineIntervalMs()).toBe(UI_LOW_POWER_TIMELINE_INTERVAL_MS);
+
+    unmount();
+
+    // 5. Simulate restart after leaving ECO OFF in localStorage -> boots ECO ON again
+    window.localStorage.setItem(LOW_POWER_STORAGE_KEY, '0');
+    document.documentElement.setAttribute('data-ui-eco', 'false');
+    vi.resetModules();
+    const restartedTelemetry = await import('../../app/useUiLiveTelemetry');
+    expect(restartedTelemetry.isLowPowerVisualMode()).toBe(true);
+    expect(document.documentElement.getAttribute('data-ui-eco')).toBe('true');
+    expect(window.localStorage.getItem(LOW_POWER_STORAGE_KEY)).toBe('1');
+  });
+
+  it('schedules cassette reel rAF when ECO is turned OFF and stops it when ECO is ON', () => {
+    const rafCalls: FrameRequestCallback[] = [];
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn((cb: FrameRequestCallback) => {
+        rafCalls.push(cb);
+        return rafCalls.length;
+      })
+    );
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    const engine = new AudioEngine();
+    engine.selectMachine('teac-144');
+    const snap = engine.getSnapshot();
+    const base = engine.getLiveTelemetry();
+    const noop = () => {};
+
+    // Start in ECO ON -> zero rAF
+    setLowPowerVisualMode(true);
+    const { unmount } = render(
+      <CassetteBay244
+        cassette={snap.cassette}
+        transport={{ ...snap.session.transport, state: 'PLAY', headEngagement: 1 }}
+        reelGeometry={{
+          ...base.reelGeometry,
+          supplyAngularVelocityRadPerSec: -2.2,
+          takeUpAngularVelocityRadPerSec: 2.8,
+        }}
+        tracks={snap.session.tracks}
+        hardwareConfig={TEAC_144_HARDWARE_CONFIG}
+        onResetCounter={noop}
+        onZeroReturn={noop}
+        onChangePitch={noop}
+        onChangeFormulation={noop}
+        onSeekMeters={noop}
+      />
+    );
+    expect(rafCalls.length).toBe(0);
+
+    // Manually turn ECO OFF -> reel rAF loop starts
+    act(() => {
+      setLowPowerVisualMode(false);
+    });
+    expect(rafCalls.length).toBeGreaterThan(0);
+
+    // Turn ECO ON again -> no further rAF scheduled
+    const countBeforeEcoOn = rafCalls.length;
+    act(() => {
+      setLowPowerVisualMode(true);
+    });
+    expect(rafCalls.length).toBe(countBeforeEcoOn);
+    unmount();
+  });
+
+  it('keeps reduced update intervals in ECO ON for meters (100 ms) and timeline playhead (150 ms)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1000);
+    setLowPowerVisualMode(true);
+
+    const engine = new AudioEngine();
+    engine.selectMachine('teac-144');
+    const snap = engine.getSnapshot();
+    const base = engine.getLiveTelemetry();
+
+    // Meter throttled to 100 ms in ECO ON (does not commit at 60 ms)
+    let mCb: ((live: EngineLiveTelemetry) => void) | null = null;
+    let mCommits = 0;
+    const { unmount: unmountMeter } = render(
+      <React.Profiler id="eco-meter" onRender={() => { mCommits += 1; }}>
+        <ChannelInputLedMeter
+          channelNumber={1}
+          initialMeter={createIdleStageMeterTelemetry()}
+          subscribeLiveTelemetry={(cb) => {
+            mCb = cb;
+            return () => {
+              mCb = null;
+            };
+          }}
+        />
+      </React.Profiler>
+    );
+    const mounted = mCommits;
+    act(() => {
+      mCb!(makeLivePayload(base, { level: 0.3, clip: false }));
+    });
+    expect(mCommits).toBe(mounted + 1);
+    act(() => {
+      vi.advanceTimersByTime(UI_METERS_INTERVAL_MS);
+      mCb!(makeLivePayload(base, { level: 0.6, clip: false }));
+    });
+    expect(mCommits).toBe(mounted + 1);
+    act(() => {
+      vi.advanceTimersByTime(UI_LOW_POWER_METERS_INTERVAL_MS - UI_METERS_INTERVAL_MS);
+      mCb!(makeLivePayload(base, { level: 0.6, clip: false }));
+    });
+    expect(mCommits).toBe(mounted + 2);
+    unmountMeter();
+
+    // Timeline playhead throttled to 150 ms in ECO ON (does not flush at 85 ms)
+    const listeners = new Set<(live: EngineLiveTelemetry) => void>();
+    const { unmount: unmountTimeline } = render(
+      <TapeTimelinePanel
+        cassette={snap.cassette}
+        transport={snap.session.transport}
+        subscribeLiveTelemetry={(cb) => {
+          listeners.add(cb);
+          return () => {
+            listeners.delete(cb);
+          };
+        }}
+        tracks={snap.session.tracks}
+        loop={{ enabled: false, inMeters: null, outMeters: null }}
+        nominalSpeedMetersPerSec={TEAC_144_HARDWARE_CONFIG.tapeSpeed.nominalSpeedMetersPerSec}
+      />
+    );
+    const slider = screen.getByRole('slider', {
+      name: /Línea de tiempo navegable de la cinta/i,
+    });
+    act(() => {
+      for (const cb of listeners) cb(makeLivePayload(base, { positionMeters: 0.05 }));
+    });
+    expect(Number(slider.getAttribute('aria-valuenow'))).toBeCloseTo(0.05, 2);
+    act(() => {
+      vi.advanceTimersByTime(20);
+      for (const cb of listeners) cb(makeLivePayload(base, { positionMeters: 0.09 }));
+      vi.advanceTimersByTime(UI_TIMELINE_INTERVAL_MS);
+    });
+    // Still 0.05 at 105 ms elapsed (< 150 ms ECO interval)
+    expect(Number(slider.getAttribute('aria-valuenow'))).toBeCloseTo(0.05, 2);
+    act(() => {
+      vi.advanceTimersByTime(UI_LOW_POWER_TIMELINE_INTERVAL_MS - UI_TIMELINE_INTERVAL_MS);
+    });
+    expect(Number(slider.getAttribute('aria-valuenow'))).toBeCloseTo(0.09, 2);
+    unmountTimeline();
   });
 });

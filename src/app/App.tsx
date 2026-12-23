@@ -3348,8 +3348,8 @@ export const App: React.FC = () => {
             onClick={() => toggleLowPowerVisualMode()}
             title={
               lowPowerVisualMode
-                ? 'Modo visual ECO activo: carretes estáticos, medidores 10 FPS y timeline 6.7 FPS (audio sin cambios)'
-                : 'Activar modo visual ECO: carretes estáticos y menor tasa visual para reservar CPU al audio'
+                ? 'Modo visual ECO activo: carretes estáticos, medidores 10 FPS y timeline 6.7 FPS (audio sin cambios). Clic para desactivar en esta sesión.'
+                : 'Modo visual ECO desactivado: carretes animados y tasa visual normal (audio sin cambios). Clic para reactivar ECO.'
             }
             style={
               lowPowerVisualMode
@@ -3364,7 +3364,7 @@ export const App: React.FC = () => {
               lowPowerVisualMode ? 'border rounded-[4px]' : 'case-drawn-btn'
             } px-1.5 py-[1px] text-[9.5px] font-mono font-bold whitespace-nowrap shrink-0 cursor-pointer leading-tight`}
           >
-            {lowPowerVisualMode ? 'ECO ON' : 'ECO UI'}
+            {lowPowerVisualMode ? 'ECO ON' : 'ECO OFF'}
           </button>
           <button
             type="button"
