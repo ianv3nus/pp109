@@ -152,8 +152,6 @@ const pendingSyncRequests: {
   primary: { pending: false, full: false, retryUnacked: false, requestIds: [] },
   secondary: { pending: false, full: false, retryUnacked: false, requestIds: [] },
 };
-let skippedAuxCycles = 0;
-const MAX_AUX_SKIP_CYCLES = 8; // Anti-starvation cap under sustained load
 let auxPumpTimer: NodeJS.Timeout | null = null;
 let auxRoundRobin = 0; // Alternates tapeSync vs mixdown when both are pending
 
@@ -621,7 +619,6 @@ function resetCoalescedSyncRequests(): void {
   pendingSyncRequests.secondary.full = false;
   pendingSyncRequests.secondary.retryUnacked = false;
   pendingSyncRequests.secondary.requestIds.length = 0;
-  skippedAuxCycles = 0;
 }
 
 function hasAnyCoalescedSyncRequest(): boolean {
@@ -840,8 +837,7 @@ function schedulePump(): void {
   if (running && !shuttingDown && hasAnyAuxiliaryWork()) {
     const captureIdle = availableCaptureFrames() < activeBlockFrames;
     const hasDspHeadroom = lastBlockDspUs < fBudgetUs * 0.75;
-    if ((captureIdle && hasDspHeadroom) || skippedAuxCycles >= MAX_AUX_SKIP_CYCLES) {
-      skippedAuxCycles = 0;
+    if (captureIdle && hasDspHeadroom) {
       try {
         runSingleAuxiliaryStep();
       } catch (err) {
@@ -850,11 +846,7 @@ function schedulePump(): void {
           message: err instanceof Error ? err.message : String(err),
         });
       }
-    } else {
-      skippedAuxCycles += 1;
     }
-  } else {
-    skippedAuxCycles = 0;
   }
 
   if (running && !shuttingDown) {
