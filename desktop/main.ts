@@ -861,9 +861,20 @@ if (!gotSingleInstanceLock) {
     );
   });
 
-  app.on('before-quit', () => {
-    asioManager?.dispose();
+  let finalQuitAfterAudioShutdown = false;
+  app.on('before-quit', (event) => {
+    if (finalQuitAfterAudioShutdown) return;
+    event.preventDefault();
+    finalQuitAfterAudioShutdown = true;
+    const manager = asioManager;
     asioManager = null;
+    void (async () => {
+      try {
+        await manager?.dispose();
+      } finally {
+        app.quit();
+      }
+    })();
   });
 
   app.on('window-all-closed', () => {
