@@ -868,8 +868,8 @@ if (!gotSingleInstanceLock) {
     // Low-overhead startup memory census. This records actual Electron process
     // working sets/private bytes after Chromium has initialized, without touching
     // the audio graph, ASIO backend, or DSP buffers.
-    const startupMemoryTimers = [3000, 15000, 60000].map((delayMs) => {
-      const timer = setTimeout(() => {
+    const startupMemoryTimers = [3000, 15000, 60000, 120000, 300000].map((delayMs) => {
+      const timer = setTimeout(async () => {
         try {
           const metrics = app.getAppMetrics().map((metric) => ({
             pid: metric.pid,
@@ -883,6 +883,34 @@ if (!gotSingleInstanceLock) {
               : null,
           }));
           const main = process.memoryUsage();
+          let renderer = null;
+          const win = mainWindow;
+          if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+            renderer = await win.webContents.executeJavaScript(`(() => {
+              const memory = performance && 'memory' in performance ? performance.memory : null;
+              const resources = performance.getEntriesByType('resource');
+              let transferBytes = 0;
+              let decodedBytes = 0;
+              for (const item of resources) {
+                transferBytes += Number(item.transferSize || 0);
+                decodedBytes += Number(item.decodedBodySize || 0);
+              }
+              return {
+                jsHeapUsedMb: memory ? Number((memory.usedJSHeapSize / 1048576).toFixed(1)) : null,
+                jsHeapTotalMb: memory ? Number((memory.totalJSHeapSize / 1048576).toFixed(1)) : null,
+                jsHeapLimitMb: memory ? Number((memory.jsHeapSizeLimit / 1048576).toFixed(1)) : null,
+                domNodeCount: document.getElementsByTagName('*').length,
+                canvasCount: document.getElementsByTagName('canvas').length,
+                mediaElementCount: document.querySelectorAll('audio,video').length,
+                resourceEntryCount: resources.length,
+                resourceTransferMb: Number((transferBytes / 1048576).toFixed(1)),
+                resourceDecodedMb: Number((decodedBytes / 1048576).toFixed(1)),
+                visibilityState: document.visibilityState,
+              };
+            })()`, true).catch((error) => ({
+              unavailable: error instanceof Error ? error.message : String(error),
+            }));
+          }
           getStartupDiagLogger().log('INFO', 'startup-memory', 'Electron process memory census', {
             elapsedMs: delayMs,
             mainPid: process.pid,
@@ -893,6 +921,7 @@ if (!gotSingleInstanceLock) {
             totalWorkingSetMb: Number(metrics.reduce((sum, item) => sum + (item.workingSetMb ?? 0), 0).toFixed(1)),
             totalPrivateMb: Number(metrics.reduce((sum, item) => sum + (item.privateMb ?? 0), 0).toFixed(1)),
             processes: metrics,
+            renderer,
           });
         } catch (error) {
           getStartupDiagLogger().log('WARN', 'startup-memory', 'Memory census failed', {
