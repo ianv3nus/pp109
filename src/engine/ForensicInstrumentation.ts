@@ -1061,9 +1061,13 @@ export function formatForensicSummaryMarkdown(report: ForensicReport): string {
       ``,
       `## Memoria y GC (off-RT)`,
       `- Main RSS / Heap: ${mb(report.memory.mainRssBytes)} / ${mb(report.memory.mainHeapUsedBytes)} (${report.memory.mainGcEvents} eventos GC, ${report.memory.mainGcTotalMs.toFixed(1)} ms acum.)`,
-      `- Worker RSS / Heap: ${mb(report.memory.workerRssBytes)} / ${mb(report.memory.workerHeapUsedBytes)}`,
+      `- Main external / ArrayBuffers: ${mb(report.memory.mainExternalBytes)} / ${mb(report.memory.mainArrayBuffersBytes ?? null)}`,
+      `- Worker heap / external / ArrayBuffers: ${mb(report.memory.workerHeapUsedBytes)} / ${mb(report.memory.workerExternalBytes ?? null)} / ${mb(report.memory.workerArrayBuffersBytes ?? null)}`,
       `- Renderer JS Heap: ${mb(report.memory.rendererHeapUsedBytes)}`,
-      `- Nota: ${report.memory.note}`
+      ...(report.memory.electronProcesses ?? []).map((p) =>
+        `- Electron PID ${p.pid} (${p.type}${p.serviceName ? ` · ${p.serviceName}` : ''}) working set / private: ${p.workingSetSizeKb === null ? 'N/D' : `${(p.workingSetSizeKb / 1024).toFixed(1)} MB`} / ${mb(p.privateBytes)}`
+      ),
+      `- Nota: ${report.memory.note} RSS del Worker Thread es RSS del proceso compartido con Main; no sumar ambas cifras.`
     );
   }
 
@@ -1244,11 +1248,19 @@ export function formatForensicCsv(report: ForensicReport): string {
     rows.push(
       ['memory', 'mainRssBytes', report.memory.mainRssBytes ?? '', 'bytes'],
       ['memory', 'mainHeapUsedBytes', report.memory.mainHeapUsedBytes ?? '', 'bytes'],
+      ['memory', 'mainExternalBytes', report.memory.mainExternalBytes ?? '', 'bytes'],
+      ['memory', 'mainArrayBuffersBytes', report.memory.mainArrayBuffersBytes ?? '', 'bytes'],
       ['memory', 'mainGcEvents', report.memory.mainGcEvents, 'events'],
       ['memory', 'mainGcTotalMs', report.memory.mainGcTotalMs.toFixed(3), 'ms'],
-      ['memory', 'workerRssBytes', report.memory.workerRssBytes ?? '', 'bytes'],
       ['memory', 'workerHeapUsedBytes', report.memory.workerHeapUsedBytes ?? '', 'bytes'],
-      ['memory', 'rendererHeapUsedBytes', report.memory.rendererHeapUsedBytes ?? '', 'bytes']
+      ['memory', 'workerExternalBytes', report.memory.workerExternalBytes ?? '', 'bytes'],
+      ['memory', 'workerArrayBuffersBytes', report.memory.workerArrayBuffersBytes ?? '', 'bytes'],
+      ['memory', 'rendererHeapUsedBytes', report.memory.rendererHeapUsedBytes ?? '', 'bytes'],
+      ...(report.memory.electronProcesses ?? []).flatMap((p) => [
+        ['electronProcess', `${p.pid}.workingSetSizeKb`, p.workingSetSizeKb ?? '', 'KB'],
+        ['electronProcess', `${p.pid}.privateBytes`, p.privateBytes ?? '', 'bytes'],
+        ['electronProcess', `${p.pid}.sharedBytes`, p.sharedBytes ?? '', 'bytes'],
+      ])
     );
   }
 
