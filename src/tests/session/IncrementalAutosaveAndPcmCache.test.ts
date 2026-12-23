@@ -406,3 +406,57 @@ describe('Optimización 10 — Autosave incremental, caché PCM y concurrencia s
     expect(coordinator.isDirty()).toBe(true);
   });
 });
+
+  it('mantiene liviano el listado y permite activar CH2 después de guardar una toma de 60 segundos', async () => {
+    const engine = new AudioEngine(undefined, { machineId: 'teac-144' });
+    try {
+      await engine.createNewProjectSession({
+        name: 'TEAC_144_60s_Channel_Handoff',
+        machineId: 'teac-144',
+        sampleRate: 44100,
+        seedDemo: false,
+      });
+
+      // Equivale a una pista mono de 60 segundos ya impresa en la cinta.
+      const oneMinuteTake = makeSine(44100, 60, 440, 0.3);
+      engine.loadTrackPcmBuffers([oneMinuteTake, null, null, null], 44100);
+      const snapshot = engine.getSnapshot();
+      const pcm = await engine.getTrackPcmBuffers();
+      const saved = await saveLocalProjectRecord({
+        projectId: 'proj-teac-60s-channel-handoff',
+        name: 'TEAC_144_60s_Channel_Handoff',
+        machineId: 'teac-144',
+        sampleRate: 44100,
+        storageMode: 'indexeddb',
+        autosaveEnabled: true,
+        session: snapshot.session,
+        cassette: snapshot.cassette,
+        trackBuffers: pcm.tracks,
+        tapeInstanceId: pcm.tapeInstanceId,
+        trackRevisions: pcm.trackRevisions,
+        incrementalCache: new ProjectSaveIncrementalCache(),
+        detectedDevices: snapshot.audioInputDevices,
+        createBackup: true,
+      });
+
+      expect(saved.backupCreated).toBe(true);
+      const summaries = await listLocalProjectRecords();
+      const summary = summaries.find((item) => item.projectId === 'proj-teac-60s-channel-handoff');
+      expect(summary).toBeDefined();
+      expect(summary).not.toHaveProperty('bundle');
+      expect(JSON.stringify(summary)).not.toContain('audioWavBase64');
+
+      // Simula el paso a la segunda pista inmediatamente después del guardado.
+      const channel2 = engine.getSnapshot().session.mixer.channels[1];
+      engine.updateChannel(1, { ...channel2, inputSelect: 'mic-line', recArmed: true });
+      expect(engine.getSnapshot().session.mixer.channels[1].recArmed).toBe(true);
+
+      // El audio sigue disponible en el registro del proyecto; el índice no lo duplica.
+      const reopened = await getLocalProjectRecord('proj-teac-60s-channel-handoff');
+      expect(reopened?.bundle.audioWavBase64.length).toBeGreaterThan(0);
+      expect(reopened?.backups).toHaveLength(0);
+    } finally {
+      engine.dispose();
+    }
+  });
+
