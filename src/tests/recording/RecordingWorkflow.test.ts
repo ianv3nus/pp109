@@ -91,6 +91,11 @@ describe('TEAC 144 printed tape metadata', () => {
     );
     tape.markPrintedRange(0, 100, 200);
     tape.markPrintedRange(0, 190, 240);
+    tape.writeSample(0, 120, 0.5);
+    tape.writeSample(0, 121, 0.5);
+    expect(tape.isSamplePrinted(0, 120)).toBe(false);
+    expect(tape.isSamplePrinted(0, 121)).toBe(false);
+    expect(tape.isSamplePrinted(0, 122)).toBe(true);
     expect(tape.hasPrintedRanges()).toBe(true);
     expect(tape.isSamplePrinted(0, 99)).toBe(false);
     expect(tape.isSamplePrinted(0, 100)).toBe(true);
