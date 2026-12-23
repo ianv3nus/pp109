@@ -74,6 +74,26 @@ describe('TEAC 144 print pipeline', () => {
     expect(session.tracks[0].recordings[0].printVersion).toBe(1);
   });
 
+  it('builds a coherent large PCM snapshot in cooperative tape-sized chunks', async () => {
+    const sampleRate = 44100;
+    const engine = new AudioEngine(undefined, {
+      machineId: 'teac-144',
+      sampleRate,
+    });
+    try {
+      const source = makeTone(sampleRate, 150000, 431);
+      engine.getTapeMedium().writeBlock(0, 0, source);
+      const snapshot = await engine.getTrackPcmBuffers();
+      expect(snapshot.tracks[0].length).toBe(source.length);
+      expect(snapshot.trackRevisions[0]).toBe(engine.getTapeMedium().getTrackRevision(0));
+      for (let i = 0; i < source.length; i += 997) {
+        expect(snapshot.tracks[0][i]).toBeCloseTo(source[i], 6);
+      }
+    } finally {
+      engine.dispose();
+    }
+  });
+
   it('renders and writes a TEAC 144 final print through the production AudioEngine path', () => {
     const sampleRate = 44100;
     const engine = new AudioEngine(undefined, {
