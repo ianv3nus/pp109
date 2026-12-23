@@ -304,6 +304,10 @@ export type WorkletInboundMessage =
       tapeEpoch?: number;
     }
   | {
+      type: 'setPrintedTapeRanges';
+      ranges: Array<Array<{ start: number; end: number }>>;
+    }
+  | {
       type: 'eraseTrackRange';
       trackIndex: number;
       startSample: number;
@@ -2923,6 +2927,9 @@ export class WorkletProcessorCore {
           return;
         }
 
+        case 'setPrintedTapeRanges':
+          this.tape.replacePrintedRanges(m.ranges);
+          return;
         case 'loadTapeChunks':
           this.applyChunksToTape(
             m.totalLengthMeters,
