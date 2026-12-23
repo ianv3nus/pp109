@@ -548,7 +548,7 @@ function registerIpcHandlers(): void {
     const rendererJsMemory = mainWindow && !mainWindow.isDestroyed()
       ? await mainWindow.webContents.executeJavaScript(`
           (() => {
-            const m = (performance as any)?.memory ?? null;
+            const m = performance && 'memory' in performance ? performance.memory : null;
             return m ? {
               usedJsHeapSizeBytes: m.usedJSHeapSize ?? null,
               totalJsHeapSizeBytes: m.totalJSHeapSize ?? null,
