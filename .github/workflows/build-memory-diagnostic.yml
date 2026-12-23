@@ -7,12 +7,18 @@ on:
     paths:
       - "desktop/main.ts"
       - "desktop/scripts/verify-desktop.mjs"
+      - "src/**"
+      - "package.json"
+      - "bun.lock*"
       - ".github/workflows/build-memory-diagnostic.yml"
   pull_request:
     branches:
       - main
     paths:
       - "desktop/main.ts"
+      - "src/**"
+      - "package.json"
+      - "bun.lock*"
       - ".github/workflows/build-memory-diagnostic.yml"
 
 permissions:
@@ -36,6 +42,9 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Test project persistence and incremental autosave
+        run: bunx --package vitest vitest run src/tests/session/IncrementalAutosaveAndPcmCache.test.ts
 
       - name: Type-check web app
         run: npm run lint
