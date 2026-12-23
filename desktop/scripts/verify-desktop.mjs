@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Worker } from 'node:worker_threads';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,6 +63,66 @@ assert.ok(!/\/app\/applet/.test(preloadCode), 'preload.cjs must not contain loca
 assert.ok(/exposeInMainWorld\(["']teac144Desktop["']/.test(preloadCode), 'preload.cjs must expose teac144Desktop bridge');
 assert.ok(/exposeInMainWorld\(["']__CASE_NATIVE_AUDIO_BRIDGE__["']/.test(preloadCode), 'preload.cjs must expose __CASE_NATIVE_AUDIO_BRIDGE__ bridge');
 assert.ok(!/\b(fs|child_process|net|http|https)\b/.test(preloadCode), 'preload.cjs must not expose Node IO modules');
+
+// 2b. Exercise the bundled DSP Worker lifecycle without a physical ASIO driver.
+async function verifyAsioWorkerLifecycle() {
+  const ctrlSab = new SharedArrayBuffer(32 * Int32Array.BYTES_PER_ELEMENT);
+  const captureSab = new SharedArrayBuffer(6 * 4096 * Float32Array.BYTES_PER_ELEMENT);
+  const renderSab = new SharedArrayBuffer(2 * 4096 * Float32Array.BYTES_PER_ELEMENT);
+  const worker = new Worker(workerBundlePath, {
+    workerData: {
+      ctrlSab,
+      captureSab,
+      renderSab,
+      inputChannels: 6,
+      outputChannels: 2,
+      capacityFrames: 4096,
+      deviceSampleRate: 44100,
+      projectSampleRate: 44100,
+      blockFrames: 256,
+    },
+  });
+  const waitForMessage = (type, timeoutMs) => new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      worker.off('message', onMessage);
+      worker.off('error', onError);
+    };
+    const onMessage = (message) => {
+      if (message?.type === 'error') {
+        cleanup();
+        reject(new Error(message.message || 'DSP Worker reported an error'));
+      } else if (message?.type === type) {
+        cleanup();
+        resolve(message);
+      }
+    };
+    const onError = (error) => {
+      cleanup();
+      reject(error);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`DSP Worker timed out waiting for "${type}" after ${timeoutMs} ms`));
+    }, timeoutMs);
+    worker.on('message', onMessage);
+    worker.once('error', onError);
+  });
+
+  try {
+    const ready = await waitForMessage('ready', 15000);
+    assert.equal(ready.nativeWaitAvailable, false, 'DSP Worker must not load a native wait addon');
+    assert.equal(ready.nativeWaitError, null, 'DSP Worker must initialize without native addon errors');
+    worker.postMessage({ type: 'start' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    worker.postMessage({ type: 'stop' });
+    await waitForMessage('stopAck', 3000);
+    console.log('[verify-desktop] OK: DSP Worker ready/start/1ms-poll/stop lifecycle (44.1 kHz / 256).');
+  } finally {
+    await worker.terminate();
+  }
+}
+await verifyAsioWorkerLifecycle();
 
 // 3. dist/index.html uses relative URLs only
 assert.ok(fs.existsSync(distIndexPath), 'Missing dist/index.html (run build:web first)');
