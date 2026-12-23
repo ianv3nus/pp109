@@ -30,6 +30,27 @@ const workerCode = fs.readFileSync(workerBundlePath, 'utf8');
 const workerExecutableCode = workerCode.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
 assert.ok(!/createRequire|process\.dlopen|teac144_asio\.node/.test(workerExecutableCode), 'DSP Worker executable code must never load the native ASIO addon');
 assert.ok(/FALLBACK_POLL_INTERVAL_MS = 1/.test(workerCode), 'DSP Worker must use bounded 1 ms SAB polling without native addon loading');
+const audioEngineSource = fs.readFileSync(path.join(rootDir, 'src', 'engine', 'AudioEngine.ts'), 'utf8');
+assert.ok(
+  /private releaseWebAudioDspRuntimeForNative\(\)[\s\S]{0,1400}worklet\.port\.postMessage\(\{ type: 'dispose' \}\)/.test(audioEngineSource),
+  'Native ASIO takeover must dispose the disconnected Web Audio DSP core'
+);
+assert.ok(
+  /fallback\.onaudioprocess = null[\s\S]{0,700}this\.releaseLocalKernel\(\)/.test(audioEngineSource),
+  'Native ASIO takeover must detach the ScriptProcessor callback and release its local DSP kernel'
+);
+assert.ok(
+  /syncWorkletTapeToMain\(true, 1200\)[\s\S]{0,500}if \(this\.workletMayHavePendingTapeSync\)/.test(audioEngineSource),
+  'Native ASIO takeover must not discard unconfirmed tape writes'
+);
+assert.ok(
+  /if \(!this\.workletNode\)[\s\S]{0,160}await this\.attachAudioWorkletProcessor\(this\.ctx\)/.test(audioEngineSource),
+  'Stopping native ASIO must recreate the released AudioWorklet DSP core'
+);
+assert.ok(
+  /electronProcesses: app\.getAppMetrics\(\)\.map/.test(mainCode),
+  'Forensic snapshot must expose per-process Electron memory metrics'
+);
 const asioManagerSource = fs.readFileSync(path.join(rootDir, 'desktop', 'asioManager.ts'), 'utf8');
 assert.ok(
   /if \(!this\.workerReady\)[\s\S]{0,320}pendingWorkerCommands = this\.pendingWorkerCommands\.filter\(\(cmd\) => cmd\.type !== 'start'\)/.test(asioManagerSource),
