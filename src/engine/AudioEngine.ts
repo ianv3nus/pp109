@@ -13130,7 +13130,7 @@ export class AudioEngine {
       deviceName: null,
       driverName: null,
       sampleRateHz: this.session.sampleRate || PROJECT_SAMPLE_RATE,
-      bufferFrames: 128,
+      bufferFrames: 256,
       callbackAvgUs: 0,
       callbackP50Us: null,
       callbackP95Us: 0,
