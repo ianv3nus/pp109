@@ -345,8 +345,6 @@ export class DesktopAsioManager {
       deviceSampleRate: sampleRateHz,
       projectSampleRate,
       blockFrames,
-      addonPath: this.addonPath,
-      requireNativeWait: true,
     };
 
     const worker = new Worker(workerEntry, { workerData });
@@ -606,12 +604,8 @@ export class DesktopAsioManager {
     const resolvedLastError =
       base.lastError ??
       (base.state !== 'running' && this.lastEnumerateError ? this.lastEnumerateError : undefined);
-    const addonHasNativeWait = typeof this.addon.waitForCaptureBlock === 'function';
-    const nativeWaitAvailable =
-      this.worker && this.workerReady ? this.workerNativeWaitAvailable : addonHasNativeWait;
-    const nativeWaitError =
-      this.workerNativeWaitError ??
-      (addonHasNativeWait ? null : 'Falta waitForCaptureBlock en el addon nativo ASIO.');
+    const nativeWaitAvailable = false;
+    const nativeWaitError = this.workerNativeWaitError;
     return {
       ...base,
       ...(resolvedLastError !== undefined ? { lastError: resolvedLastError } : {}),
