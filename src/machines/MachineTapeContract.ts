@@ -148,7 +148,10 @@ export function resolveMachineHeadModelId(machineId: MachineId): MachineHeadMode
 }
 
 export function resolveMachineRecordHeadPlacement(headModelId: MachineHeadModelId): RecordHeadPlacement {
-  if (headModelId === 'clarion-5500') return 'pre-tape';
+  // TEAC 144 bounce uses the same record-generation order as its realtime kernel:
+  // electrical signal -> record head -> magnetic tape. Keep this explicit so the
+  // offline bounce print cannot silently revert to tape -> head.
+  if (headModelId === 'teac-144' || headModelId === 'clarion-5500') return 'pre-tape';
   if (headModelId === 'generic') return 'none';
   return 'post-tape';
 }
