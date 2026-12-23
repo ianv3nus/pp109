@@ -1255,13 +1255,15 @@ export function formatForensicCsv(report: ForensicReport): string {
       ['memory', 'workerHeapUsedBytes', report.memory.workerHeapUsedBytes ?? '', 'bytes'],
       ['memory', 'workerExternalBytes', report.memory.workerExternalBytes ?? '', 'bytes'],
       ['memory', 'workerArrayBuffersBytes', report.memory.workerArrayBuffersBytes ?? '', 'bytes'],
-      ['memory', 'rendererHeapUsedBytes', report.memory.rendererHeapUsedBytes ?? '', 'bytes'],
-      ...(report.memory.electronProcesses ?? []).flatMap((p) => [
+      ['memory', 'rendererHeapUsedBytes', report.memory.rendererHeapUsedBytes ?? '', 'bytes']
+    );
+    for (const p of report.memory.electronProcesses ?? []) {
+      rows.push(
         ['electronProcess', `${p.pid}.workingSetSizeKb`, p.workingSetSizeKb ?? '', 'KB'],
         ['electronProcess', `${p.pid}.privateBytes`, p.privateBytes ?? '', 'bytes'],
-        ['electronProcess', `${p.pid}.sharedBytes`, p.sharedBytes ?? '', 'bytes'],
-      ])
-    );
+        ['electronProcess', `${p.pid}.sharedBytes`, p.sharedBytes ?? '', 'bytes']
+      );
+    }
   }
 
   if (report.correlation) {
