@@ -981,6 +981,49 @@ export const App: React.FC = () => {
     };
   }, [engine, openDialog, refreshSnapshot]);
 
+  useEffect(() => {
+    const onHistoryShortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      if (key === 'z' && event.shiftKey) {
+        if (!engine.canRedoAudioEdit()) return;
+        event.preventDefault();
+        const result = engine.redoAudioEdit();
+        if (result.ok) {
+          autosaveCoordinator.markDirty();
+          setActiveProject((prev) => (prev.dirty ? prev : { ...prev, dirty: true }));
+          refreshSnapshot();
+        }
+        return;
+      }
+      if (key === 'z') {
+        if (!engine.canUndoAudioEdit()) return;
+        event.preventDefault();
+        const result = engine.undoAudioEdit();
+        if (result.ok) {
+          autosaveCoordinator.markDirty();
+          setActiveProject((prev) => (prev.dirty ? prev : { ...prev, dirty: true }));
+          refreshSnapshot();
+        }
+        return;
+      }
+      if (!engine.canRedoAudioEdit()) return;
+      event.preventDefault();
+      const result = engine.redoAudioEdit();
+      if (result.ok) {
+        autosaveCoordinator.markDirty();
+        setActiveProject((prev) => (prev.dirty ? prev : { ...prev, dirty: true }));
+        refreshSnapshot();
+      }
+    };
+    window.addEventListener('keydown', onHistoryShortcut);
+    return () => window.removeEventListener('keydown', onHistoryShortcut);
+  }, [autosaveCoordinator, engine, refreshSnapshot]);
+
   const lowPowerVisualMode = useLowPowerVisualMode();
 
   const subscribeLiveTelemetry = useMemo(
