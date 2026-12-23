@@ -31,6 +31,45 @@ function updateChan(arr: ChannelMixerState[], idx: number, patch: Partial<Channe
   arr[idx] = { ...arr[idx], ...patch };
 }
 
+describe('Offline renderer track capture', () => {
+  it('returns four independent post-playback track buffers only when requested', () => {
+    const sampleRate = 44100;
+    const cassette = createCassetteState({ id: 'cas-track-capture', label: 'Track Capture' });
+    const tape = new SparseTapeMedium(
+      cassette.totalLengthMeters,
+      TASCAM_244_CASSETTE_FORMAT.nominalSpeedMetersPerSec,
+      sampleRate
+    );
+    const transport = new TransportEngine(cassette.totalLengthMeters);
+    const kernel = new Tascam244DspKernel(sampleRate, tape, transport);
+    try {
+      const withoutCapture = renderKernelOffline({
+        kernel,
+        totalSamples: 257,
+        blockSize: 256,
+      });
+      expect(withoutCapture.trackOutputs).toBeUndefined();
+
+      kernel.resetAllDspStates();
+      const withCapture = renderKernelOffline({
+        kernel,
+        totalSamples: 257,
+        blockSize: 256,
+        captureTrackOutputs: true,
+      });
+      expect(withCapture.trackOutputs).toHaveLength(4);
+      for (const track of withCapture.trackOutputs!) {
+        expect(track).toBeInstanceOf(Float32Array);
+        expect(track.length).toBe(257);
+        expect(track.every((sample) => Number.isFinite(sample))).toBe(true);
+      }
+      expect(withCapture.trackOutputs![0]).not.toBe(withCapture.trackOutputs![1]);
+    } finally {
+      kernel.dispose();
+    }
+  });
+});
+
 describe('Spec 20.B: Recording Modes, Overwrite, Punch-In, Bounce & External Mixdown', () => {
   it('enforces SYNC 1/2-track routing, rejects incompatible bus/input counts, and validates 4 CH REC confirmation', () => {
     const cassette = createCassetteState({ id: 'cas-w1', label: 'Workflow' });
