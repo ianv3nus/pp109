@@ -1183,21 +1183,36 @@ export class DesktopAsioManager {
     });
   }
 
-  public dispose(): void {
+  public async dispose(): Promise<void> {
     this.stopMonitorTimer();
     if (this.worker) {
       this.postWorker({ type: 'shutdown' });
-      const w = this.worker;
+      const worker = this.worker;
       this.worker = null;
       this.workerReady = false;
-      void w.terminate();
+      try {
+        await worker.terminate();
+      } catch (err) {
+        this.logger.log('WARN', 'dispose', 'DSP worker termination reported an error', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
     if (this.addon) {
-      void this.addon.dispose().catch((err) => {
+      try {
+        const safeToDestroy = await this.addon.dispose();
+        if (!safeToDestroy) {
+          this.logger.log(
+            'WARN',
+            'dispose',
+            'Native ASIO host did not confirm safe destruction; preserving native state to avoid use-after-free.'
+          );
+        }
+      } catch (err) {
         this.logger.log('ERROR', 'dispose', 'Native ASIO addon disposal failed', {
           error: err instanceof Error ? err.message : String(err),
         });
-      });
+      }
     }
     this.ctrlSab = null;
     this.captureSab = null;
