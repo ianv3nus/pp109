@@ -34,6 +34,10 @@ assert.ok(
   /if \(!this\.workerReady\)[\s\S]{0,320}pendingWorkerCommands = this\.pendingWorkerCommands\.filter\(\(cmd\) => cmd\.type !== 'start'\)/.test(asioManagerSource),
   'Stopping ASIO during Worker startup must cancel a queued start command'
 );
+assert.ok(
+  /operationBeforeStop = this\.activeControlOp;[\s\S]{0,600}while \(this\.activeControlOp !== null/.test(asioManagerSource),
+  'ASIO stop must wait for an in-flight control operation instead of racing start/recover'
+);
 assert.ok(/contextIsolation:\s*true/.test(mainCode), 'main.cjs must set contextIsolation: true');
 assert.ok(/nodeIntegration:\s*false/.test(mainCode), 'main.cjs must set nodeIntegration: false');
 assert.ok(/sandbox:\s*true/.test(mainCode), 'main.cjs must set sandbox: true');
