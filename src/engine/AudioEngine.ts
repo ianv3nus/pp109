@@ -20779,6 +20779,27 @@ export class AudioEngine {
     });
 
     if (res.ok) {
+      if (this.hardwareConfig.identity.machineId === 'teac-144') {
+        const targetRegions = this.session.tracks[targetTrackIndex]?.recordings ?? [];
+        const latestRegion = targetRegions.reduce<typeof targetRegions[number] | null>(
+          (latest, region) => !latest || region.recordedAtIso > latest.recordedAtIso ? region : latest,
+          null
+        );
+        if (latestRegion) {
+          const printed = this.printTeac144RecordedRegion(
+            targetTrackIndex,
+            latestRegion.startPosition,
+            latestRegion.endPosition,
+            latestRegion.nrMode === 'dolby-b' ? 'dolby-b' : 'off'
+          );
+          if (printed) latestRegion.printVersion = 1;
+          const printedSync = this.syncTeac144PrintedRangesToTape();
+          if (printedSync.changed) {
+            this.postWorkletMessage({ type: 'setPrintedTapeRanges', ranges: printedSync.ranges });
+          }
+          this.scheduleCoalescedTapeSync('primary', true);
+        }
+      }
       if (isYamaha) {
         this.syncYamahaRecordedRegionsFromSession();
       }
