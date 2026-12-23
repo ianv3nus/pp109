@@ -149,6 +149,7 @@ export class DesktopAsioManager {
     nativeWaitError: null,
   };
   private monitorTimer: NodeJS.Timeout | null = null;
+  private latencyRefreshInFlight = false;
   private recoveringFromReset = false;
   private dspNeedsResync = false;
   private stopAckWaiters: Array<() => void> = [];
@@ -496,12 +497,21 @@ export class DesktopAsioManager {
     this.stopMonitorTimer();
     this.monitorTimer = setInterval(() => {
       if (!this.addon) return;
-      if (typeof this.addon.refreshLatenciesIfNeeded === 'function') {
-        void this.addon.refreshLatenciesIfNeeded().catch((err) => {
-          this.logger.log('WARN', 'latency-refresh', 'Background ASIO latency refresh failed', {
-            error: err instanceof Error ? err.message : String(err),
+      if (
+        typeof this.addon.refreshLatenciesIfNeeded === 'function' &&
+        !this.latencyRefreshInFlight
+      ) {
+        this.latencyRefreshInFlight = true;
+        void this.addon
+          .refreshLatenciesIfNeeded()
+          .catch((err) => {
+            this.logger.log('WARN', 'latency-refresh', 'Background ASIO latency refresh failed', {
+              error: err instanceof Error ? err.message : String(err),
+            });
+          })
+          .finally(() => {
+            this.latencyRefreshInFlight = false;
           });
-        });
       }
       if (!this.recoveringFromReset && this.addon.consumeResetRequested()) {
         this.recoveringFromReset = true;
@@ -1185,6 +1195,23 @@ export class DesktopAsioManager {
 
   public async dispose(): Promise<void> {
     this.stopMonitorTimer();
+    // Do not race native disposal against an in-flight enumerate/start/stop/recover/control-panel
+    // operation or a latency refresh. Native STA operations already have bounded timeouts.
+    const shutdownDeadline = Date.now() + 32000;
+    while (
+      (this.activeControlOp !== null || this.latencyRefreshInFlight) &&
+      Date.now() < shutdownDeadline
+    ) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    }
+    if (this.activeControlOp !== null || this.latencyRefreshInFlight) {
+      this.logger.log(
+        'WARN',
+        'dispose',
+        'Timed out waiting for an in-flight ASIO control operation; native host disposal will use its own safety guard.',
+        { activeControlOp: this.activeControlOp, latencyRefreshInFlight: this.latencyRefreshInFlight }
+      );
+    }
     if (this.worker) {
       this.postWorker({ type: 'shutdown' });
       const worker = this.worker;
