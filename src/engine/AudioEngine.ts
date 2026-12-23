@@ -15501,7 +15501,27 @@ export class AudioEngine {
       const trimmedLen = tape.getTrackTrimmedSampleLength(t);
       const buf = trimmedLen === 0 ? AudioEngine.EMPTY_PCM_FLOAT32 : new Float32Array(trimmedLen);
       if (trimmedLen > 0) {
-        tape.readBlock(t, 0, buf, trimmedLen);
+        let cursor = 0;
+        let sliceStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        while (cursor < trimmedLen) {
+          const count = Math.min(TAPE_CHUNK_SAMPLES, trimmedLen - cursor);
+          tape.readBlock(t, cursor, buf.subarray(cursor, cursor + count), count);
+          cursor += count;
+          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          if (now - sliceStartedAt >= 6 && cursor < trimmedLen) {
+            await new Promise<void>((resolve) => {
+              if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
+              else setTimeout(resolve, 0);
+            });
+            if (tape.getTrackRevision(t) !== revision || this.tape !== tape) {
+              throw new Error('La pista cambió mientras se preparaba el PCM para guardar. Volvé a detener el transporte e intentá guardar nuevamente.');
+            }
+            sliceStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          }
+        }
+        if (tape.getTrackRevision(t) !== revision || this.tape !== tape) {
+          throw new Error('La pista cambió mientras se preparaba el PCM para guardar. Volvé a detener el transporte e intentá guardar nuevamente.');
+        }
       }
       tracks[t] = buf;
       nextCacheEntries[t] = { revision, buffer: buf };
