@@ -49,7 +49,8 @@ assert.ok(
   'Stopping native ASIO must recreate the released AudioWorklet DSP core'
 );
 assert.ok(
-  /electronProcesses: app\.getAppMetrics\(\)\.map/.test(mainSource),
+  /const processMemory = app\.getAppMetrics\(\)\.map/.test(mainSource) &&
+    /electronProcesses: processMemory/.test(mainSource),
   'Forensic snapshot must expose per-process Electron memory metrics'
 );
 const asioManagerSource = fs.readFileSync(path.join(rootDir, 'desktop', 'asioManager.ts'), 'utf8');
