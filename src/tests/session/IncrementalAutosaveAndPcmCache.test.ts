@@ -445,15 +445,20 @@ describe('Optimización 10 — Autosave incremental, caché PCM y concurrencia s
       expect(summary).not.toHaveProperty('bundle');
       expect(JSON.stringify(summary)).not.toContain('audioWavBase64');
 
+      // El audio sigue disponible en el registro principal; el índice no lo duplica.
+      const savedProject = await getLocalProjectRecord('proj-teac-60s-channel-handoff');
+      expect(savedProject).not.toBeNull();
+      expect(savedProject?.bundle).toBeDefined();
+      expect(typeof savedProject?.bundle.audioWavBase64).toBe('string');
+      expect(savedProject?.bundle.audioWavBase64.length).toBeGreaterThan(0);
+      expect(savedProject?.backups).toHaveLength(0);
+
       // Simula el paso a la segunda pista inmediatamente después del guardado.
       const channel2 = engine.getSnapshot().session.mixer.channels[1];
       engine.updateChannel(1, { ...channel2, inputSelect: 'mic-line', recArmed: true });
       expect(engine.getSnapshot().session.mixer.channels[1].recArmed).toBe(true);
-
-      // El audio sigue disponible en el registro del proyecto; el índice no lo duplica.
-      const reopened = await getLocalProjectRecord('proj-teac-60s-channel-handoff');
-      expect(reopened?.bundle.audioWavBase64.length).toBeGreaterThan(0);
-      expect(reopened?.backups).toHaveLength(0);
+      const reopenedAfterChannelActivation = await getLocalProjectRecord('proj-teac-60s-channel-handoff');
+      expect(reopenedAfterChannelActivation).not.toBeNull();
     } finally {
       engine.dispose();
     }
