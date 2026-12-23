@@ -12,7 +12,7 @@ interface BounceDialogProps {
   history: readonly SessionOperation[];
   hardwareConfig?: PortastudioHardwareConfig;
   onClose: () => void;
-  onExecuteBounce: (sourceIndices: number[], targetIndex: 0 | 1 | 2 | 3) => { ok: boolean; error?: string };
+  onExecuteBounce: (sourceIndices: number[], targetIndex: 0 | 1 | 2 | 3) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export const BounceDialog: React.FC<BounceDialogProps> = ({
@@ -32,6 +32,7 @@ export const BounceDialog: React.FC<BounceDialogProps> = ({
     tracks.map((t, i) => (t.recordings.length > 0 && i !== (firstFree >= 0 ? firstFree : 3) ? i : -1)).filter((i) => i >= 0)
   );
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [isExecuting, setIsExecuting] = useState(false);
 
   if (!open) return null;
 
@@ -54,13 +55,22 @@ export const BounceDialog: React.FC<BounceDialogProps> = ({
     );
   };
 
-  const handleBounce = () => {
-    const res = onExecuteBounce(selectedSources, targetTrack);
-    if (!res.ok) {
-      setFeedback(res.error ?? 'No se pudo completar el bounce.');
-      return;
+  const handleBounce = async () => {
+    if (isExecuting) return;
+    setIsExecuting(true);
+    setFeedback(null);
+    try {
+      const res = await onExecuteBounce(selectedSources, targetTrack);
+      if (!res.ok) {
+        setFeedback(res.error ?? 'No se pudo completar el bounce.');
+        return;
+      }
+      setFeedback(`Bounce magnético completado en Pista ${targetTrack + 1}.`);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'No se pudo completar el bounce.');
+    } finally {
+      setIsExecuting(false);
     }
-    setFeedback(`Bounce magnético completado en Pista ${targetTrack + 1}.`);
   };
 
   return (
@@ -251,11 +261,11 @@ export const BounceDialog: React.FC<BounceDialogProps> = ({
           </button>
           <button
             type="button"
-            disabled={recordingMode !== 'sync' || selectedSources.length === 0 || bounceCount >= maxBounces}
+            disabled={isExecuting || recordingMode !== 'sync' || selectedSources.length === 0 || bounceCount >= maxBounces}
             onClick={handleBounce}
             className="case-drawn-btn-accent px-4 py-2 text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
-            Ejecutar Bounce
+            {isExecuting ? 'Procesando cinta…' : 'Ejecutar Bounce'}
           </button>
         </div>
       </div>
