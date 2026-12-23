@@ -337,7 +337,10 @@ export class TransportEngine {
 
   public setPitch(pitchFraction: number): void {
     const limit = this.transportConfig.pitchRangeFraction.value;
-    this.pitchFraction = Math.max(-limit, Math.min(limit, pitchFraction));
+    const requested = Number.isFinite(pitchFraction) ? pitchFraction : 0;
+    this.pitchFraction = requested === 0
+      ? 0
+      : Math.max(-limit, Math.min(limit, requested));
   }
 
   public setMediumWowFlutterPercent(additionalPercent: number): void {
@@ -429,7 +432,12 @@ export class TransportEngine {
 
   private computeTargetPlayVelocity(): number {
     const nominalV = this.getActiveNominalSpeedMetersPerSec();
-    const effectivePitch = !this.hasPitchEnableSwitch || this.pitchEnabled ? this.pitchFraction : 0;
+    const effectivePitch = !this.hasPitchEnableSwitch || this.pitchEnabled
+      ? this.pitchFraction
+      : 0;
+    // Zero pitch is the native transport speed, not an active pitch transform.
+    // Return the nominal value directly so the neutral setting is exact.
+    if (effectivePitch === 0) return nominalV;
     return nominalV * (1 + effectivePitch);
   }
 
@@ -461,16 +469,18 @@ export class TransportEngine {
     } else if (this.state === 'PAUSE') {
       this.state = 'RECORD_PAUSE';
     } else if (this.state === 'PLAY') {
-      // Direct Punch-In while playing
+      // Direct Punch-In while playing: pitch affects playback only, never the record pass.
       this.state = 'RECORD';
+      this.linearVelocity = this.computeTargetPlayVelocity();
     }
   }
 
   public pressRecord(): void {
     if (this.positionMeters >= this.totalLengthMeters) return;
     if (this.state === 'PLAY' || this.state === 'SETTLING') {
-      // Seamless Punch-In
+      // Seamless Punch-In: return to nominal tape speed without altering the incoming signal.
       this.state = 'RECORD';
+      this.linearVelocity = this.computeTargetPlayVelocity();
       return;
     }
     this.pendingPlayTarget = null;
@@ -577,7 +587,14 @@ export class TransportEngine {
     const dt = dtSeconds <= 0 ? 0 : dtSeconds >= 0.1 ? 0.1 : dtSeconds;
     const cfg = this.transportConfig;
     const nominalV = this.getActiveNominalSpeedMetersPerSec();
-    const effectivePitch = !this.hasPitchEnableSwitch || this.pitchEnabled ? this.pitchFraction : 0;
+    const motionTargetState =
+      this.state === 'RECORD' ||
+      ((this.state === 'STARTING' || this.state === 'SETTLING') && this.pendingPlayTarget === 'RECORD')
+        ? 'RECORD'
+        : 'PLAY';
+    const effectivePitch = !this.hasPitchEnableSwitch || this.pitchEnabled
+      ? this.pitchFraction
+      : 0;
     const targetPlayV = nominalV * (1 + effectivePitch);
     const shuttleBaseV = cfg.nominalSpeedCmPerSec.value / 100;
     const shuttleMaxV = shuttleBaseV * cfg.shuttleMaxSpeedMultiplier.value;
@@ -835,7 +852,9 @@ export class TransportEngine {
   ): { minVel: number; maxVel: number } {
     const dt = dtSeconds <= 0 ? 0 : dtSeconds >= 0.1 ? 0.1 : dtSeconds;
     const nominalV = this.getActiveNominalSpeedMetersPerSec();
-    const effectivePitch = !this.hasPitchEnableSwitch || this.pitchEnabled ? this.pitchFraction : 0;
+    const effectivePitch = !this.hasPitchEnableSwitch || this.pitchEnabled
+      ? this.pitchFraction
+      : 0;
     const targetPlayV = nominalV * (1 + effectivePitch);
     const effectiveWfPercent =
       this.transportConfig.wowFlutterPeakDinPercent.value + this.mediumAdditionalWowFlutterPercent;

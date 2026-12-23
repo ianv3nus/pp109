@@ -3711,12 +3711,29 @@ export class Tascam244DspKernel {
     const previewTapeStages = this.previewTapeStages!;
     const nominalSpeed = this.hardwareConfig.tapeSpeed.nominalSpeedMetersPerSec;
     const activeSpeedRatio = this.transport.getActiveNominalSpeedMetersPerSec() / nominalSpeed;
-    if (Math.abs(activeSpeedRatio - this.lastTapeSpeedRatio) > 1e-4) {
-      this.lastTapeSpeedRatio = activeSpeedRatio;
+    // During recording, the tape's spatial recording speed includes pitch.
+    // Outside RECORD, restore the selected machine speed; playback varispeed
+    // is handled independently and never reprints the recorded magnetic imprint.
+    const recordSpeedRatio =
+      preSnap.state === 'RECORD' && Math.abs(preSnap.linearVelocityMetersPerSec) > 1e-4
+        ? Math.abs(preSnap.linearVelocityMetersPerSec) / nominalSpeed
+        : activeSpeedRatio;
+    if (Math.abs(recordSpeedRatio - this.lastTapeSpeedRatio) > 1e-4) {
+      this.lastTapeSpeedRatio = recordSpeedRatio;
       for (let t = 0; t < 4; t++) {
-        tapeStages[t].setTapeSpeedRatio(activeSpeedRatio);
-        previewTapeStages[t].setTapeSpeedRatio(activeSpeedRatio);
+        tapeStages[t].setTapeSpeedRatio(recordSpeedRatio);
+        previewTapeStages[t].setTapeSpeedRatio(recordSpeedRatio);
       }
+    }
+    // Reproduction response follows the actual tape velocity. This does not
+    // re-run or alter the record-side magnetic imprint already stored in samples.
+    const initialPlaybackSpeedRatio =
+      Math.abs(preSnap.linearVelocityMetersPerSec) > 1e-4
+        ? Math.abs(preSnap.linearVelocityMetersPerSec) / nominalSpeed
+        : activeSpeedRatio;
+    for (let t = 0; t < 4; t++) {
+      tapeStages[t].setPlaybackSpeedRatio(initialPlaybackSpeedRatio);
+      previewTapeStages[t].setPlaybackSpeedRatio(initialPlaybackSpeedRatio);
     }
     const eraseLeadMeters = this.hardwareConfig.heads.eraseToRecGapMeters.value;
     const useDbx =
@@ -4010,6 +4027,11 @@ export class Tascam244DspKernel {
           dspForensicCounters.tapeStageBlockCalls += 1;
           if (trackAllZero) dspForensicCounters.tapeStageZeroTrackBlockCalls += 1;
         }
+        tapeStages[ch].setPlaybackSpeedRatio(
+          Math.abs(velBuf[count - 1]) > 1e-4
+            ? Math.abs(velBuf[count - 1]) / nominalSpeed
+            : activeSpeedRatio
+        );
         tapeStages[ch].processPlaybackBlockInPlace(buf, count, 0, trackAllZero);
         if (dolbyDecs) {
           if (fOn) {
