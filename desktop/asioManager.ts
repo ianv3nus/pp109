@@ -245,7 +245,8 @@ export class DesktopAsioManager {
           this.logger.log('INFO', 'addon-load', 'Native addon loaded successfully', {
             addonPath: candidate,
             hasDiagnosticHooks: typeof mod.setDiagnosticLogPath === 'function',
-            nativeWaitAvailable: true,
+            nativeWaitAvailable: false,
+            workerCaptureMode: 'bounded-sab-polling-1ms',
             hostInfo,
           });
           return;
