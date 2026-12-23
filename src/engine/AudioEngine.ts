@@ -3950,7 +3950,7 @@ export class AudioEngine {
     for (let track = 0; track < 4; track++) {
       const recordings = this.session.tracks[track]?.recordings ?? [];
       const activeWriteStart = this.activeRecordStartMeters !== null &&
-        this.activeRecordTracks.includes(track)
+        this.activeRecordTracks.some((trackIndex) => trackIndex === track)
         ? metersToSampleIndex(this.activeRecordStartMeters, sampleRate, speed)
         : null;
       for (const region of recordings) {
