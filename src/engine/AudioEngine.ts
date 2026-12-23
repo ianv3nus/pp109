@@ -20354,7 +20354,18 @@ export class AudioEngine {
     this.tape.writeBlock(entry.trackIndex, entry.startSample, entry.beforePcm);
     this.session.tracks[entry.trackIndex].recordings = entry.beforeRegions.map((region) => ({ ...region }));
     this.tapeEditRedoStack.push(entry);
-    this.syncSessionToKernel(true, 'tracks', [entry.trackIndex]);
+    if (this.hardwareConfig.identity.machineId === 'teac-144') {
+      const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+      const speed = this.cassette.recordedSpeedMetersPerSec ??
+        this.hardwareConfig.cassette.defaultFormatSpec.nominalSpeedMetersPerSec;
+      this.pushTeac144RegionToWorklet(
+        entry.trackIndex,
+        nominalSecondsToMeters(entry.startSample / sampleRate, speed),
+        nominalSecondsToMeters((entry.startSample + entry.beforePcm.length) / sampleRate, speed)
+      );
+    } else {
+      this.syncSessionToKernel(true, 'tracks', [entry.trackIndex]);
+    }
     this.persistCurrentWorkspaceToCase();
     this.recomputeTrackSignalActivity();
     this.notifyAllListeners();
@@ -20371,7 +20382,18 @@ export class AudioEngine {
     this.tape.writeBlock(entry.trackIndex, entry.startSample, entry.afterPcm);
     this.session.tracks[entry.trackIndex].recordings = entry.afterRegions.map((region) => ({ ...region }));
     this.tapeEditUndoStack.push(entry);
-    this.syncSessionToKernel(true, 'tracks', [entry.trackIndex]);
+    if (this.hardwareConfig.identity.machineId === 'teac-144') {
+      const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+      const speed = this.cassette.recordedSpeedMetersPerSec ??
+        this.hardwareConfig.cassette.defaultFormatSpec.nominalSpeedMetersPerSec;
+      this.pushTeac144RegionToWorklet(
+        entry.trackIndex,
+        nominalSecondsToMeters(entry.startSample / sampleRate, speed),
+        nominalSecondsToMeters((entry.startSample + entry.beforePcm.length) / sampleRate, speed)
+      );
+    } else {
+      this.syncSessionToKernel(true, 'tracks', [entry.trackIndex]);
+    }
     this.persistCurrentWorkspaceToCase();
     this.recomputeTrackSignalActivity();
     this.notifyAllListeners();
