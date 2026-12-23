@@ -4692,6 +4692,14 @@ export class AudioEngine {
       this.workletMayHavePendingTapeSync
     ) {
       await this.syncWorkletTapeToMain(true, 1200);
+      if (this.workletMayHavePendingTapeSync) {
+        const error = 'No se puede cambiar a ASIO: quedan escrituras de cinta sin confirmar desde AudioWorklet.';
+        return {
+          ok: false,
+          status: bridge.getStatus?.() ?? this.createFallbackNativeStatus('web-audioworklet', error),
+          error,
+        };
+      }
     }
 
     const result = await bridge.configureAndStart({
