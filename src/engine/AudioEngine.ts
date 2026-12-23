@@ -20434,7 +20434,14 @@ export class AudioEngine {
         this.tape !== tapeRef
       ) return;
       const synchronized = await this.syncWorkletTapeToMain(false, 1500);
-      if (!synchronized) return;
+      if (
+        !synchronized ||
+        this.disposed ||
+        this.hardwareConfig.identity.machineId !== 'teac-144' ||
+        this.session.id !== sessionId ||
+        this.cassette.id !== cassetteId ||
+        this.tape !== tapeRef
+      ) return;
       // Tape chunk synchronization writes full chunks; restore print metadata from the
       // post-overwrite session regions before rendering the new unprinted take.
       this.syncTeac144PrintedRangesToTape();
