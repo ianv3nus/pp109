@@ -204,4 +204,52 @@ describe('Spec 20.B: Recording Modes, Overwrite, Punch-In, Bounce & External Mix
     expect(session2.tracks[2].recordings).toHaveLength(1);
     expect(session2.tracks[3].recordings).toHaveLength(1);
   });
+
+  it('permite hacer bounce sobre una pista ocupada y reemplaza destructivamente la generación anterior', () => {
+    const sampleRate = 44100;
+    const cassette = createCassetteState({ id: 'cas-bounce-overwrite', label: 'Bounce overwrite' });
+    const tape = new SparseTapeMedium(
+      cassette.totalLengthMeters,
+      TASCAM_244_CASSETTE_FORMAT.nominalSpeedMetersPerSec,
+      sampleRate
+    );
+    const session = createInitialTascam244Session({
+      id: 'sess-bounce-overwrite',
+      cassetteId: cassette.id,
+      sampleRate,
+    });
+    session.recordingMode = 'sync';
+    const recEngine = new RecordingEngine();
+    const endMeters = 0.09525 * 0.2;
+
+    // Dos pistas fuente y una grabación anterior en la pista destino.
+    for (const trackIndex of [0, 1, 2]) {
+      recEngine.commitRecordedRegion({
+        session,
+        cassette,
+        trackIndex,
+        startMeters: 0,
+        endMeters,
+        generation: trackIndex === 2 ? 1 : 1,
+        recordingLevel: 0,
+        dbxEnabled: false,
+      });
+    }
+    tape.writeBlock(2, 0, new Float32Array(Math.floor(sampleRate * 0.2)).fill(-0.4));
+
+    const result = recEngine.executeMagneticBounce({
+      session,
+      cassette,
+      tape,
+      sourceTrackIndices: [0, 1],
+      targetTrackIndex: 2,
+      durationSeconds: 0.2,
+      processBounceAudio: (durationSamples) => new Float32Array(durationSamples).fill(0.25),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(session.tracks[2].recordings).toHaveLength(1);
+    expect(session.tracks[2].recordings[0].generation).toBe(2);
+    expect(tape.readSample(2, 100)).toBeCloseTo(0.25, 6);
+  });
 });
