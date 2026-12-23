@@ -3161,6 +3161,7 @@ export const App: React.FC = () => {
     [snapshot.automation.lanes]
   );
   const tapeEditHistoryStatus = engine.getTapeEditHistoryStatus();
+  const teac144PrintStatus = engine.getTeac144PrintStatus();
 
   return (
     <UiDragCoalesceProvider value={uiDragCoalesceValue}>
@@ -3334,6 +3335,16 @@ export const App: React.FC = () => {
           {saveError && (
             <span role="alert" title={saveError} className="max-w-40 truncate text-[9px] text-red-400">
               Error al guardar
+            </span>
+          )}
+          {teac144PrintStatus.pending && (
+            <span className="whitespace-nowrap text-[9px] opacity-70" title="La toma está esperando la impresión final offline">
+              Imprimiendo cinta…
+            </span>
+          )}
+          {teac144PrintStatus.error && (
+            <span role="alert" title={teac144PrintStatus.error} className="max-w-40 truncate text-[9px] text-red-400">
+              Cinta sin imprimir
             </span>
           )}
           <button
