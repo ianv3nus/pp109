@@ -162,7 +162,7 @@ let waitWriteIdx = 0;
 let waitCount = 0;
 let waitMaxUs = 0;
 
-// Forensic instrumentation (off by default, preallocated 32768-slot rings = ~87s @ 48k/128)
+// Forensic instrumentation (off by default, preallocated 32768-slot rings = ~190s @ 44.1k/256)
 let forensicEnabled = false;
 let forensicStartMs = 0;
 let fTimerCalls = 0;
@@ -248,7 +248,7 @@ function setForensicWorkerEnabled(enabled: boolean): void {
 
 function buildForensicWorkerSnapshot(): ForensicWorkerSnapshot {
   const elapsedMs = forensicStartMs > 0 ? Math.max(0, performance.now() - forensicStartMs) : 0;
-  const budgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 2666.667;
+  const budgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 5804.989;
   const comm = createEmptyCommCounters();
   comm.sabBlocksCaptured = fSabBlocksCaptured;
   comm.sabBlocksProcessed = fSabBlocksProcessed;
@@ -368,7 +368,7 @@ function buildWorkerStats(): AsioWorkerStats {
     sabCaptureWaitP99Us = wView[Math.min(waitCount - 1, Math.floor(waitCount * 0.99))];
   }
 
-  const dspBudgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 2666.7;
+  const dspBudgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 5804.989;
   const n = timingCount;
   if (n === 0) {
     return {
@@ -528,7 +528,7 @@ function writeRenderBlock(frames: number): boolean {
 }
 
 function drainPendingCaptureBlocks(): number {
-  const budgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 2666.7;
+  const budgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 5804.989;
   let drained = 0;
   while (readCaptureBlock(activeBlockFrames)) {
     const t0 = performance.now();
@@ -713,7 +713,7 @@ function schedulePump(): void {
   let drained = 0;
   let fastTimeoutReturn = false;
   let fPumpWorkStartMs = 0;
-  const fBudgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 2666.667;
+  const fBudgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 5804.989;
   if (forensicEnabled) {
     const entryMs = performance.now();
     if (fLastPumpEntryMs > 0) {
