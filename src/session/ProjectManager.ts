@@ -1800,19 +1800,10 @@ export async function getLocalProjectRecord(
         resolve(null);
         return;
       }
-      const summary = summaryReq.result as StoredLocalProjectSummary | undefined;
       const backups = ((backupReq.result ?? []) as StoredProjectBackup[])
         .sort((a, b) => a.entry.createdAtIso.localeCompare(b.entry.createdAtIso))
         .map(({ entry, bundle }) => ({ entry, bundle }));
-      resolve({
-        ...project,
-        backups: backups.length > 0
-          ? backups
-          : (summary?.backups ?? []).map(({ entry }) => ({
-              entry,
-              bundle: project.bundle,
-            })),
-      });
+      resolve({ ...project, backups });
     };
     tx.onerror = () => reject(tx.error);
   });
