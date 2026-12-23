@@ -9,6 +9,15 @@ on:
       - "native/asio/**"
       - "electron-builder.yml"
       - ".github/workflows/build-asio-windows.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "native/asio/**"
+      - "desktop/**"
+      - "src/engine/**"
+      - "electron-builder.yml"
+      - ".github/workflows/build-asio-windows.yml"
 
 permissions:
   contents: read
