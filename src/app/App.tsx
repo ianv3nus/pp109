@@ -3331,6 +3331,11 @@ export const App: React.FC = () => {
           >
             {isSavingProject ? 'Guardando…' : `Guardar${activeProject.dirty ? ' *' : ''}`}
           </button>
+          {saveError && (
+            <span role="alert" title={saveError} className="max-w-40 truncate text-[9px] text-red-400">
+              Error al guardar
+            </span>
+          )}
           <button
             type="button"
             data-testid="tape-undo-btn"
