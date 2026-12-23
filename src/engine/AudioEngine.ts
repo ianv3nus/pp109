@@ -21426,6 +21426,11 @@ export class AudioEngine {
   }
 
   public dispose(): void {
+    // Make teardown one-shot before invoking callbacks from stop(). A listener may
+    // synchronously trigger another dispose; repeated teardown must not retain or
+    // release the same native/WebAudio resources more than once.
+    if (this.disposed) return;
+    this.disposed = true;
     this.stop();
     this.postWorkletMessage({ type: 'dispose' });
     this.nativeAudioEngaged = false;
@@ -21586,11 +21591,8 @@ export class AudioEngine {
     this.deviceEnumerationSeq += 1;
     this.caseHost.clearPermanentReferenceBundle();
     this.caseHost.clearAllWorkspaces();
-    if (!this.disposed) {
-      this.disposed = true;
-      if (decrementActiveAudioEngineCount() === 0) {
-        clearPrintedDemoCache();
-      }
+    if (decrementActiveAudioEngineCount() === 0) {
+      clearPrintedDemoCache();
     }
   }
 }
