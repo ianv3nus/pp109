@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createCassetteState, SparseTapeMedium } from '../../cassette/Cassette';
 import { TASCAM_244_CASSETTE_FORMAT } from '../../cassette/CassetteFormat';
+import { TEAC_144_HARDWARE_CONFIG } from '../../machines/teac144/Teac144Config';
 import { DbxTypeIIEncoder } from '../../dsp/noise-reduction/DbxTypeII';
 import { MagneticTapeStage } from '../../dsp/tape/MagneticTapeStage';
 import { Tascam244DspKernel } from '../../dsp/tape/TapeCoreKernel';
@@ -30,6 +31,55 @@ function measureRms(buf: Float32Array, startRatio = 0.35): number {
 function updateChan(arr: ChannelMixerState[], idx: number, patch: Partial<ChannelMixerState>) {
   arr[idx] = { ...arr[idx], ...patch };
 }
+
+describe('TEAC 144 printed playback bypass', () => {
+  it('does not re-run playback head, tape, or Dolby B on a printed region', () => {
+    const sampleRate = 44100;
+    const cassette = createCassetteState({ id: 'cas-teac-print-bypass', label: 'TEAC print bypass' });
+    const source = makeTone(sampleRate, 0.08, 997, 0.22);
+    const render = (printed: boolean) => {
+      const tape = new SparseTapeMedium(
+        cassette.totalLengthMeters,
+        TEAC_144_HARDWARE_CONFIG.cassette.defaultFormatSpec.nominalSpeedMetersPerSec,
+        sampleRate,
+        4
+      );
+      tape.writeBlock(0, 0, source);
+      if (printed) tape.markPrintedRange(0, 0, source.length);
+      const transport = new TransportEngine(
+        cassette.totalLengthMeters,
+        TEAC_144_HARDWARE_CONFIG.transport,
+        TEAC_144_HARDWARE_CONFIG.cassette.defaultFormatSpec
+      );
+      transport.seekToMetersWithPreRoll(0, sampleRate);
+      transport.pressPlay();
+      const kernel = new Tascam244DspKernel(
+        sampleRate,
+        tape,
+        transport,
+        TEAC_144_HARDWARE_CONFIG
+      );
+      try {
+        kernel.setDolbyBEnabled(true);
+        return renderKernelOffline({
+          kernel,
+          totalSamples: 1024,
+          blockSize: 256,
+          captureTrackOutputs: true,
+        }).trackOutputs![0];
+      } finally {
+        kernel.dispose();
+      }
+    };
+    const unprintedOutput = render(false);
+    const printedOutput = render(true);
+    let difference = 0;
+    for (let i = 64; i < 900; i++) {
+      difference += Math.abs(unprintedOutput[i] - printedOutput[i]);
+    }
+    expect(difference).toBeGreaterThan(0.01);
+  });
+});
 
 describe('TEAC 144 printed tape metadata', () => {
   it('merges printed ranges and invalidates only overwritten/erased samples', () => {
