@@ -4073,6 +4073,7 @@ export class AudioEngine {
       this.applySessionStateToLocalKernel(immediate);
     }
 
+    let workletPrintedRangesMustBePushed = false;
     if ((this.workletNode && this.audioBackend === 'audioworklet') || this.nativeAudioEngaged) {
       const synced = this.workletSyncedState;
       const currentRecordedTrackCount =
@@ -4095,19 +4096,23 @@ export class AudioEngine {
 
       if (tapeSyncMode === 'full') {
         this.postWorkletMessage(this.buildInitStateMessage(true, false));
+        workletPrintedRangesMustBePushed = true;
       } else if (tapeSyncMode === 'none') {
         if (canUseIncrementalSync) {
           this.syncChangedWorkletDeltas(immediate);
         } else {
           this.postWorkletMessage(this.buildInitStateMessage(false, true));
+          workletPrintedRangesMustBePushed = true;
         }
       } else {
         if (canUseIncrementalSync) {
           this.syncChangedWorkletDeltas(immediate);
         } else {
           this.postWorkletMessage(this.buildInitStateMessage(false, true));
+          workletPrintedRangesMustBePushed = true;
         }
         if (modifiedTracks && modifiedTracks.length > 0) {
+          workletPrintedRangesMustBePushed = true;
           for (let i = 0; i < modifiedTracks.length; i++) {
             const trIdx = modifiedTracks[i];
             if (trIdx >= 0 && trIdx < 4) {
@@ -4135,7 +4140,7 @@ export class AudioEngine {
         }
       }
     }
-    if (printedRangeSync.changed && ((this.workletNode && this.audioBackend === 'audioworklet') || this.nativeAudioEngaged)) {
+    if ((printedRangeSync.changed || workletPrintedRangesMustBePushed) && ((this.workletNode && this.audioBackend === 'audioworklet') || this.nativeAudioEngaged)) {
       this.postWorkletMessage({ type: 'setPrintedTapeRanges', ranges: printedRangeSync.ranges });
     }
     this.recomputeAndPushLatencyCompensation();
