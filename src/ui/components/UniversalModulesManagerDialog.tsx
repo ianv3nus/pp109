@@ -23,6 +23,18 @@ import type {
 import { LinearFader } from '../controls/LinearFader';
 import { RotaryKnob } from '../controls/RotaryKnob';
 
+const MODULE_FX_KNOB_STYLE = {
+  ringBg: '#17191d', ringBorder: '#08090b', capBg: 'linear-gradient(145deg, #d8d5cc 0%, #77746d 48%, #292a2b 100%)',
+  capBorder: '#171819', capShape: 'fluted' as const, pointerColor: '#f5e8bd', pointerWidth: 2.2,
+  tickColor: '#a9a69e', tickActiveColor: '#e4b45e', labelColor: '#d6d2c8', valueColor: '#f4ead2',
+  valueBg: '#101215', valueBorder: '#45423b', focusRingColor: '#e0ad55', hardwareClass: true,
+};
+const MODULE_FX_FADER_STYLE = {
+  slotBg: '#090b0e', slotBorder: '#050607', fillColor: '#c58b3c', capBg: 'linear-gradient(180deg, #e2dfd6 0%, #89867e 48%, #393a3a 100%)',
+  capBorder: '#171819', lineColor: '#f4e8c9', tickColor: '#aaa69b', accentColor: '#d9a04e',
+  labelColor: '#d6d2c8', valueColor: '#f4ead2', valueBg: '#101215', valueBorder: '#45423b', focusRingColor: '#e0ad55', hardwareClass: true,
+};
+
 export interface UniversalModulesManagerDialogProps {
   open: boolean;
   hostMachineId: MachineId;
