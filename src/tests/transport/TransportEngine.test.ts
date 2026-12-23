@@ -48,6 +48,20 @@ describe('TransportEngine (TASCAM 244 13-state mechanical FSM)', () => {
     expect(stoppedSnap.headEngagement).toBe(0);
   });
 
+  it('zero pitch uses exact nominal transport speed without applying pitch scaling', () => {
+    const length = getCassettePhysicalLengthMeters('C-60');
+    const engine = new TransportEngine(length);
+    engine.setPitch(0);
+    engine.pressPlay();
+    expect(engine.getSnapshot().linearVelocityMetersPerSec).toBe(0.09525);
+
+    // Invalid control values normalize to the neutral/off state.
+    engine.setPitch(Number.NaN);
+    engine.pressStop();
+    engine.pressPlay();
+    expect(engine.getSnapshot().linearVelocityMetersPerSec).toBe(0.09525);
+  });
+
   it('modifies physical velocity continuously with Pitch ±15%', () => {
     const length = getCassettePhysicalLengthMeters('C-60');
     const engine = new TransportEngine(length);
