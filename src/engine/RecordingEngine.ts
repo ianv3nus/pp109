@@ -373,8 +373,16 @@ export class RecordingEngine {
         error: 'El render del bounce devolvió un buffer incompleto; la pista destino no fue modificada.',
       };
     }
+    for (let s = 0; s < durationSamples; s++) {
+      if (!Number.isFinite(bouncedMono[s])) {
+        return {
+          ok: false,
+          error: `El render del bounce contiene una muestra inválida (${s}); la pista destino no fue modificada.`,
+        };
+      }
+    }
 
-    // Commit is destructive only after a complete offline render is available.
+    // Commit is destructive only after a complete, finite offline render is available.
     params.tape.eraseRange(params.targetTrackIndex, 0, durationSamples, 0);
     params.cassette.magneticState.cumulativeErasePasses += 1;
     for (let s = 0; s < durationSamples; s++) {
