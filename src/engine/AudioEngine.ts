@@ -13222,7 +13222,9 @@ export class AudioEngine {
     };
     const commSummary = createEmptyCommCounters();
 
-    if (this.nativeAudioEngaged && this.nativeBridge?.getForensicSnapshot) {
+    // Desktop process memory is useful even while transport is STOP or Web Audio owns audio.
+    // The read-only IPC snapshot does not initialize or load the native ASIO addon.
+    if (this.nativeBridge?.getForensicSnapshot) {
       const snap = (await this.nativeBridge.getForensicSnapshot().catch(() => null)) as {
         worker?: ForensicWorkerSnapshot | null;
         asioNative?: ForensicAsioNativeSnapshot;
@@ -13280,7 +13282,9 @@ export class AudioEngine {
           memory.workerArrayBuffersBytes = worker.workerMemory.arrayBuffersBytes ?? null;
         }
       }
-    } else {
+    }
+
+    if (!this.nativeAudioEngaged) {
       workletOnly = await this.requestWorkletForensicSnapshot(1500);
       if (workletOnly) {
         commSummary.tapeSyncCount = workletOnly.tapeSyncCount;
