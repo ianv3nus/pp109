@@ -430,7 +430,7 @@ export class TransportEngine {
     }
   }
 
-  private computeTargetPlayVelocity(targetState: TransportStateName = 'PLAY'): number {
+  private computeTargetPlayVelocity(): number {
     const nominalV = this.getActiveNominalSpeedMetersPerSec();
     const effectivePitch = !this.hasPitchEnableSwitch || this.pitchEnabled
       ? this.pitchFraction
@@ -480,7 +480,7 @@ export class TransportEngine {
     if (this.state === 'PLAY' || this.state === 'SETTLING') {
       // Seamless Punch-In: return to nominal tape speed without altering the incoming signal.
       this.state = 'RECORD';
-      this.linearVelocity = this.computeTargetPlayVelocity('RECORD');
+      this.linearVelocity = this.computeTargetPlayVelocity();
       return;
     }
     this.pendingPlayTarget = null;
@@ -503,7 +503,7 @@ export class TransportEngine {
       this.pendingPlayTarget = null;
       this.brakeTarget = null;
       this.headEngagement = 1.0;
-      this.linearVelocity = this.computeTargetPlayVelocity(targetState);
+      this.linearVelocity = this.computeTargetPlayVelocity();
       this.state = targetState;
       return;
     }
