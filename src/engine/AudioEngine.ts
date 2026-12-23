@@ -4022,12 +4022,12 @@ export class AudioEngine {
         this.cassette.formulationId,
         this.getEffectiveCassetteBiasOffset(),
         NORMAL_COERCIVITY_RETENTION,
-        this.cassette.defects,
+        [],
         this.cassette.recordedCalibrationTrimDb ?? 0,
         this.isPrimaryTapeWriteProtected()
       );
       printKernel.configureHeadCoupling({
-        cassette: this.cassette,
+        cassette: { ...this.cassette, defects: [] },
         activeMachineSpeedMps: speed,
         experimentalLab: this.experimentalLabConfig,
       });
