@@ -792,6 +792,9 @@ function createMainWindow(): BrowserWindow {
         pid: metric.pid,
         type: metric.type,
         serviceName: metric.serviceName ?? null,
+        cpuPercent: metric.cpu?.percentCPUUsage != null
+          ? Number(metric.cpu.percentCPUUsage.toFixed(1))
+          : null,
         workingSetMb: metric.memory?.workingSetSize != null
           ? Number((metric.memory.workingSetSize / 1024).toFixed(1))
           : null,
