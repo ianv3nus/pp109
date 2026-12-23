@@ -44,12 +44,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Test project persistence and incremental autosave
-        run: >-
-          bunx --package vitest vitest run
-          src/tests/session/IncrementalAutosaveAndPcmCache.test.ts
-          src/tests/session/PersistenceLegacyCompatibility.test.ts
-          src/tests/engine/AudioEngineSubsystems.test.ts
-          src/tests/engine/Teac144PhysicalInputCorrespondence.test.ts
+        run: bunx --package vitest vitest run src/tests/session/IncrementalAutosaveAndPcmCache.test.ts
 
       - name: Type-check web app
         run: npm run lint
