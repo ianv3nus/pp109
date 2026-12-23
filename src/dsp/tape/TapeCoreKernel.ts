@@ -3718,6 +3718,17 @@ export class Tascam244DspKernel {
         previewTapeStages[t].setTapeSpeedRatio(activeSpeedRatio);
       }
     }
+    // Playback speed follows the physical transport velocity (pitch + wow/flutter),
+    // while record-side magnetic imprint remains tied to the nominal speed above.
+    const initialPlaybackSpeedRatio =
+      (preSnap.state === 'PLAY' || preSnap.state === 'RECORD') &&
+      Math.abs(preSnap.linearVelocityMetersPerSec) > 1e-4
+        ? Math.abs(preSnap.linearVelocityMetersPerSec) / nominalSpeed
+        : activeSpeedRatio;
+    for (let t = 0; t < 4; t++) {
+      tapeStages[t].setPlaybackSpeedRatio(initialPlaybackSpeedRatio);
+      previewTapeStages[t].setPlaybackSpeedRatio(initialPlaybackSpeedRatio);
+    }
     const eraseLeadMeters = this.hardwareConfig.heads.eraseToRecGapMeters.value;
     const useDbx =
       this.dbxEnabled && this.hardwareConfig.noiseReduction.system === 'dbx-type-ii';
