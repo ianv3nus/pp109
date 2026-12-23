@@ -26,7 +26,7 @@ const mainCode = fs.readFileSync(mainBundlePath, 'utf8');
 const preloadCode = fs.readFileSync(preloadBundlePath, 'utf8');
 const workerBundlePath = path.join(rootDir, 'desktop', 'dist', 'asioDspWorker.cjs');
 const workerCode = fs.readFileSync(workerBundlePath, 'utf8');
-assert.ok(!/createRequire|process\\.dlopen|teac144_asio\\.node/.test(workerCode), 'DSP Worker must never load the native ASIO addon');
+assert.ok(!/createRequire|process\.dlopen|teac144_asio\.node/.test(workerCode), 'DSP Worker must never load the native ASIO addon');
 assert.ok(/FALLBACK_POLL_INTERVAL_MS = 1/.test(workerCode), 'DSP Worker must use bounded 1 ms SAB polling without native addon loading');
 assert.ok(/contextIsolation:\s*true/.test(mainCode), 'main.cjs must set contextIsolation: true');
 assert.ok(/nodeIntegration:\s*false/.test(mainCode), 'main.cjs must set nodeIntegration: false');
