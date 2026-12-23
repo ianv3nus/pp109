@@ -15467,7 +15467,10 @@ export class AudioEngine {
         this.isTransportActiveOrRecording());
     if (needsWorkletSync) {
       const synchronized = await this.syncWorkletTapeToMain(Boolean(options?.fullWorkletSync));
-      if (synchronized) this.syncTeac144PrintedRangesToTape();
+      if (!synchronized) {
+        throw new Error('No se pudo confirmar la sincronización de la cinta con el motor de audio. El guardado se canceló para no escribir una toma incompleta.');
+      }
+      this.syncTeac144PrintedRangesToTape();
     }
 
     const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
