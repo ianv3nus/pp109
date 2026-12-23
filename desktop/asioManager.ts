@@ -13,6 +13,11 @@ import {
   type AsioWorkerStats,
 } from './asioSharedLayout';
 import { AsioDiagnosticLogger, type AsioDiagnosticLogInfo } from './asioDiagnosticLogger';
+import {
+  estimateMessageBytes,
+  type ForensicAsioNativeSnapshot,
+  type ForensicWorkerSnapshot,
+} from '../src/engine/ForensicInstrumentation';
 
 export interface AsioHostInfo {
   platform: 'windows' | 'macos' | 'linux' | 'unknown';
@@ -149,6 +154,15 @@ export class DesktopAsioManager {
   private inFlightEnumeratePromise: Promise<Array<Record<string, unknown>>> | null = null;
   private activeControlOp: 'enumerate' | 'start' | 'recover' | 'stop' | 'controlPanel' | null = null;
   private lastEnumerateError: string | null = null;
+  private forensicEnabled = false;
+  private forensicSeq = 0;
+  private readonly forensicSnapshotWaiters = new Map<string, (snap: ForensicWorkerSnapshot | null) => void>();
+  private ipcWorkerToMainCount = 0;
+  private ipcWorkerToMainBytes = 0;
+  private ipcMainToRendererCount = 0;
+  private ipcMainToRendererBytes = 0;
+  private ipcRendererToMainCount = 0;
+  private ipcRendererToMainBytes = 0;
 
   constructor(
     appPath: string,
@@ -377,11 +391,29 @@ export class DesktopAsioManager {
           if (cmd) worker.postMessage(cmd);
         }
       } else if (ev.type === 'outbound') {
+        if (this.forensicEnabled) {
+          const b = estimateMessageBytes(ev.message);
+          this.ipcWorkerToMainCount += 1;
+          this.ipcWorkerToMainBytes += b;
+          this.ipcMainToRendererCount += 1;
+          this.ipcMainToRendererBytes += b;
+        }
         this.callbacks.onDspOutbound(ev.message);
       } else if (ev.type === 'stats') {
+        if (this.forensicEnabled) {
+          const b = estimateMessageBytes(ev);
+          this.ipcWorkerToMainCount += 1;
+          this.ipcWorkerToMainBytes += b;
+        }
         this.latestWorkerStats = ev.stats;
         this.workerNativeWaitAvailable = ev.stats.nativeWaitAvailable;
         this.workerNativeWaitError = ev.stats.nativeWaitError;
+      } else if (ev.type === 'forensicSnapshot') {
+        const waiter = this.forensicSnapshotWaiters.get(ev.requestId);
+        if (waiter) {
+          this.forensicSnapshotWaiters.delete(ev.requestId);
+          waiter((ev.snapshot as ForensicWorkerSnapshot) ?? null);
+        }
       } else if (ev.type === 'stopAck') {
         while (this.stopAckWaiters.length > 0) {
           this.stopAckWaiters.shift()?.();
@@ -460,6 +492,10 @@ export class DesktopAsioManager {
       }
       const status = this.getStatus();
       if (status.state === 'running') {
+        if (this.forensicEnabled) {
+          this.ipcMainToRendererCount += 1;
+          this.ipcMainToRendererBytes += 768;
+        }
         this.callbacks.onStatusChange(status);
       }
     }, 150);
@@ -1012,6 +1048,119 @@ export class DesktopAsioManager {
       overrunsDuringProbe: 0,
       error: 'Tiempo de espera agotado durante el loopback ASIO.',
     };
+  }
+
+  public recordForensicInboundMessage(msg: unknown): void {
+    if (!this.forensicEnabled) return;
+    this.ipcRendererToMainCount += 1;
+    this.ipcRendererToMainBytes += estimateMessageBytes(msg);
+  }
+
+  public setForensicEnabled(enabled: boolean): void {
+    const next = Boolean(enabled);
+    this.forensicEnabled = next;
+    if (next) {
+      this.ipcWorkerToMainCount = 0;
+      this.ipcWorkerToMainBytes = 0;
+      this.ipcMainToRendererCount = 0;
+      this.ipcMainToRendererBytes = 0;
+      this.ipcRendererToMainCount = 0;
+      this.ipcRendererToMainBytes = 0;
+    }
+    this.postWorker({ type: 'setForensicEnabled', enabled: next });
+  }
+
+  public resetForensicStats(): void {
+    this.ipcWorkerToMainCount = 0;
+    this.ipcWorkerToMainBytes = 0;
+    this.ipcMainToRendererCount = 0;
+    this.ipcMainToRendererBytes = 0;
+    this.ipcRendererToMainCount = 0;
+    this.ipcRendererToMainBytes = 0;
+    this.postWorker({ type: 'resetForensicStats' });
+  }
+
+  public getForensicIpcCounters() {
+    return {
+      ipcWorkerToMainCount: this.ipcWorkerToMainCount,
+      ipcWorkerToMainBytes: this.ipcWorkerToMainBytes,
+      ipcMainToRendererCount: this.ipcMainToRendererCount,
+      ipcMainToRendererBytes: this.ipcMainToRendererBytes,
+      ipcRendererToMainCount: this.ipcRendererToMainCount,
+      ipcRendererToMainBytes: this.ipcRendererToMainBytes,
+    };
+  }
+
+  public getForensicAsioNativeSnapshot(): ForensicAsioNativeSnapshot {
+    const limitations: string[] = [
+      'RtMetrics no exporta p50 de onBufferSwitch (solo avg, p95, p99, max y jitter).',
+      'RtMetrics usa ventana móvil fija de 512 callbacks (~1.36 s @ 48 kHz / 128); p95/p99 reflejan los últimos 512 bloques mientras max es acumulado hasta reset.',
+    ];
+    if (!this.addon) {
+      limitations.push('Addon nativo ASIO no cargado en esta sesión.');
+      return {
+        available: false,
+        deviceState: 'unavailable',
+        deviceName: null,
+        driverName: null,
+        sampleRateHz: 48000,
+        bufferFrames: 128,
+        callbackAvgUs: 0,
+        callbackP50Us: null,
+        callbackP95Us: 0,
+        callbackP99Us: 0,
+        callbackMaxUs: 0,
+        callbackJitterUs: 0,
+        underruns: 0,
+        overruns: 0,
+        duplexBlocksProcessed: null,
+        limitations,
+      };
+    }
+    const base = this.addon.getStatus();
+    const duplexBlocks = this.ctrlView
+      ? Atomics.load(this.ctrlView, SAB_CTRL.DUPLEX_BLOCKS_PROCESSED) >>> 0
+      : null;
+    if (duplexBlocks === null) {
+      limitations.push('SharedArrayBuffer de control no vinculado; contador de bloques duplex no disponible.');
+    }
+    return {
+      available: Boolean(base.connected && base.state === 'running'),
+      deviceState: String(base.state ?? 'unknown'),
+      deviceName: typeof base.deviceName === 'string' ? base.deviceName : null,
+      driverName: typeof base.driverName === 'string' ? base.driverName : null,
+      sampleRateHz: Number(base.sampleRateHz) || 48000,
+      bufferFrames: Number(base.bufferFrames) || 128,
+      callbackAvgUs: Number(base.callbackAvgUs) || 0,
+      callbackP50Us: null,
+      callbackP95Us: Number(base.callbackP95Us) || 0,
+      callbackP99Us: Number(base.callbackP99Us) || 0,
+      callbackMaxUs: Number(base.callbackMaxUs) || 0,
+      callbackJitterUs: Number(base.callbackJitterUs) || 0,
+      underruns: Number(base.underruns) || 0,
+      overruns: Number(base.overruns) || 0,
+      duplexBlocksProcessed: duplexBlocks,
+      limitations,
+    };
+  }
+
+  public async getForensicWorkerSnapshot(timeoutMs = 1500): Promise<ForensicWorkerSnapshot | null> {
+    if (!this.worker || !this.workerReady) return null;
+    this.forensicSeq += 1;
+    const requestId = `forensic-${this.forensicSeq}`;
+    return new Promise<ForensicWorkerSnapshot | null>((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.forensicSnapshotWaiters.has(requestId)) {
+          this.forensicSnapshotWaiters.delete(requestId);
+          resolve(null);
+        }
+      }, timeoutMs);
+      this.forensicSnapshotWaiters.set(requestId, (snap) => {
+        clearTimeout(timer);
+        resolve(snap);
+      });
+      this.postWorker({ type: 'getForensicSnapshot', requestId });
+    });
   }
 
   public dispose(): void {

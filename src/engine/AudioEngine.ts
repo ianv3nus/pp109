@@ -67,6 +67,20 @@ import {
 import { PortastudioCase } from '../case/PortastudioCase';
 import { encodePcmWav } from '../audio/wavEncoder';
 import {
+  computeForensicCorrelation,
+  createEmptyCommCounters,
+  estimateMessageBytes,
+  formatForensicCsv,
+  formatForensicSummaryMarkdown,
+  type ForensicAsioNativeSnapshot,
+  type ForensicMemorySnapshot,
+  type ForensicProcessCpuSnapshot,
+  type ForensicReport,
+  type ForensicSystemMetadata,
+  type ForensicWorkerSnapshot,
+  type ForensicWorkletSnapshot,
+} from './ForensicInstrumentation';
+import {
   CassetteState,
   createCassetteState,
   getActiveMediumAdditionalWowFlutterPercent,
@@ -714,6 +728,14 @@ export class AudioEngine {
   private hasPerfStats = false;
   private readonly perfStatsSlot: DspPerformanceStats;
   private readonly fallbackPerfTracker: PerformanceInstrumentationTracker;
+  private forensicEnabled = false;
+  private forensicWorkletDupWhileNativeCount = 0;
+  private forensicWorkletDupWhileNativeBytes = 0;
+  private forensicTapeSyncRecvCount = 0;
+  private forensicTapeSyncRecvBytes = 0;
+  private forensicSnapshotSeq = 0;
+  private forensicSnapshotWaiters = new Map<string, (snap: ForensicWorkletSnapshot | null) => void>();
+  private forensicStartMs = 0;
 
   private session: Tascam244Session;
   private cassette: CassetteState;
@@ -1847,6 +1869,10 @@ export class AudioEngine {
         }
       }
       if (hasWebWorklet && this.workletNode) {
+        if (this.forensicEnabled && hasNativeDsp) {
+          this.forensicWorkletDupWhileNativeCount += 1;
+          this.forensicWorkletDupWhileNativeBytes += this.estimateInboundMsgBytes(msg);
+        }
         try {
           const transfers: ArrayBuffer[] = [];
           if (!hasNativeDsp && (msg.type === 'initState' || msg.type === 'loadTapeChunks')) {
@@ -2461,6 +2487,14 @@ export class AudioEngine {
       }
 
       case 'tapeSync': {
+        if (this.forensicEnabled) {
+          this.forensicTapeSyncRecvCount += 1;
+          if (Array.isArray(msg.binaryChunks)) {
+            for (let i = 0; i < msg.binaryChunks.length; i++) {
+              this.forensicTapeSyncRecvBytes += msg.binaryChunks[i]?.data?.byteLength ?? 0;
+            }
+          }
+        }
         const deck: 'primary' | 'secondary' = msg.deck === 'secondary' ? 'secondary' : 'primary';
         const activeEpoch = this.workletTapeEpoch[deck];
         if (msg.tapeEpoch !== undefined && msg.tapeEpoch !== activeEpoch) {
@@ -2588,6 +2622,17 @@ export class AudioEngine {
         }
         this.notifyAllListeners();
         return;
+
+      case 'forensicSnapshot': {
+        if (msg.requestId) {
+          const resolver = this.forensicSnapshotWaiters.get(msg.requestId);
+          if (resolver) {
+            this.forensicSnapshotWaiters.delete(msg.requestId);
+            resolver(msg.snapshot ?? null);
+          }
+        }
+        return;
+      }
     }
   }
 
@@ -12818,6 +12863,297 @@ export class AudioEngine {
     this.hasPerfStats = false;
     this.postWorkletMessage({ type: 'resetPerformanceStats' });
     this.onUpdate?.();
+  }
+
+  private estimateInboundMsgBytes(msg: WorkletInboundMessage): number {
+    return estimateMessageBytes(msg);
+  }
+
+  public isForensicEnabled(): boolean {
+    return this.forensicEnabled;
+  }
+
+  public async setForensicEnabled(enabled: boolean): Promise<void> {
+    const next = Boolean(enabled);
+    this.forensicEnabled = next;
+    if (next) {
+      this.resetForensicLocalCounters();
+      this.forensicStartMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    }
+    if (this.nativeBridge?.setForensicEnabled) {
+      await this.nativeBridge.setForensicEnabled(next).catch(() => undefined);
+    } else if (this.workletNode && this.audioBackend === 'audioworklet') {
+      this.postWorkletMessage({ type: 'setForensicInstrumentation', enabled: next });
+    }
+  }
+
+  private resetForensicLocalCounters(): void {
+    this.forensicWorkletDupWhileNativeCount = 0;
+    this.forensicWorkletDupWhileNativeBytes = 0;
+    this.forensicTapeSyncRecvCount = 0;
+    this.forensicTapeSyncRecvBytes = 0;
+    this.forensicStartMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  }
+
+  public async resetForensicStats(): Promise<void> {
+    this.resetForensicLocalCounters();
+    if (this.nativeBridge?.resetForensicStats) {
+      await this.nativeBridge.resetForensicStats().catch(() => undefined);
+    } else if (this.workletNode && this.audioBackend === 'audioworklet') {
+      this.postWorkletMessage({ type: 'resetForensicStats' });
+    }
+  }
+
+  private async requestWorkletForensicSnapshot(timeoutMs = 1500): Promise<ForensicWorkletSnapshot | null> {
+    if (!this.workletNode || this.audioBackend !== 'audioworklet') return null;
+    this.forensicSnapshotSeq += 1;
+    const requestId = `ae-forensic-${this.forensicSnapshotSeq}`;
+    return new Promise<ForensicWorkletSnapshot | null>((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.forensicSnapshotWaiters.has(requestId)) {
+          this.forensicSnapshotWaiters.delete(requestId);
+          resolve(null);
+        }
+      }, timeoutMs);
+      this.forensicSnapshotWaiters.set(requestId, (snap) => {
+        clearTimeout(timer);
+        resolve(snap);
+      });
+      this.postWorkletMessage({ type: 'requestForensicSnapshot', requestId });
+    });
+  }
+
+  public async buildForensicReport(options?: {
+    scenarioId?: string | null;
+    scenarioLabel?: string | null;
+    ecoUiEnabled?: boolean | null;
+    partialCapture?: boolean;
+    targetCaptureDurationMs?: number;
+    captureDurationMsOverride?: number;
+  }): Promise<ForensicReport> {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const captureDurationMs =
+      options?.captureDurationMsOverride !== undefined
+        ? Math.max(0, options.captureDurationMsOverride)
+        : this.forensicStartMs > 0
+          ? Math.max(0, nowMs - this.forensicStartMs)
+          : 0;
+
+    let worker: ForensicWorkerSnapshot | null = null;
+    let workletOnly: ForensicWorkletSnapshot | null = null;
+    let windowMinimized: boolean | null =
+      typeof document !== 'undefined' ? document.hidden === true : null;
+    let metadata: ForensicSystemMetadata = {
+      appCommit: 'unknown',
+      electronVersion: null,
+      nodeVersion: null,
+      osPlatform: typeof navigator !== 'undefined' ? navigator.platform || 'browser' : 'unknown',
+      osRelease: '',
+      arch: '',
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
+    };
+    const perfMem = (
+      typeof performance !== 'undefined'
+        ? (performance as unknown as {
+            memory?: { usedJSHeapSize?: number; totalJSHeapSize?: number };
+          }).memory
+        : undefined
+    );
+    const memory: ForensicMemorySnapshot = {
+      mainRssBytes: null,
+      mainHeapUsedBytes: null,
+      mainHeapTotalBytes: null,
+      mainExternalBytes: null,
+      mainGcEvents: 0,
+      mainGcTotalMs: 0,
+      workerRssBytes: null,
+      workerHeapUsedBytes: null,
+      workerHeapTotalBytes: null,
+      rendererHeapUsedBytes: perfMem?.usedJSHeapSize ?? null,
+      rendererHeapTotalBytes: perfMem?.totalJSHeapSize ?? null,
+      note: 'Memoria tomada off-RT al capturar snapshot. Eventos de GC medidos únicamente en proceso Main (Electron) sin hooks en el hilo de audio ni ASIO.',
+    };
+    let processCpu: ForensicProcessCpuSnapshot = {
+      mainPercent: null,
+      rendererPercent: null,
+      gpuPercent: null,
+      workerPercent: null,
+      totalPercent: null,
+      sampleCount: 0,
+      limitations: ['CPU por proceso solo disponible dentro de Electron (app.getAppMetrics).'],
+    };
+    let asioNative: ForensicAsioNativeSnapshot = {
+      available: false,
+      deviceState: 'unavailable',
+      deviceName: null,
+      driverName: null,
+      sampleRateHz: this.session.sampleRate || PROJECT_SAMPLE_RATE,
+      bufferFrames: 128,
+      callbackAvgUs: 0,
+      callbackP50Us: null,
+      callbackP95Us: 0,
+      callbackP99Us: 0,
+      callbackMaxUs: 0,
+      callbackJitterUs: 0,
+      underruns: 0,
+      overruns: 0,
+      duplexBlocksProcessed: null,
+      limitations: ['Sin bridge ASIO nativo activo en este entorno.'],
+    };
+    const commSummary = createEmptyCommCounters();
+
+    if (this.nativeAudioEngaged && this.nativeBridge?.getForensicSnapshot) {
+      const snap = (await this.nativeBridge.getForensicSnapshot().catch(() => null)) as {
+        worker?: ForensicWorkerSnapshot | null;
+        asioNative?: ForensicAsioNativeSnapshot;
+        processCpu?: ForensicProcessCpuSnapshot;
+        comm?: ReturnType<typeof createEmptyCommCounters>;
+        windowMinimized?: boolean | null;
+        metadata?: ForensicSystemMetadata;
+        mainMemory?: {
+          rssBytes: number;
+          heapUsedBytes: number;
+          heapTotalBytes: number;
+          externalBytes: number;
+          gcEvents: number;
+          gcTotalMs: number;
+        };
+      } | null;
+      if (snap) {
+        worker = snap.worker ?? null;
+        if (snap.asioNative) asioNative = snap.asioNative;
+        if (snap.processCpu) processCpu = snap.processCpu;
+        if (snap.comm) Object.assign(commSummary, snap.comm);
+        if (snap.windowMinimized !== undefined && snap.windowMinimized !== null) {
+          windowMinimized = snap.windowMinimized;
+        }
+        if (snap.metadata) {
+          metadata = {
+            ...snap.metadata,
+            userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
+          };
+        }
+        if (snap.mainMemory) {
+          memory.mainRssBytes = snap.mainMemory.rssBytes;
+          memory.mainHeapUsedBytes = snap.mainMemory.heapUsedBytes;
+          memory.mainHeapTotalBytes = snap.mainMemory.heapTotalBytes;
+          memory.mainExternalBytes = snap.mainMemory.externalBytes;
+          memory.mainGcEvents = snap.mainMemory.gcEvents;
+          memory.mainGcTotalMs = snap.mainMemory.gcTotalMs;
+        }
+        if (worker?.workerMemory) {
+          memory.workerRssBytes = worker.workerMemory.rssBytes;
+          memory.workerHeapUsedBytes = worker.workerMemory.heapUsedBytes;
+          memory.workerHeapTotalBytes = worker.workerMemory.heapTotalBytes;
+        }
+      }
+    } else {
+      workletOnly = await this.requestWorkletForensicSnapshot(1500);
+      if (workletOnly) {
+        commSummary.tapeSyncCount = workletOnly.tapeSyncCount;
+        commSummary.tapeSyncChunks = workletOnly.tapeSyncChunks;
+        commSummary.tapeSyncBytes = workletOnly.tapeSyncBytes;
+      }
+    }
+
+    commSummary.audioWorkletMessagesWhileNativeCount = this.forensicWorkletDupWhileNativeCount;
+    commSummary.audioWorkletMessagesWhileNativeBytes = this.forensicWorkletDupWhileNativeBytes;
+    commSummary.tapeSyncReceivedCount = this.forensicTapeSyncRecvCount;
+    commSummary.tapeSyncReceivedBytes = this.forensicTapeSyncRecvBytes;
+
+    const timelineEvents = worker?.timelineEvents ?? workletOnly?.timelineEvents ?? [];
+    const droppedTimelineEvents =
+      worker?.droppedTimelineEvents ?? workletOnly?.droppedTimelineEvents ?? 0;
+    const correlation = computeForensicCorrelation(
+      timelineEvents,
+      droppedTimelineEvents,
+      worker ? 'worker-monotonic' : 'worklet-monotonic'
+    );
+
+    const backend: ForensicReport['backend'] = this.nativeAudioEngaged
+      ? 'native-asio-bridge'
+      : this.audioBackend === 'audioworklet'
+        ? 'web-audioworklet'
+        : this.audioBackend === 'scriptprocessor-fallback'
+          ? 'web-scriptprocessor-fallback'
+          : 'unknown';
+
+    const sampleRateHz =
+      worker?.sampleRateHz ?? workletOnly?.sampleRateHz ?? this.session.sampleRate ?? PROJECT_SAMPLE_RATE;
+    const blockFrames = worker?.blockFrames ?? workletOnly?.blockFrames ?? 128;
+    const budgetUs = sampleRateHz > 0 ? (blockFrames * 1e6) / sampleRateHz : 2666.667;
+
+    const limitations: string[] = [
+      ...asioNative.limitations,
+      ...processCpu.limitations,
+    ];
+    if (this.audioBackend === 'scriptprocessor-fallback') {
+      limitations.push(
+        'En modo fallback ScriptProcessorNode no se recolectan snapshots remotos de WorkletProcessorCore.'
+      );
+    }
+
+    return {
+      generatedAtIso: new Date().toISOString(),
+      scenarioId: options?.scenarioId ?? null,
+      scenarioLabel: options?.scenarioLabel ?? null,
+      phase: 'complete',
+      partialCapture: options?.partialCapture,
+      targetCaptureDurationMs: options?.targetCaptureDurationMs,
+      backend,
+      ecoUiEnabled: options?.ecoUiEnabled ?? null,
+      windowMinimized,
+      budgetUs,
+      sampleRateHz,
+      blockFrames,
+      captureDurationMs,
+      metadata,
+      memory,
+      correlation,
+      timelineEvents,
+      worker,
+      workletOnly,
+      asioNative,
+      processCpu,
+      commSummary,
+      limitations,
+      findings: [],
+    };
+  }
+
+  public async exportForensicReport(options?: {
+    scenarioId?: string | null;
+    scenarioLabel?: string | null;
+    ecoUiEnabled?: boolean | null;
+    filePrefix?: string;
+    precomputedReport?: ForensicReport;
+  }): Promise<{
+    report: ForensicReport;
+    csv: string;
+    markdown: string;
+    saved: { ok: boolean; dir: string; files: string[]; error: string | null } | null;
+  }> {
+    const report = options?.precomputedReport ?? (await this.buildForensicReport(options));
+    const csv = formatForensicCsv(report);
+    const markdown = formatForensicSummaryMarkdown(report);
+    let saved: { ok: boolean; dir: string; files: string[]; error: string | null } | null = null;
+    if (this.nativeBridge?.exportForensicReport) {
+      saved = await this.nativeBridge
+        .exportForensicReport({
+          report,
+          csv,
+          markdown,
+          filePrefix:
+            options?.filePrefix ?? report.scenarioId ?? options?.scenarioId ?? 'teac144-forensic',
+        })
+        .catch((err) => ({
+          ok: false,
+          dir: '',
+          files: [],
+          error: err instanceof Error ? err.message : String(err),
+        }));
+    }
+    return { report, csv, markdown, saved };
   }
 
   public getAudioBackendStatus(): {

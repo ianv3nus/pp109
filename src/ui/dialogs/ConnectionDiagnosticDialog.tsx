@@ -43,6 +43,10 @@ import type {
   NativeBufferFramesOption,
 } from '../../audio/NativeAudioBridgeContract';
 import { readGlobalNativeAudioBridge } from '../../audio/AudioBackendManager';
+import {
+  ForensicCapturePanel,
+  type ForensicCaptureController,
+} from './ForensicCapturePanel';
 
 interface ConnectionDiagnosticDialogProps {
   open: boolean;
@@ -116,6 +120,7 @@ interface ConnectionDiagnosticDialogProps {
   }) => Promise<NativeAudioStartResult>;
   onStopNativeBackend?: () => Promise<void>;
   onRecoverNativeBackend?: () => Promise<NativeAudioStartResult>;
+  forensicCaptureController?: ForensicCaptureController;
 }
 
 const CATEGORY_LABELS: Record<AudioDiagnosticCategory, string> = {
@@ -214,6 +219,7 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
   onConfigureNativeBackend,
   onStopNativeBackend,
   onRecoverNativeBackend,
+  forensicCaptureController,
 }) => {
   const [liveProbe, setLiveProbe] = React.useState<StreamChannelProbeReport | null>(null);
   const [probeCapture1, setProbeCapture1] = React.useState<StreamChannelProbeReport | null>(null);
@@ -2079,6 +2085,26 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
                 </div>
               </div>
             </div>
+          )}
+
+          {forensicCaptureController && (
+            <ForensicCapturePanel
+              controller={forensicCaptureController}
+              activeBackend={
+                backendArch?.nativeEngineStatus?.activeBackend ??
+                backendArch?.activeBackend ??
+                diagnostics.audioEngine.backend
+              }
+              deviceName={
+                backendArch?.nativeEngineStatus?.deviceName ??
+                null
+              }
+              sampleRateHz={
+                backendArch?.nativeEngineStatus?.sampleRateHz ??
+                diagnostics.audioEngine.deviceSampleRate
+              }
+              bufferFrames={backendArch?.nativeEngineStatus?.bufferFrames ?? null}
+            />
           )}
         </div>
 

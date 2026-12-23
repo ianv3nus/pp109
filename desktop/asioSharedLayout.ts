@@ -80,6 +80,9 @@ export type AsioWorkerCommand =
   | { type: 'start' }
   | { type: 'stop' }
   | { type: 'resetStats' }
+  | { type: 'setForensicEnabled'; enabled: boolean }
+  | { type: 'resetForensicStats' }
+  | { type: 'getForensicSnapshot'; requestId: string }
   | { type: 'shutdown' };
 
 export type AsioWorkerEvent =
@@ -88,4 +91,5 @@ export type AsioWorkerEvent =
   | { type: 'coreReset'; sampleRateHz: number; blockFrames: number }
   | { type: 'outbound'; message: unknown }
   | { type: 'stats'; stats: AsioWorkerStats }
+  | { type: 'forensicSnapshot'; requestId: string; snapshot: unknown }
   | { type: 'error'; message: string };

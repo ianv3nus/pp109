@@ -2,6 +2,7 @@ import React from 'react';
 import type { PortastudioHardwareConfig } from '../../machines/MachineHardwareConfig';
 import { TEAC_144_HARDWARE_CONFIG } from '../../machines/teac144/Teac144Config';
 import { TransportSnapshot, TransportStateName } from '../../session/Session';
+import { useLowPowerVisualMode } from '../../app/useUiLiveTelemetry';
 
 interface TransportPanel244Props {
   transport: TransportSnapshot;
@@ -65,6 +66,7 @@ export const TransportPanel244: React.FC<TransportPanel244Props> = React.memo(({
   onChangeZeroReturnMode,
   onToggleRehearsal,
 }) => {
+  const lowPowerMode = useLowPowerVisualMode();
   const s = transport.state;
   const isPlaying = s === 'PLAY' || s === 'STARTING' || s === 'SETTLING';
   const isRec = s === 'RECORD';
@@ -155,9 +157,18 @@ export const TransportPanel244: React.FC<TransportPanel244Props> = React.memo(({
               }`}
             >
               <span
-                className={`inline-block w-1.5 h-1.5 rounded-full ${
-                  loopEnabled ? 'bg-current' : 'bg-current opacity-35'
-                }`}
+                style={
+                  lowPowerMode
+                    ? { backgroundColor: loopEnabled ? '#22c55e' : '#374151' }
+                    : undefined
+                }
+                className={
+                  lowPowerMode
+                    ? 'inline-block w-1.5 h-1.5'
+                    : `inline-block w-1.5 h-1.5 rounded-full ${
+                        loopEnabled ? 'bg-current' : 'bg-current opacity-35'
+                      }`
+                }
               />
               {loopEnabled ? 'LOOP ON' : 'LOOP'}
             </button>

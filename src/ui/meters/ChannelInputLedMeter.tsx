@@ -6,7 +6,11 @@ import {
 } from '../../dsp/metering/ChannelMeter';
 import { NOMINAL_0VU_INTERNAL } from '../../dsp/preamps/ChannelPreampFactory';
 import type { EngineLiveTelemetry } from '../../engine/AudioEngine';
-import { getUiMetersIntervalMs, nowMs } from '../../app/useUiLiveTelemetry';
+import {
+  getUiMetersIntervalMs,
+  nowMs,
+  useLowPowerVisualMode,
+} from '../../app/useUiLiveTelemetry';
 
 export interface InputLedSegmentDef {
   id: string;
@@ -213,7 +217,8 @@ function isMeterClipLit(meter: StageMeterTelemetry, fallbackSignalLevel = 0): bo
 const ChannelInputScaleLabels = React.memo<{
   segments: ComputedLedMeterState['segments'];
   clipLit: boolean;
-}>(({ segments, clipLit }) => (
+  eco?: boolean;
+}>(({ segments, clipLit, eco = false }) => (
   <div className="flex-1 min-w-0 flex flex-col justify-between py-[0.5px]">
     {segments.map((seg) => (
       <span
@@ -221,8 +226,10 @@ const ChannelInputScaleLabels = React.memo<{
         style={{
           color: seg.isClip
             ? clipLit
-              ? 'var(--case-danger)'
-              : 'rgba(217, 54, 43, 0.85)'
+              ? '#ef4444'
+              : eco
+                ? '#9ca3af'
+                : 'rgba(217, 54, 43, 0.85)'
             : seg.lit || seg.peakHold
               ? 'var(--case-well-ink)'
               : 'var(--case-well-muted)',
@@ -261,6 +268,7 @@ export const ChannelInputLedMeter: React.FC<ChannelInputLedMeterProps> = React.m
   sourceLabel,
   darkPanel = false,
 }) => {
+  const lowPowerMode = useLowPowerVisualMode();
   const [meter, setMeter] = useState<StageMeterTelemetry>(initialMeter);
   const [liveFallbackSignal, setLiveFallbackSignal] = useState<number>(
     enableFallbackSignal ? fallbackSignalLevel : 0
@@ -394,33 +402,54 @@ export const ChannelInputLedMeter: React.FC<ChannelInputLedMeterProps> = React.m
     >
       <div
         style={{
-          backgroundColor: 'var(--case-well)',
-          borderColor: computed.clipLit ? 'var(--case-danger)' : 'var(--case-border)',
+          backgroundColor: lowPowerMode ? '#0b0e12' : 'var(--case-well)',
+          borderColor: computed.clipLit
+            ? '#ef4444'
+            : lowPowerMode
+              ? '#3a414c'
+              : 'var(--case-border)',
           contain: 'layout style paint',
         }}
-        className="w-full h-[110px] rounded-[3px] border p-[2px] flex items-stretch gap-[2px]"
+        className={`w-full h-[110px] border p-[2px] flex items-stretch gap-[2px] ${
+          lowPowerMode ? '' : 'rounded-[3px]'
+        }`}
       >
         {/* Barra vertical de 10 LEDs INPUT */}
         <div className="w-[10px] flex flex-col justify-between gap-[1.5px] py-[1px]">
           {computed.segments.map((seg) => {
             const active = seg.lit || seg.peakHold;
+            const ecoLitColor = seg.isClip || seg.id === '-3'
+              ? '#ef4444'
+              : seg.id === '-6' || seg.id === '-10' || seg.id === '-14'
+                ? '#eab308'
+                : '#22c55e';
             return (
               <span
                 key={seg.id}
                 data-led-id={seg.id}
                 data-lit={active ? 'true' : 'false'}
                 style={{
-                  backgroundColor: active ? seg.litColor : seg.dimColor,
-                  opacity: seg.peakHold && !seg.lit ? 0.85 : 1,
+                  backgroundColor: lowPowerMode
+                    ? active
+                      ? ecoLitColor
+                      : '#1c2128'
+                    : active
+                      ? seg.litColor
+                      : seg.dimColor,
+                  opacity: lowPowerMode ? 1 : seg.peakHold && !seg.lit ? 0.85 : 1,
                 }}
-                className="block w-full flex-1 rounded-[1px]"
+                className={`block w-full flex-1 ${lowPowerMode ? '' : 'rounded-[1px]'}`}
               />
             );
           })}
         </div>
 
         {/* Escala visual clara dBFS / 0VU / CLIP */}
-        <ChannelInputScaleLabels segments={computed.segments} clipLit={computed.clipLit} />
+        <ChannelInputScaleLabels
+          segments={computed.segments}
+          clipLit={computed.clipLit}
+          eco={lowPowerMode}
+        />
       </div>
 
       {/* Lectura compacta alineada con el fader */}

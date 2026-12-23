@@ -1,8 +1,26 @@
 import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from 'electron';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { PerformanceObserver } from 'node:perf_hooks';
 import { DesktopAsioManager } from './asioManager';
 import { AsioDiagnosticLogger } from './asioDiagnosticLogger';
+import {
+  createEmptyCommCounters,
+  type ForensicProcessCpuSnapshot,
+} from '../src/engine/ForensicInstrumentation';
+
+declare const __TEAC144_APP_COMMIT__: string | undefined;
+
+function getAppCommit(): string {
+  try {
+    return typeof __TEAC144_APP_COMMIT__ === 'string' && __TEAC144_APP_COMMIT__.length > 0
+      ? __TEAC144_APP_COMMIT__
+      : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
 
 const APP_ID = 'com.teac144.autonomo';
 const APP_NAME = 'TEAC 144 Autónomo';
@@ -335,6 +353,10 @@ function registerIpcHandlers(): void {
     'teac144:asio:diag-info',
     'teac144:asio:open-log-folder',
     'teac144:asio:open-log-file',
+    'teac144:forensic:set-enabled',
+    'teac144:forensic:reset',
+    'teac144:forensic:snapshot',
+    'teac144:forensic:export',
   ];
   for (const ch of channels) {
     ipcMain.removeHandler(ch);
@@ -475,9 +497,225 @@ function registerIpcHandlers(): void {
       return { ok: false, path: file, error: e instanceof Error ? e.message : String(e) };
     }
   });
+  ipcMain.handle('teac144:forensic:set-enabled', (_event, enabled: boolean) => {
+    const next = Boolean(enabled);
+    setMainForensicEnabled(next);
+    asioManager?.setForensicEnabled(next);
+    return { ok: true, enabled: next };
+  });
+  ipcMain.handle('teac144:forensic:reset', () => {
+    resetMainForensicCpuSamples();
+    asioManager?.resetForensicStats();
+    return { ok: true };
+  });
+  ipcMain.handle('teac144:forensic:snapshot', async () => {
+    const worker = asioManager ? await asioManager.getForensicWorkerSnapshot(1500) : null;
+    const asioNative = asioManager
+      ? asioManager.getForensicAsioNativeSnapshot()
+      : {
+          available: false,
+          deviceState: 'unavailable',
+          deviceName: null,
+          driverName: null,
+          sampleRateHz: 48000,
+          bufferFrames: 128,
+          callbackAvgUs: 0,
+          callbackP50Us: null,
+          callbackP95Us: 0,
+          callbackP99Us: 0,
+          callbackMaxUs: 0,
+          callbackJitterUs: 0,
+          underruns: 0,
+          overruns: 0,
+          duplexBlocksProcessed: null,
+          limitations: ['ASIO manager no inicializado en esta sesión.'],
+        };
+    const ipc = asioManager
+      ? asioManager.getForensicIpcCounters()
+      : {
+          ipcWorkerToMainCount: 0,
+          ipcWorkerToMainBytes: 0,
+          ipcMainToRendererCount: 0,
+          ipcMainToRendererBytes: 0,
+          ipcRendererToMainCount: 0,
+          ipcRendererToMainBytes: 0,
+        };
+    const comm = worker ? { ...worker.comm, ...ipc } : { ...createEmptyCommCounters(), ...ipc };
+    const mem = process.memoryUsage();
+    return {
+      worker,
+      asioNative,
+      processCpu: buildMainProcessCpuSnapshot(),
+      comm,
+      windowMinimized: mainWindow && !mainWindow.isDestroyed() ? mainWindow.isMinimized() : null,
+      metadata: {
+        appCommit: getAppCommit(),
+        electronVersion: process.versions.electron ?? null,
+        nodeVersion: process.versions.node ?? null,
+        osPlatform: os.platform(),
+        osRelease: os.release(),
+        arch: os.arch(),
+        userAgent: null,
+      },
+      mainMemory: {
+        rssBytes: mem.rss,
+        heapUsedBytes: mem.heapUsed,
+        heapTotalBytes: mem.heapTotal,
+        externalBytes: mem.external,
+        gcEvents: mainGcEvents,
+        gcTotalMs: mainGcTotalMs,
+      },
+    };
+  });
+  ipcMain.handle(
+    'teac144:forensic:export',
+    (_event, payload: { report: unknown; csv: string; markdown: string; filePrefix?: string }) => {
+      const dir = path.join(app.getPath('userData'), 'forensic-reports');
+      const rawPrefix = String(payload?.filePrefix ?? 'teac144-forensic')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 64);
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const base = path.join(dir, `${rawPrefix}-${stamp}`);
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        const jsonPath = `${base}.json`;
+        const csvPath = `${base}.csv`;
+        const mdPath = `${base}.md`;
+        fs.writeFileSync(jsonPath, JSON.stringify(payload.report, null, 2), 'utf8');
+        fs.writeFileSync(csvPath, String(payload.csv ?? ''), 'utf8');
+        fs.writeFileSync(mdPath, String(payload.markdown ?? ''), 'utf8');
+        return { ok: true, dir, files: [jsonPath, csvPath, mdPath], error: null };
+      } catch (e) {
+        return {
+          ok: false,
+          dir,
+          files: [],
+          error: e instanceof Error ? e.message : String(e),
+        };
+      }
+    }
+  );
   ipcMain.on('teac144:asio:dsp-inbound', (_event, msg: unknown) => {
+    asioManager?.recordForensicInboundMessage(msg);
     asioManager?.sendDspMessage(msg);
   });
+}
+
+let mainForensicEnabled = false;
+let mainForensicCpuTimer: NodeJS.Timeout | null = null;
+let mainGcObserver: PerformanceObserver | null = null;
+let mainGcEvents = 0;
+let mainGcTotalMs = 0;
+let cpuMainSum = 0;
+let cpuRendererSum = 0;
+let cpuGpuSum = 0;
+let cpuWorkerSum = 0;
+let cpuSampleCount = 0;
+
+function resetMainForensicCpuSamples(): void {
+  cpuMainSum = 0;
+  cpuRendererSum = 0;
+  cpuGpuSum = 0;
+  cpuWorkerSum = 0;
+  cpuSampleCount = 0;
+  mainGcEvents = 0;
+  mainGcTotalMs = 0;
+}
+
+function sampleMainProcessCpu(): void {
+  try {
+    const metrics = app.getAppMetrics();
+    let main = 0;
+    let renderer = 0;
+    let gpu = 0;
+    let worker = 0;
+    for (let i = 0; i < metrics.length; i++) {
+      const m = metrics[i];
+      const pct = Number(m.cpu?.percentCPUUsage) || 0;
+      if (m.type === 'Browser') {
+        main += pct;
+      } else if (m.type === 'Tab') {
+        renderer += pct;
+      } else if (m.type === 'GPU') {
+        gpu += pct;
+      } else if (m.type === 'Utility') {
+        worker += pct;
+      }
+    }
+    cpuMainSum += main;
+    cpuRendererSum += renderer;
+    cpuGpuSum += gpu;
+    cpuWorkerSum += worker;
+    cpuSampleCount += 1;
+  } catch {
+    // Ignore transient process metrics errors
+  }
+}
+
+function setMainForensicEnabled(enabled: boolean): void {
+  mainForensicEnabled = enabled;
+  if (mainForensicCpuTimer) {
+    clearInterval(mainForensicCpuTimer);
+    mainForensicCpuTimer = null;
+  }
+  if (mainGcObserver) {
+    try {
+      mainGcObserver.disconnect();
+    } catch {
+      // ignore
+    }
+    mainGcObserver = null;
+  }
+  if (enabled) {
+    resetMainForensicCpuSamples();
+    sampleMainProcessCpu();
+    mainForensicCpuTimer = setInterval(sampleMainProcessCpu, 1000);
+    try {
+      mainGcObserver = new PerformanceObserver((list) => {
+        const entries = list.getEntries();
+        for (let i = 0; i < entries.length; i++) {
+          mainGcEvents += 1;
+          mainGcTotalMs += entries[i].duration;
+        }
+      });
+      mainGcObserver.observe({ entryTypes: ['gc'] });
+    } catch {
+      mainGcObserver = null;
+    }
+  }
+}
+
+function buildMainProcessCpuSnapshot(): ForensicProcessCpuSnapshot {
+  if (mainForensicEnabled && cpuSampleCount === 0) {
+    sampleMainProcessCpu();
+  }
+  const limitations: string[] = [
+    'app.getAppMetrics() agrupa worker_threads dentro del proceso Main (Browser) en Node/Electron; la CPU aislada del worker DSP solo está disponible por separado vía thread-timing o si corre en proceso Utility.',
+  ];
+  if (cpuSampleCount === 0) {
+    return {
+      mainPercent: null,
+      rendererPercent: null,
+      gpuPercent: null,
+      workerPercent: null,
+      totalPercent: null,
+      sampleCount: 0,
+      limitations,
+    };
+  }
+  const mainPercent = cpuMainSum / cpuSampleCount;
+  const rendererPercent = cpuRendererSum / cpuSampleCount;
+  const gpuPercent = cpuGpuSum / cpuSampleCount;
+  const workerPercent = cpuWorkerSum / cpuSampleCount;
+  return {
+    mainPercent,
+    rendererPercent,
+    gpuPercent,
+    workerPercent: workerPercent > 0 ? workerPercent : null,
+    totalPercent: mainPercent + rendererPercent + gpuPercent + workerPercent,
+    sampleCount: cpuSampleCount,
+    limitations,
+  };
 }
 
 let mainWindow: BrowserWindow | null = null;

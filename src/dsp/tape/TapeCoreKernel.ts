@@ -8,6 +8,7 @@ import {
   PerformanceProfileId,
   resolvePerformanceProfile,
 } from '../../engine/PerformanceProfile';
+import { dspForensicCounters, dspForensicFlags } from '../../engine/ForensicInstrumentation';
 import { TransportEngine } from '../../engine/TransportEngine';
 import {
   ChannelMonitorSource,
@@ -3864,6 +3865,7 @@ export class Tascam244DspKernel {
     const bpT3 = this.blkPlayTrack3;
 
     if (useBlockPlayFastPath) {
+      const fOn = dspForensicFlags.enabled;
       const sr = this.sampleRate;
       const invReadSpeedTimesSr = sr / effectiveReadSpeed;
       const invNominalSpeedTimesSr = sr / nominalSpeed;
@@ -3872,6 +3874,12 @@ export class Tascam244DspKernel {
       const hasChunks2 = !bpRec2 && this.tape.hasTrackChunks(2);
       const hasChunks3 = !bpRec3 && this.tape.hasTrackChunks(3);
       const anyChunksReadable = hasChunks0 || hasChunks1 || hasChunks2 || hasChunks3;
+      if (fOn) {
+        dspForensicCounters.blockPlayFastPathEntries += 1;
+        if (!anyChunksReadable && !blockIsRecording) {
+          dspForensicCounters.blockPlayZeroTrackEntries += 1;
+        }
+      }
       const cw = this.cubicWinScratch;
       const xtBuf = this.crosstalkBuf;
       const xtLin = this.crosstalkLin;
@@ -3922,37 +3930,46 @@ export class Tascam244DspKernel {
             const t2 = frac * frac;
             const t3 = t2 * frac;
             if (hasChunks0 && this.tape.readCubicWindow(0, idx0, cw)) {
+              if (fOn) dspForensicCounters.tapeReadCalls += 1;
               const sm1 = cw[0], s0 = cw[1], s1 = cw[2], s2 = cw[3];
               r0 = 0.5 * (2 * s0 + (-sm1 + s1) * frac + (2 * sm1 - 5 * s0 + 4 * s1 - s2) * t2 + (-sm1 + 3 * s0 - 3 * s1 + s2) * t3);
             }
             if (hasChunks1 && this.tape.readCubicWindow(1, idx0, cw)) {
+              if (fOn) dspForensicCounters.tapeReadCalls += 1;
               const sm1 = cw[0], s0 = cw[1], s1 = cw[2], s2 = cw[3];
               r1 = 0.5 * (2 * s0 + (-sm1 + s1) * frac + (2 * sm1 - 5 * s0 + 4 * s1 - s2) * t2 + (-sm1 + 3 * s0 - 3 * s1 + s2) * t3);
             }
             if (hasChunks2 && this.tape.readCubicWindow(2, idx0, cw)) {
+              if (fOn) dspForensicCounters.tapeReadCalls += 1;
               const sm1 = cw[0], s0 = cw[1], s1 = cw[2], s2 = cw[3];
               r2 = 0.5 * (2 * s0 + (-sm1 + s1) * frac + (2 * sm1 - 5 * s0 + 4 * s1 - s2) * t2 + (-sm1 + 3 * s0 - 3 * s1 + s2) * t3);
             }
             if (hasChunks3 && this.tape.readCubicWindow(3, idx0, cw)) {
+              if (fOn) dspForensicCounters.tapeReadCalls += 1;
               const sm1 = cw[0], s0 = cw[1], s1 = cw[2], s2 = cw[3];
               r3 = 0.5 * (2 * s0 + (-sm1 + s1) * frac + (2 * sm1 - 5 * s0 + 4 * s1 - s2) * t2 + (-sm1 + 3 * s0 - 3 * s1 + s2) * t3);
             }
           } else {
             if (hasChunks0 && this.tape.readLinearPair(0, idx0, cw)) {
+              if (fOn) dspForensicCounters.tapeReadCalls += 1;
               r0 = cw[0] + (cw[1] - cw[0]) * frac;
             }
             if (hasChunks1 && this.tape.readLinearPair(1, idx0, cw)) {
+              if (fOn) dspForensicCounters.tapeReadCalls += 1;
               r1 = cw[0] + (cw[1] - cw[0]) * frac;
             }
             if (hasChunks2 && this.tape.readLinearPair(2, idx0, cw)) {
+              if (fOn) dspForensicCounters.tapeReadCalls += 1;
               r2 = cw[0] + (cw[1] - cw[0]) * frac;
             }
             if (hasChunks3 && this.tape.readLinearPair(3, idx0, cw)) {
+              if (fOn) dspForensicCounters.tapeReadCalls += 1;
               r3 = cw[0] + (cw[1] - cw[0]) * frac;
             }
           }
 
           if (r0 !== 0 || r1 !== 0 || r2 !== 0 || r3 !== 0) {
+            if (fOn) dspForensicCounters.crosstalkCalls += 1;
             applyTrackCrosstalk(r0, r1, r2, r3, xtBuf, xtLin);
             bpT0[i] = xtBuf[0];
             bpT1[i] = xtBuf[1];
@@ -3983,13 +4000,22 @@ export class Tascam244DspKernel {
         } else if (head.isGeometryUnchanged(1.0, minVel, maxVel, 0, 0)) {
           head.processPlaybackBlock(buf, count);
         } else {
+          if (fOn) dspForensicCounters.dynamicHeadCalls += count;
           for (let i = 0; i < count; i++) {
             head.updateDynamicHeadGeometry(1.0, velBuf[i], 0, false, 0);
             buf[i] = head.processPlaybackSample(buf[i]);
           }
         }
+        if (fOn) {
+          dspForensicCounters.tapeStageBlockCalls += 1;
+          if (trackAllZero) dspForensicCounters.tapeStageZeroTrackBlockCalls += 1;
+        }
         tapeStages[ch].processPlaybackBlockInPlace(buf, count, 0, trackAllZero);
         if (dolbyDecs) {
+          if (fOn) {
+            dspForensicCounters.dolbyBBlockCalls += 1;
+            if (trackAllZero) dspForensicCounters.dolbyBZeroTrackBlockCalls += 1;
+          }
           dolbyDecs[ch].processBlockInPlace(buf, count);
         }
       }
@@ -4141,8 +4167,13 @@ export class Tascam244DspKernel {
       }
     }
 
+    const fOnFallback = dspForensicFlags.enabled;
+    if (fOnFallback && count > 0) {
+      dspForensicCounters.sampleBySampleFallbacks += 1;
+    }
     for (let i = 0; i < count; i++) {
       // Clear only active routing accumulators before within-sample source emissions
+      if (fOnFallback) dspForensicCounters.beginSampleFrameCalls += 1;
       this.routingEngine.beginSampleFrame();
 
       let isRecording: boolean;
@@ -4244,6 +4275,7 @@ export class Tascam244DspKernel {
           if (headMoving && !trackRecActive && tapeReadEnabled) {
             let interp: number;
             if (useCoupler) {
+              if (fOnFallback) dspForensicCounters.tapeReadCalls += 1;
               interp = this.headCoupler.readCoupledTrackSample(
                 this.tape,
                 ch,
@@ -4252,6 +4284,7 @@ export class Tascam244DspKernel {
               );
             } else if (useCubicInterp) {
               if (this.tape.readCubicWindow(ch, idx0, cw)) {
+                if (fOnFallback) dspForensicCounters.tapeReadCalls += 1;
                 const sm1 = cw[0], s0 = cw[1], s1 = cw[2], s2 = cw[3];
                 const t2 = frac * frac;
                 const t3 = t2 * frac;
@@ -4265,6 +4298,7 @@ export class Tascam244DspKernel {
                 interp = 0;
               }
             } else if (this.tape.readLinearPair(ch, idx0, cw)) {
+              if (fOnFallback) dspForensicCounters.tapeReadCalls += 1;
               interp = cw[0] + (cw[1] - cw[0]) * frac;
             } else {
               interp = 0;
@@ -4385,6 +4419,7 @@ export class Tascam244DspKernel {
         }
 
         if (anyRawTape) {
+          if (fOnFallback) dspForensicCounters.crosstalkCalls += 1;
           applyTrackCrosstalk(
             this.rawTapeBuf[0],
             this.rawTapeBuf[1],
@@ -4414,6 +4449,7 @@ export class Tascam244DspKernel {
               : headStages
               ? headStages[ch].processPlaybackSample(this.crosstalkBuf[ch])
               : this.crosstalkBuf[ch];
+            if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
             const tapeAmpOut = tapeStages[ch].processPlaybackSample(headOut, true);
             const dbxActiveTrack =
               ch === 0
@@ -4431,8 +4467,12 @@ export class Tascam244DspKernel {
             } else if (nrOverride === 'dolby-c') {
               decoded = this.dolbyCDecoders ? this.dolbyCDecoders[ch].processSample(tapeAmpOut) : tapeAmpOut;
             } else if (nrOverride === 'dolby-b') {
+              if (fOnFallback && this.dolbyDecoders) dspForensicCounters.dolbyBSampleCalls += 1;
               decoded = this.dolbyDecoders ? this.dolbyDecoders[ch].processSample(tapeAmpOut) : tapeAmpOut;
             } else {
+              if (fOnFallback && !dbxActiveTrack && !useDolbyC && useDolbyB && this.dolbyDecoders) {
+                dspForensicCounters.dolbyBSampleCalls += 1;
+              }
               decoded =
                 dbxActiveTrack && this.dbxDecoders
                   ? this.dbxDecoders[ch].processSample(tapeAmpOut)
@@ -5397,6 +5437,7 @@ export class Tascam244DspKernel {
               if (dolbyArr) encoded = dolbyArr[dolbyIdx].processSample(recFeed);
             }
           }
+          if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
           const tapeMagnetized = tapeStg.processRecordSample(encoded);
           let magnetized = tapeMagnetized;
           if (teac144RecordHeads && previewTeac144RecordHeads) {
@@ -5411,6 +5452,7 @@ export class Tascam244DspKernel {
                 : nominalSpeed;
             const recHeadEng =
               trackRecActive && snap.headEngagement > 0.04 ? snap.headEngagement : 1.0;
+            if (fOnFallback) dspForensicCounters.dynamicHeadCalls += 1;
             recHead.updateDynamicHeadGeometry(recHeadEng, recHeadVel, couplerSpacingLoss, false);
             magnetized = recHead.processRecordSample(tapeMagnetized);
           } else if (tascam244RecordHeads && previewTascam244RecordHeads) {
@@ -5481,6 +5523,7 @@ export class Tascam244DspKernel {
                   }
                 }
               }
+              if (fOnFallback) dspForensicCounters.recordSampleCalls += 1;
               this.tape.writeSample(ch, compWriteIdx, magnetized);
               this.lastRecordSampleIdx[ch] = compWriteIdx;
               this.lastRecordSampleVal[ch] = magnetized;

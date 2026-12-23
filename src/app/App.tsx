@@ -4747,6 +4747,13 @@ export const App: React.FC = () => {
                 getEngineOpenStreamIds: () => engine.getOpenEngineStreamIds(),
                 getReconstructCount: () => engine.getAudioContextRebuildCount(),
               }}
+              forensicCaptureController={{
+                setForensicEnabled: (enabled) => engine.setForensicEnabled(enabled),
+                resetForensicStats: () => engine.resetForensicStats(),
+                buildForensicReport: (options) => engine.buildForensicReport(options),
+                exportForensicReport: (options) => engine.exportForensicReport(options),
+                getEcoUiEnabled: () => lowPowerVisualMode,
+              }}
             />
           );
         })()}

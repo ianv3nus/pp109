@@ -14,6 +14,15 @@ import {
   type AsioWorkerInitData,
   type AsioWorkerStats,
 } from './asioSharedLayout';
+import {
+  createEmptyCommCounters,
+  estimateMessageBytes,
+  FORENSIC_EVENT_KIND_CODE,
+  ForensicEventRing,
+  ForensicTimingRing,
+  measurePerformanceNowCostNs,
+  type ForensicWorkerSnapshot,
+} from '../src/engine/ForensicInstrumentation';
 
 const initData = workerData as AsioWorkerInitData;
 const port = parentPort;
@@ -57,6 +66,20 @@ if (initData.addonPath) {
 const nativeWaitAvailable = nativeWaitForCapture !== null;
 
 function postEvent(ev: AsioWorkerEvent): void {
+  if (forensicEnabled && ev.type !== 'forensicSnapshot') {
+    fControlMsgsSent += 1;
+    fControlBytesSent += estimateMessageBytes(ev.type === 'outbound' ? ev.message : ev);
+    if (ev.type === 'outbound') {
+      const m = ev.message as { type?: string; binaryChunks?: Array<{ data?: { byteLength?: number } }> } | undefined;
+      if (m && m.type === 'tapeSync' && Array.isArray(m.binaryChunks)) {
+        fTapeSyncCount += 1;
+        fTapeSyncChunks += m.binaryChunks.length;
+        for (let i = 0; i < m.binaryChunks.length; i++) {
+          fTapeSyncBytes += m.binaryChunks[i]?.data?.byteLength ?? 0;
+        }
+      }
+    }
+  }
   port!.postMessage(ev);
 }
 
@@ -107,6 +130,152 @@ const waitSortedScratch = new Float64Array(TIMING_WINDOW);
 let waitWriteIdx = 0;
 let waitCount = 0;
 let waitMaxUs = 0;
+
+// Forensic instrumentation (off by default, preallocated 32768-slot rings = ~87s @ 48k/128)
+let forensicEnabled = false;
+let forensicStartMs = 0;
+let fTimerCalls = 0;
+let fTimerCostNs = 0;
+let fMaxOverheadUs = 0;
+const fNativeWaitRing = new ForensicTimingRing(32768);
+const fWakeLatencyRing = new ForensicTimingRing(32768);
+const fWorkletProcessRing = new ForensicTimingRing(32768);
+const fWriteBlockRing = new ForensicTimingRing(32768);
+const fPumpCycleRing = new ForensicTimingRing(32768);
+const fScheduleGapRing = new ForensicTimingRing(32768);
+const fEventRing = new ForensicEventRing(4096);
+let fLastPumpEntryMs = 0;
+let fPendingWakeReturnMs = 0;
+let fLastUnderruns = 0;
+let fLastOverruns = 0;
+let fLastStaleDrops = 0;
+let fLastRenderOverflows = 0;
+let fSabBlocksCaptured = 0;
+let fSabBlocksProcessed = 0;
+let fSabCaptureSeqLast = 0;
+let fSabBlocksMissed = 0;
+let fSabRingPendingMin = Infinity;
+let fSabRingPendingMax = 0;
+let fSabRingPendingSum = 0;
+let fSabRingPendingSamples = 0;
+let fSabViewCreations = 0;
+let fSabAudioSampleCopies = 0;
+let fControlMsgsSent = 0;
+let fControlBytesSent = 0;
+let fTapeSyncCount = 0;
+let fTapeSyncChunks = 0;
+let fTapeSyncBytes = 0;
+
+core.setSharedForensicEventRing(fEventRing);
+
+function resetForensicWorker(): void {
+  forensicStartMs = performance.now();
+  fTimerCalls = 0;
+  fMaxOverheadUs = 0;
+  fNativeWaitRing.reset();
+  fWakeLatencyRing.reset();
+  fWorkletProcessRing.reset();
+  fWriteBlockRing.reset();
+  fPumpCycleRing.reset();
+  fScheduleGapRing.reset();
+  fEventRing.reset(forensicStartMs);
+  fLastPumpEntryMs = 0;
+  fPendingWakeReturnMs = 0;
+  fLastUnderruns = Atomics.load(ctrl, SAB_CTRL.UNDERRUNS) >>> 0;
+  fLastOverruns = Atomics.load(ctrl, SAB_CTRL.OVERRUNS) >>> 0;
+  fLastStaleDrops = Atomics.load(ctrl, SAB_CTRL.CAPTURE_STALE_DROPS) >>> 0;
+  fLastRenderOverflows = Atomics.load(ctrl, SAB_CTRL.RENDER_OVERFLOW_DROPS) >>> 0;
+  fSabBlocksCaptured = 0;
+  fSabBlocksProcessed = 0;
+  fSabCaptureSeqLast = Atomics.load(ctrl, SAB_CTRL.CAPTURE_WRITE_SEQ) >>> 0;
+  fSabBlocksMissed = 0;
+  fSabRingPendingMin = Infinity;
+  fSabRingPendingMax = 0;
+  fSabRingPendingSum = 0;
+  fSabRingPendingSamples = 0;
+  fSabViewCreations = 0;
+  fSabAudioSampleCopies = 0;
+  fControlMsgsSent = 0;
+  fControlBytesSent = 0;
+  fTapeSyncCount = 0;
+  fTapeSyncChunks = 0;
+  fTapeSyncBytes = 0;
+  core.setSharedForensicEventRing(fEventRing);
+  core.resetForensicStats();
+}
+
+function setForensicWorkerEnabled(enabled: boolean): void {
+  const next = Boolean(enabled);
+  if (next && !forensicEnabled) {
+    fTimerCostNs = measurePerformanceNowCostNs(1000);
+    resetForensicWorker();
+  }
+  forensicEnabled = next;
+  core.setSharedForensicEventRing(fEventRing);
+  core.setForensicEnabled(next);
+}
+
+function buildForensicWorkerSnapshot(): ForensicWorkerSnapshot {
+  const elapsedMs = forensicStartMs > 0 ? Math.max(0, performance.now() - forensicStartMs) : 0;
+  const budgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 2666.667;
+  const comm = createEmptyCommCounters();
+  comm.sabBlocksCaptured = fSabBlocksCaptured;
+  comm.sabBlocksProcessed = fSabBlocksProcessed;
+  comm.sabCaptureSeqLast = fSabCaptureSeqLast;
+  comm.sabBlocksMissed = fSabBlocksMissed;
+  comm.sabRingPendingMin = Number.isFinite(fSabRingPendingMin) ? fSabRingPendingMin : 0;
+  comm.sabRingPendingAvg = fSabRingPendingSamples > 0 ? fSabRingPendingSum / fSabRingPendingSamples : 0;
+  comm.sabRingPendingMax = fSabRingPendingMax;
+  comm.sabRingPendingSamples = fSabRingPendingSamples;
+  comm.sabRingUnderruns = Atomics.load(ctrl, SAB_CTRL.UNDERRUNS) >>> 0;
+  comm.sabRingOverruns = Atomics.load(ctrl, SAB_CTRL.OVERRUNS) >>> 0;
+  comm.sabViewCreations = fSabViewCreations;
+  comm.sabAudioSampleCopies = fSabAudioSampleCopies;
+  comm.controlMessagesSent = fControlMsgsSent;
+  comm.controlBytesApprox = fControlBytesSent;
+  comm.controlMessagesPerSec = elapsedMs > 0 ? (fControlMsgsSent * 1000) / elapsedMs : 0;
+  comm.tapeSyncCount = fTapeSyncCount;
+  comm.tapeSyncChunks = fTapeSyncChunks;
+  comm.tapeSyncBytes = fTapeSyncBytes;
+  const workletProcess = fWorkletProcessRing.computeStats();
+  const totalTrackedOverheadUs = (fTimerCalls * fTimerCostNs) / 1000;
+  let workerMemory: ForensicWorkerSnapshot['workerMemory'] = null;
+  try {
+    const mu = process.memoryUsage();
+    workerMemory = {
+      rssBytes: mu.rss,
+      heapUsedBytes: mu.heapUsed,
+      heapTotalBytes: mu.heapTotal,
+    };
+  } catch {
+    workerMemory = null;
+  }
+  return {
+    enabled: forensicEnabled,
+    sampleRateHz: activeSampleRateHz,
+    blockFrames: activeBlockFrames,
+    budgetUs,
+    elapsedMs,
+    nativeWait: fNativeWaitRing.computeStats(),
+    wakeLatency: fWakeLatencyRing.computeStats(),
+    workletProcess,
+    writeBlock: fWriteBlockRing.computeStats(),
+    pumpCycle: fPumpCycleRing.computeStats(),
+    scheduleGap: fScheduleGapRing.computeStats(),
+    comm,
+    worklet: core.getForensicSnapshot(),
+    overhead: {
+      timerCallsCount: fTimerCalls,
+      measuredTimerCostNsPerCall: fTimerCostNs,
+      totalTrackedOverheadUs,
+      avgOverheadPerBlockUs: workletProcess.count > 0 ? totalTrackedOverheadUs / workletProcess.count : 0,
+      maxOverheadPerBlockUs: fMaxOverheadUs,
+    },
+    timelineEvents: fEventRing.drainChronological(),
+    droppedTimelineEvents: fEventRing.getDroppedCount(),
+    workerMemory,
+  };
+}
 
 function updateSliceViews(blockFrames: number): void {
   activeBlockFrames = Math.max(32, Math.min(ASIO_MAX_BLOCK_FRAMES, blockFrames));
@@ -251,11 +420,26 @@ function readCaptureBlock(frames: number): boolean {
   const firstPart = Math.min(frames, cap - start);
   const secondPart = frames - firstPart;
 
+  if (forensicEnabled) {
+    if (avail < fSabRingPendingMin) fSabRingPendingMin = avail;
+    if (avail > fSabRingPendingMax) fSabRingPendingMax = avail;
+    fSabRingPendingSum += avail;
+    fSabRingPendingSamples += 1;
+  }
+
   for (let ch = 0; ch < inCh; ch++) {
     const planeOffset = ch * cap;
     const dst = inSliceViews[ch];
+    if (forensicEnabled) {
+      fSabViewCreations += 1;
+      fSabAudioSampleCopies += firstPart;
+    }
     dst.set(captureData.subarray(planeOffset + start, planeOffset + start + firstPart), 0);
     if (secondPart > 0) {
+      if (forensicEnabled) {
+        fSabViewCreations += 1;
+        fSabAudioSampleCopies += secondPart;
+      }
       dst.set(captureData.subarray(planeOffset, planeOffset + secondPart), firstPart);
     }
   }
@@ -278,15 +462,31 @@ function writeRenderBlock(frames: number): boolean {
   const secondPart = frames - firstPart;
 
   if (outCh >= 1) {
+    if (forensicEnabled) {
+      fSabViewCreations += 1;
+      fSabAudioSampleCopies += firstPart;
+    }
     renderData.set(outSliceL.subarray(0, firstPart), start);
     if (secondPart > 0) {
+      if (forensicEnabled) {
+        fSabViewCreations += 1;
+        fSabAudioSampleCopies += secondPart;
+      }
       renderData.set(outSliceL.subarray(firstPart, frames), 0);
     }
   }
   if (outCh >= 2) {
     const planeR = cap;
+    if (forensicEnabled) {
+      fSabViewCreations += 1;
+      fSabAudioSampleCopies += firstPart;
+    }
     renderData.set(outSliceR.subarray(0, firstPart), planeR + start);
     if (secondPart > 0) {
+      if (forensicEnabled) {
+        fSabViewCreations += 1;
+        fSabAudioSampleCopies += secondPart;
+      }
       renderData.set(outSliceR.subarray(firstPart, frames), planeR);
     }
   }
@@ -301,6 +501,17 @@ function drainPendingCaptureBlocks(): number {
   let drained = 0;
   while (readCaptureBlock(activeBlockFrames)) {
     const t0 = performance.now();
+    if (forensicEnabled) {
+      fTimerCalls += 1;
+      if (fPendingWakeReturnMs > 0) {
+        const wakeUs = (t0 - fPendingWakeReturnMs) * 1000;
+        fWakeLatencyRing.recordUs(wakeUs, budgetUs);
+        if (wakeUs > budgetUs * 0.5 || wakeUs >= 1000) {
+          fEventRing.record(FORENSIC_EVENT_KIND_CODE.wake_high, t0, wakeUs, activeBlockFrames, 0);
+        }
+        fPendingWakeReturnMs = 0;
+      }
+    }
     try {
       core.process(inSliceViews, outSliceL, outSliceR, activeBlockFrames);
     } catch (err) {
@@ -311,12 +522,39 @@ function drainPendingCaptureBlocks(): number {
         message: err instanceof Error ? err.message : String(err),
       });
     }
-    const elapsedUs = (performance.now() - t0) * 1000;
+    const tAfterDsp = performance.now();
+    const elapsedUs = (tAfterDsp - t0) * 1000;
     recordDspUs(elapsedUs);
     if (elapsedUs > budgetUs) {
       Atomics.add(ctrl, SAB_CTRL.WORKER_DEADLINE_MISSES, 1);
     }
     writeRenderBlock(activeBlockFrames);
+    if (forensicEnabled) {
+      const tAfterWrite = performance.now();
+      fWorkletProcessRing.recordUs(elapsedUs, budgetUs);
+      fWriteBlockRing.recordUs((tAfterWrite - tAfterDsp) * 1000, budgetUs);
+      if (elapsedUs > budgetUs) {
+        fEventRing.record(
+          FORENSIC_EVENT_KIND_CODE.worker_deadline_miss,
+          t0,
+          elapsedUs,
+          activeBlockFrames,
+          budgetUs
+        );
+      } else if (elapsedUs > budgetUs * 0.5 || elapsedUs >= 1000) {
+        fEventRing.record(
+          FORENSIC_EVENT_KIND_CODE.dsp_slow,
+          t0,
+          elapsedUs,
+          activeBlockFrames,
+          budgetUs
+        );
+      }
+      fSabBlocksProcessed += 1;
+      fTimerCalls += 2;
+      const estOverheadUs = (fTimerCostNs * 6) / 1000;
+      if (estOverheadUs > fMaxOverheadUs) fMaxOverheadUs = estOverheadUs;
+    }
     drained += 1;
   }
   return drained;
@@ -343,13 +581,46 @@ function schedulePump(): void {
   if (shuttingDown || !running) return;
   let drained = 0;
   let fastTimeoutReturn = false;
+  let fPumpWorkStartMs = 0;
+  const fBudgetUs = activeSampleRateHz > 0 ? (activeBlockFrames * 1e6) / activeSampleRateHz : 2666.667;
+  if (forensicEnabled) {
+    const entryMs = performance.now();
+    if (fLastPumpEntryMs > 0) {
+      const gapUs = (entryMs - fLastPumpEntryMs) * 1000;
+      fScheduleGapRing.recordUs(gapUs, fBudgetUs);
+      if (gapUs > fBudgetUs * 1.5) {
+        fEventRing.record(FORENSIC_EVENT_KIND_CODE.schedule_gap, entryMs, gapUs, fBudgetUs, 0);
+      }
+    }
+    fLastPumpEntryMs = entryMs;
+    fPumpWorkStartMs = entryMs;
+    fTimerCalls += 1;
+  }
   if (nativeWaitForCapture) {
     // Low-jitter OS wake driven by C++ RT callback (SetEvent on Win32 / eventfd on Linux).
     // 15 ms fallback timeout avoids 500 Hz idle OS wakeups when stopped; RT SetEvent still wakes immediately.
     const waitT0 = performance.now();
     const woken = nativeWaitForCapture(lastSeenSeq, 15);
-    const waitUs = (performance.now() - waitT0) * 1000;
+    const waitDoneMs = performance.now();
+    const waitUs = (waitDoneMs - waitT0) * 1000;
+    if (forensicEnabled) {
+      fNativeWaitRing.recordUs(waitUs, 0);
+      fPendingWakeReturnMs = waitDoneMs;
+      fPumpWorkStartMs = waitDoneMs;
+      fTimerCalls += 2;
+    }
     const seqBeforeDrain = Atomics.load(ctrl, SAB_CTRL.CAPTURE_WRITE_SEQ) >>> 0;
+    if (forensicEnabled) {
+      const seqDelta = (seqBeforeDrain - fSabCaptureSeqLast) >>> 0;
+      if (seqDelta > 0 && seqDelta < 1_000_000) {
+        fSabBlocksCaptured += seqDelta;
+        if (seqDelta > 1) {
+          // Recorded as queued/burst blocks; actual stale drops are tracked via CAPTURE_STALE_DROPS
+          fSabBlocksMissed = Atomics.load(ctrl, SAB_CTRL.CAPTURE_STALE_DROPS) >>> 0;
+        }
+      }
+      fSabCaptureSeqLast = seqBeforeDrain;
+    }
     if (woken || seqBeforeDrain !== lastSeenSeq || availableCaptureFrames() >= activeBlockFrames) {
       lastSeenSeq = seqBeforeDrain;
       drained = drainPendingCaptureBlocks();
@@ -374,6 +645,57 @@ function schedulePump(): void {
   }
 
   const nowMs = performance.now();
+  if (forensicEnabled) {
+    if (drained > 0 && fPumpWorkStartMs > 0) {
+      // Total pump cycle EXCLUDING nativeWait sleep time
+      fPumpCycleRing.recordUs((nowMs - fPumpWorkStartMs) * 1000, fBudgetUs);
+      fTimerCalls += 1;
+    }
+    const curUnderruns = Atomics.load(ctrl, SAB_CTRL.UNDERRUNS) >>> 0;
+    if (curUnderruns > fLastUnderruns) {
+      fEventRing.record(
+        FORENSIC_EVENT_KIND_CODE.asio_underrun,
+        nowMs,
+        0,
+        curUnderruns - fLastUnderruns,
+        curUnderruns
+      );
+      fLastUnderruns = curUnderruns;
+    }
+    const curOverruns = Atomics.load(ctrl, SAB_CTRL.OVERRUNS) >>> 0;
+    if (curOverruns > fLastOverruns) {
+      fEventRing.record(
+        FORENSIC_EVENT_KIND_CODE.asio_overrun,
+        nowMs,
+        0,
+        curOverruns - fLastOverruns,
+        curOverruns
+      );
+      fLastOverruns = curOverruns;
+    }
+    const curStale = Atomics.load(ctrl, SAB_CTRL.CAPTURE_STALE_DROPS) >>> 0;
+    if (curStale > fLastStaleDrops) {
+      fEventRing.record(
+        FORENSIC_EVENT_KIND_CODE.sab_stale_drop,
+        nowMs,
+        0,
+        curStale - fLastStaleDrops,
+        curStale
+      );
+      fLastStaleDrops = curStale;
+    }
+    const curOverflow = Atomics.load(ctrl, SAB_CTRL.RENDER_OVERFLOW_DROPS) >>> 0;
+    if (curOverflow > fLastRenderOverflows) {
+      fEventRing.record(
+        FORENSIC_EVENT_KIND_CODE.render_overflow,
+        nowMs,
+        0,
+        curOverflow - fLastRenderOverflows,
+        curOverflow
+      );
+      fLastRenderOverflows = curOverflow;
+    }
+  }
   if (nowMs - lastStatsPostMs >= STATS_POST_INTERVAL_MS) {
     lastStatsPostMs = nowMs;
     postEvent({ type: 'stats', stats: buildWorkerStats() });
@@ -418,6 +740,8 @@ port.on('message', (cmd: AsioWorkerCommand) => {
           'teac-144',
           { projectSampleRate: projSr, performanceProfile: 'balanced' }
         );
+        core.setSharedForensicEventRing(fEventRing);
+        core.setForensicEnabled(forensicEnabled);
         updateSliceViews(cmd.blockFrames);
         resetWorkerStats();
         postEvent({ type: 'coreReset', sampleRateHz: nextSr, blockFrames: activeBlockFrames });
@@ -459,6 +783,22 @@ port.on('message', (cmd: AsioWorkerCommand) => {
     case 'resetStats': {
       resetWorkerStats();
       postEvent({ type: 'stats', stats: buildWorkerStats() });
+      break;
+    }
+    case 'setForensicEnabled': {
+      setForensicWorkerEnabled(cmd.enabled);
+      break;
+    }
+    case 'resetForensicStats': {
+      resetForensicWorker();
+      break;
+    }
+    case 'getForensicSnapshot': {
+      postEvent({
+        type: 'forensicSnapshot',
+        requestId: cmd.requestId,
+        snapshot: buildForensicWorkerSnapshot(),
+      });
       break;
     }
     case 'shutdown': {

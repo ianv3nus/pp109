@@ -5,7 +5,11 @@ import {
   StageMeterTelemetry,
 } from '../../dsp/metering/ChannelMeter';
 import type { EngineLiveTelemetry } from '../../engine/AudioEngine';
-import { getUiMetersIntervalMs, nowMs } from '../../app/useUiLiveTelemetry';
+import {
+  getUiMetersIntervalMs,
+  nowMs,
+  useLowPowerVisualMode,
+} from '../../app/useUiLiveTelemetry';
 import { computeLedMeterSignature, computeLedMeterState } from './ChannelInputLedMeter';
 
 export type MasterLedMeterMode = 'pre' | 'post';
@@ -52,7 +56,8 @@ const MasterLedScaleLabels = React.memo<{
   leftSegments: ReturnType<typeof computeLedMeterState>['segments'];
   rightSegments: ReturnType<typeof computeLedMeterState>['segments'];
   clipLit: boolean;
-}>(({ leftSegments, rightSegments, clipLit }) => (
+  eco?: boolean;
+}>(({ leftSegments, rightSegments, clipLit, eco = false }) => (
   <div className="flex-1 min-w-0 flex flex-col justify-between py-[0.5px]">
     {leftSegments.map((seg, idx) => {
       const rSeg = rightSegments[idx];
@@ -63,8 +68,10 @@ const MasterLedScaleLabels = React.memo<{
           style={{
             color: seg.isClip
               ? clipLit
-                ? 'var(--case-danger)'
-                : 'rgba(217, 54, 43, 0.85)'
+                ? '#ef4444'
+                : eco
+                  ? '#9ca3af'
+                  : 'rgba(217, 54, 43, 0.85)'
               : eitherActive
                 ? 'var(--case-well-ink)'
                 : 'var(--case-well-muted)',
@@ -92,6 +99,7 @@ export const MasterOutputLedMeter: React.FC<MasterOutputLedMeterProps> = React.m
   meterLabel,
   testId = 'master-post-fader-led-meter',
 }) => {
+  const lowPowerMode = useLowPowerVisualMode();
   const [internalMode, setInternalMode] = useState<MasterLedMeterMode>(defaultMode);
   const activeMode = controlledMode ?? internalMode;
 
@@ -282,11 +290,17 @@ export const MasterOutputLedMeter: React.FC<MasterOutputLedMeterProps> = React.m
     >
       <div
         style={{
-          backgroundColor: 'var(--case-well)',
-          borderColor: clipLit ? 'var(--case-danger)' : 'var(--case-border)',
+          backgroundColor: lowPowerMode ? '#0b0e12' : 'var(--case-well)',
+          borderColor: clipLit
+            ? '#ef4444'
+            : lowPowerMode
+              ? '#3a414c'
+              : 'var(--case-border)',
           contain: 'layout style paint',
         }}
-        className="w-full h-[106px] rounded-[3px] border p-[2px] flex flex-col gap-[2px]"
+        className={`w-full h-[106px] border p-[2px] flex flex-col gap-[2px] ${
+          lowPowerMode ? '' : 'rounded-[3px]'
+        }`}
       >
         {/* Cabecera mini L / R */}
         <div
@@ -306,16 +320,27 @@ export const MasterOutputLedMeter: React.FC<MasterOutputLedMeterProps> = React.m
           >
             {left.segments.map((seg) => {
               const active = seg.lit || seg.peakHold;
+              const ecoLitColor = seg.isClip || seg.id === '-3'
+                ? '#ef4444'
+                : seg.id === '-6' || seg.id === '-10' || seg.id === '-14'
+                  ? '#eab308'
+                  : '#22c55e';
               return (
                 <span
                   key={seg.id}
                   data-led-id={seg.id}
                   data-lit={active ? 'true' : 'false'}
                   style={{
-                    backgroundColor: active ? seg.litColor : seg.dimColor,
-                    opacity: seg.peakHold && !seg.lit ? 0.85 : 1,
+                    backgroundColor: lowPowerMode
+                      ? active
+                        ? ecoLitColor
+                        : '#1c2128'
+                      : active
+                        ? seg.litColor
+                        : seg.dimColor,
+                    opacity: lowPowerMode ? 1 : seg.peakHold && !seg.lit ? 0.85 : 1,
                   }}
-                  className="block w-full flex-1 rounded-[1px]"
+                  className={`block w-full flex-1 ${lowPowerMode ? '' : 'rounded-[1px]'}`}
                 />
               );
             })}
@@ -327,16 +352,27 @@ export const MasterOutputLedMeter: React.FC<MasterOutputLedMeterProps> = React.m
           >
             {right.segments.map((seg) => {
               const active = seg.lit || seg.peakHold;
+              const ecoLitColor = seg.isClip || seg.id === '-3'
+                ? '#ef4444'
+                : seg.id === '-6' || seg.id === '-10' || seg.id === '-14'
+                  ? '#eab308'
+                  : '#22c55e';
               return (
                 <span
                   key={seg.id}
                   data-led-id={seg.id}
                   data-lit={active ? 'true' : 'false'}
                   style={{
-                    backgroundColor: active ? seg.litColor : seg.dimColor,
-                    opacity: seg.peakHold && !seg.lit ? 0.85 : 1,
+                    backgroundColor: lowPowerMode
+                      ? active
+                        ? ecoLitColor
+                        : '#1c2128'
+                      : active
+                        ? seg.litColor
+                        : seg.dimColor,
+                    opacity: lowPowerMode ? 1 : seg.peakHold && !seg.lit ? 0.85 : 1,
                   }}
-                  className="block w-full flex-1 rounded-[1px]"
+                  className={`block w-full flex-1 ${lowPowerMode ? '' : 'rounded-[1px]'}`}
                 />
               );
             })}
@@ -346,6 +382,7 @@ export const MasterOutputLedMeter: React.FC<MasterOutputLedMeterProps> = React.m
             leftSegments={left.segments}
             rightSegments={right.segments}
             clipLit={clipLit}
+            eco={lowPowerMode}
           />
         </div>
       </div>

@@ -4,6 +4,7 @@ import {
   vuRatioToVuDb,
   zeroVuRelativePeakToDbfs,
 } from '../../dsp/metering/ChannelMeter';
+import { useLowPowerVisualMode } from '../../app/useUiLiveTelemetry';
 
 export interface VuMeterProps {
   label: string;
@@ -185,11 +186,7 @@ export const VuMeter: React.FC<VuMeterProps> = React.memo(({
   stageTag,
   showNumericReadout = false,
 }) => {
-  const angle = vuLinearToNeedleAngle(level);
-  const peakMarkerAngle =
-    peakLevel !== undefined && peakLevel > 0.002 ? vuLinearToNeedleAngle(peakLevel) : null;
-  const peakMarkerRad =
-    peakMarkerAngle !== null ? ((peakMarkerAngle - 90) * Math.PI) / 180 : null;
+  const lowPowerMode = useLowPowerVisualMode();
   const vuDb = showNumericReadout ? vuRatioToVuDb(level) : 0;
   const peakDbfs = showNumericReadout
     ? peakLevel !== undefined
@@ -198,6 +195,88 @@ export const VuMeter: React.FC<VuMeterProps> = React.memo(({
     : -Infinity;
   const sizeClass = wide ? 'w-[106px]' : compact ? 'w-[84px]' : 'w-[114px]';
   const boxSizeClass = wide ? 'w-[106px] h-[56px]' : compact ? 'w-[84px] h-[50px]' : 'w-[114px] h-[74px]';
+
+  if (lowPowerMode) {
+    const barFrac = vuLinearToBarFraction(level);
+    const barColor =
+      peak || level > 1.4125 ? '#ef4444' : level >= 1.0 ? '#eab308' : '#22c55e';
+    return (
+      <div
+        data-testid="vu-meter-eco"
+        className={`flex flex-col items-center select-none shrink-0 ${sizeClass}`}
+      >
+        <div
+          style={{
+            backgroundColor: '#0b0e12',
+            borderColor: peak ? '#ef4444' : '#3a414c',
+            contain: 'layout style paint',
+          }}
+          className={`relative border p-1 flex flex-col justify-between ${boxSizeClass}`}
+        >
+          <div className="flex items-center justify-between text-[7px] font-mono font-bold leading-none">
+            <span style={{ color: '#9ca3af' }}>{stageTag ? `VU ${stageTag}` : 'VU'}</span>
+            <span
+              style={{
+                backgroundColor: peak ? '#ef4444' : '#1f2937',
+                color: peak ? '#ffffff' : '#6b7280',
+              }}
+              className="px-1 leading-tight"
+            >
+              PK
+            </span>
+          </div>
+
+          <div
+            style={{ backgroundColor: '#161b22', borderColor: '#30363d' }}
+            className="relative w-full h-3 border"
+          >
+            <div
+              data-testid="vu-meter-eco-bar"
+              style={{
+                transform: `scaleX(${barFrac.toFixed(3)})`,
+                transformOrigin: 'left center',
+                backgroundColor: barColor,
+              }}
+              className="w-full h-full"
+            />
+            <div
+              style={{ left: '70.8%', backgroundColor: '#ef4444' }}
+              className="absolute inset-y-0 w-px pointer-events-none"
+            />
+          </div>
+
+          <div className="flex items-center justify-between text-[6px] font-mono leading-none">
+            <span style={{ color: '#6b7280' }}>-20</span>
+            <span style={{ color: '#ef4444' }}>0</span>
+            <span style={{ color: '#ef4444' }}>+3</span>
+          </div>
+        </div>
+
+        <span
+          style={{ color: 'var(--case-ink)' }}
+          className="mt-0.5 max-w-full truncate text-[9.5px] font-display font-bold tracking-[0.08em] uppercase whitespace-nowrap leading-none"
+        >
+          {label}
+        </span>
+
+        {showNumericReadout && (
+          <span
+            style={{ color: 'var(--case-ink-muted)' }}
+            className="w-full text-center text-[6.5px] font-mono tabular-nums whitespace-nowrap overflow-hidden text-ellipsis leading-tight"
+            title={`${formatMeterDb(vuDb)} VU · PK ${formatMeterDb(peakDbfs)} dBFS`}
+          >
+            {formatMeterDb(vuDb)}VU·PK{formatMeterDb(peakDbfs)}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  const angle = vuLinearToNeedleAngle(level);
+  const peakMarkerAngle =
+    peakLevel !== undefined && peakLevel > 0.002 ? vuLinearToNeedleAngle(peakLevel) : null;
+  const peakMarkerRad =
+    peakMarkerAngle !== null ? ((peakMarkerAngle - 90) * Math.PI) / 180 : null;
 
   return (
     <div

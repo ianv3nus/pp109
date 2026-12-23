@@ -124,14 +124,13 @@ const CassetteWellLiveVisual: React.FC<{
 
     const applyPackAndProgressDom = React.useCallback(
       (posMeters: number, reel: ReelGeometry, force: boolean) => {
+        if (lowPowerRef.current) return;
         if (!force && typeof document !== 'undefined' && document.hidden) return;
         const now = nowMs();
-        const eco = lowPowerRef.current;
-        const minInterval = eco ? 500 : UI_REELS_INTERVAL_MS;
-        const minDelta = eco ? 0.5 : 0.15;
-        if (!force && now - lastDomValuesRef.current.lastPackDrawTs < minInterval) {
+        if (!force && now - lastDomValuesRef.current.lastPackDrawTs < UI_REELS_INTERVAL_MS) {
           return;
         }
+        const minDelta = 0.15;
         let drew = false;
 
         const nextSupplyR = mapBay244PackR(reel.supplyRadiusMeters);
@@ -290,6 +289,56 @@ const CassetteWellLiveVisual: React.FC<{
         }
       };
     }, [isSpinning, lowPowerMode]);
+
+    if (lowPowerMode) {
+      return (
+        <div
+          data-testid="cassette-eco-static"
+          style={{
+            backgroundColor: '#0b0e12',
+            borderColor: '#3a414c',
+            contain: 'layout style paint',
+          }}
+          className="flex-1 flex flex-col items-center justify-between border px-2 py-1.5 select-none"
+          aria-label={`Cassette ${hardwareConfig.identity.shortName} (ECO)`}
+        >
+          <div className="w-full flex items-center justify-between text-[7.5px] font-mono leading-none">
+            <span style={{ color: '#e5e7eb' }} className="font-bold truncate">
+              {`${activeProfile.shortName.toUpperCase()} · TYPE ${activeProfile.tapeType}`}
+            </span>
+            <span style={{ color: '#9ca3af' }} className="shrink-0">
+              {cassette.lengthCode}
+            </span>
+          </div>
+          <div className="w-full flex items-center justify-between gap-2 my-1">
+            <div
+              style={{ borderColor: '#4b5563', backgroundColor: '#141820', color: '#9ca3af' }}
+              className="w-7 h-7 border flex items-center justify-center text-[7px] font-mono font-bold shrink-0"
+            >
+              L
+            </div>
+            <div
+              style={{ borderColor: '#30363d', backgroundColor: '#11151b' }}
+              className="flex-1 h-4 border flex items-center justify-center text-[7px] font-mono font-bold tracking-wider"
+            >
+              <span style={{ color: isSpinning ? '#22c55e' : '#6b7280' }}>
+                {isSpinning ? 'CINTA EN MARCHA' : 'ECO ESTÁTICO'}
+              </span>
+            </div>
+            <div
+              style={{ borderColor: '#4b5563', backgroundColor: '#141820', color: '#9ca3af' }}
+              className="w-7 h-7 border flex items-center justify-center text-[7px] font-mono font-bold shrink-0"
+            >
+              R
+            </div>
+          </div>
+          <div className="w-full flex items-center justify-between text-[6.5px] font-mono leading-none" style={{ color: '#6b7280' }}>
+            <span>{`${activeProfile.tapeEqMicroseconds}µs`}</span>
+            <span>{hardwareConfig.identity.shortName}</span>
+          </div>
+        </div>
+      );
+    }
 
     return (
       <div

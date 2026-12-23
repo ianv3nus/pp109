@@ -22,7 +22,11 @@ import {
   TransportStateName,
 } from '../../session/Session';
 import { VuMeter, vuLinearToBarFraction } from './VuMeter';
-import { getUiMetersIntervalMs, nowMs } from '../../app/useUiLiveTelemetry';
+import {
+  getUiMetersIntervalMs,
+  nowMs,
+  useLowPowerVisualMode,
+} from '../../app/useUiLiveTelemetry';
 
 interface MeterBridge244Props {
   telemetry: KernelTelemetrySnapshot;
@@ -94,33 +98,35 @@ function meterVisuallyEqual(a: StageMeterTelemetry, b: StageMeterTelemetry): boo
   return qAPk === qBPk;
 }
 
-const StageBarStaticScale: React.FC = React.memo(() => (
+const StageBarStaticScale: React.FC<{ eco?: boolean }> = React.memo(({ eco = false }) => (
   <>
-    {/* Zona roja sobre 0 VU */}
-    <div
-      style={{
-        left: `${(ZERO_VU_FRAC * 100).toFixed(1)}%`,
-        right: 0,
-        backgroundColor: 'rgba(191, 38, 27, 0.2)',
-      }}
-      className="absolute inset-y-0 pointer-events-none"
-    />
+    {!eco && (
+      <div
+        style={{
+          left: `${(ZERO_VU_FRAC * 100).toFixed(1)}%`,
+          right: 0,
+          backgroundColor: 'rgba(191, 38, 27, 0.2)',
+        }}
+        className="absolute inset-y-0 pointer-events-none"
+      />
+    )}
     {/* Marca 0 VU */}
     <div
       style={{
         left: `${(ZERO_VU_FRAC * 100).toFixed(1)}%`,
-        backgroundColor: 'var(--case-vu-red)',
+        backgroundColor: eco ? '#ef4444' : 'var(--case-vu-red)',
       }}
-      className="absolute inset-y-0 w-[1px] opacity-65 pointer-events-none"
+      className={`absolute inset-y-0 w-[1px] pointer-events-none ${eco ? '' : 'opacity-65'}`}
     />
-    {/* Marca +3 VU */}
-    <div
-      style={{
-        left: `${(PLUS_3VU_FRAC * 100).toFixed(1)}%`,
-        backgroundColor: 'var(--case-vu-red)',
-      }}
-      className="absolute inset-y-0 w-[1px] opacity-40 pointer-events-none"
-    />
+    {!eco && (
+      <div
+        style={{
+          left: `${(PLUS_3VU_FRAC * 100).toFixed(1)}%`,
+          backgroundColor: 'var(--case-vu-red)',
+        }}
+        className="absolute inset-y-0 w-[1px] opacity-40 pointer-events-none"
+      />
+    )}
   </>
 ));
 
@@ -164,6 +170,7 @@ const StageBarRow: React.FC<StageBarRowProps> = React.memo(({
   selected,
   onSelect,
 }) => {
+  const lowPowerMode = useLowPowerVisualMode();
   const instFrac = vuLinearToBarFraction(meter.instant);
   const vuFrac = vuLinearToBarFraction(meter.vu);
   const peakFrac = vuLinearToBarFraction(meter.peak);
@@ -179,9 +186,17 @@ const StageBarRow: React.FC<StageBarRowProps> = React.memo(({
       aria-label={`${fullLabel}: ${formatMeterDb(vuDb)} VU, pico ${formatMeterDb(peakDbfs)} dBFS${meter.clip ? ', clipping' : ''}`}
       style={{
         borderColor: selected ? 'var(--case-accent)' : 'var(--case-border-muted)',
-        backgroundColor: selected ? 'rgba(224, 122, 31, 0.14)' : 'rgba(0, 0, 0, 0.22)',
+        backgroundColor: lowPowerMode
+          ? selected
+            ? '#1f1a14'
+            : '#0f1217'
+          : selected
+            ? 'rgba(224, 122, 31, 0.14)'
+            : 'rgba(0, 0, 0, 0.22)',
       }}
-      className="w-full flex items-center gap-1 px-1 py-[1.5px] rounded-[2px] border text-left cursor-pointer"
+      className={`w-full flex items-center gap-1 px-1 py-[1.5px] border text-left cursor-pointer ${
+        lowPowerMode ? '' : 'rounded-[2px]'
+      }`}
     >
       <span
         style={{
@@ -192,27 +207,38 @@ const StageBarRow: React.FC<StageBarRowProps> = React.memo(({
         {shortLabel}
       </span>
 
-      {/* Mini escala analógica retroiluminada: relleno = Instantáneo, cursor negro = VU (~300ms), pip rojo = Peak */}
+      {/* Mini escala: en ECO es barra plana técnica; en normal es cristal analógico */}
       <div
-        className="relative flex-1 h-[7px] rounded-[1.5px] vu-glass overflow-hidden"
+        style={
+          lowPowerMode
+            ? { backgroundColor: '#161b22', borderColor: '#30363d' }
+            : undefined
+        }
+        className={`relative flex-1 h-[7px] overflow-hidden ${
+          lowPowerMode ? 'border' : 'rounded-[1.5px] vu-glass'
+        }`}
       >
-        <StageBarStaticScale />
-        {/* Nivel instantáneo (barra rápida por scaleX sin invalidar layout) */}
+        <StageBarStaticScale eco={lowPowerMode} />
         <div
           style={{
             transform: `scaleX(${instFrac.toFixed(4)})`,
             transformOrigin: 'left center',
             backgroundColor:
               meter.clip || meter.instant > 1.4125
-                ? 'var(--case-vu-red)'
+                ? lowPowerMode
+                  ? '#ef4444'
+                  : 'var(--case-vu-red)'
                 : meter.instant > 1.0
-                ? 'var(--case-accent)'
+                ? lowPowerMode
+                  ? '#eab308'
+                  : 'var(--case-accent)'
+                : lowPowerMode
+                ? '#22c55e'
                 : 'rgba(30, 25, 18, 0.42)',
           }}
           className="absolute inset-0 pointer-events-none"
         />
-        {/* Nivel promedio VU ~300 ms (aguja vertical por translate3d) */}
-        {vuFrac > 0.004 && (
+        {!lowPowerMode && vuFrac > 0.004 && (
           <div
             style={{
               transform: `translate3d(${(vuFrac * 100).toFixed(2)}%, 0, 0)`,
@@ -225,7 +251,6 @@ const StageBarRow: React.FC<StageBarRowProps> = React.memo(({
             />
           </div>
         )}
-        {/* Pico máximo (pip rojo retenido por translate3d) */}
         {peakFrac > 0.004 && (
           <div
             style={{
@@ -234,7 +259,7 @@ const StageBarRow: React.FC<StageBarRowProps> = React.memo(({
             className="absolute inset-0 pointer-events-none"
           >
             <div
-              style={{ backgroundColor: 'var(--case-vu-red)' }}
+              style={{ backgroundColor: lowPowerMode ? '#ef4444' : 'var(--case-vu-red)' }}
               className="absolute inset-y-0 left-0 -translate-x-[1px] w-[1.5px]"
             />
           </div>

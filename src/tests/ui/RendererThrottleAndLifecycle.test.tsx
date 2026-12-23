@@ -30,6 +30,7 @@ import {
 } from '../../ui/meters/ChannelInputLedMeter';
 import { MasterOutputLedMeter } from '../../ui/meters/MasterOutputLedMeter';
 import { MeterBridge244 } from '../../ui/meters/MeterBridge244';
+import { VuMeter } from '../../ui/meters/VuMeter';
 import { TapeTimelinePanel } from '../../ui/transport/TapeTimelinePanel';
 
 afterEach(() => {
@@ -797,5 +798,70 @@ describe('Renderer visual throttling, Eco mode & lifecycle', () => {
     });
     expect(Number(slider.getAttribute('aria-valuenow'))).toBeCloseTo(0.09, 2);
     unmountTimeline();
+  });
+
+  it('renders stark simplified static visuals in ECO ON and restores full analog SVG visuals in ECO OFF', () => {
+    const engine = new AudioEngine();
+    engine.selectMachine('teac-144');
+    const snap = engine.getSnapshot();
+    const base = engine.getLiveTelemetry();
+    const noop = () => {};
+
+    // 1. ECO ON -> static simplified cassette (no SVG), flat bar VU (no SVG), opaque LED off segments
+    setLowPowerVisualMode(true);
+    const { container: vuContainer, unmount: unmountVu } = render(
+      <VuMeter label="CH 1" level={0.5} peak={false} stageTag="PB" />
+    );
+    expect(screen.getByTestId('vu-meter-eco')).toBeTruthy();
+    expect(screen.getByTestId('vu-meter-eco-bar')).toBeTruthy();
+    expect(vuContainer.querySelector('svg')).toBeNull();
+
+    // Turning ECO OFF restores full analog SVG VU dial with rotating needle
+    act(() => {
+      setLowPowerVisualMode(false);
+    });
+    expect(screen.queryByTestId('vu-meter-eco')).toBeNull();
+    const svgNeedle = vuContainer.querySelector('svg g[transform^="rotate("]');
+    expect(svgNeedle).not.toBeNull();
+    unmountVu();
+
+    // 2. CassetteBay244: ECO ON renders static schematic (no SVG); ECO OFF restores full SVG cassette
+    setLowPowerVisualMode(true);
+    const { container: bayContainer, unmount: unmountBay } = render(
+      <CassetteBay244
+        cassette={snap.cassette}
+        transport={{ ...snap.session.transport, state: 'STOP' }}
+        reelGeometry={base.reelGeometry}
+        tracks={snap.session.tracks}
+        hardwareConfig={TEAC_144_HARDWARE_CONFIG}
+        onResetCounter={noop}
+        onZeroReturn={noop}
+        onChangePitch={noop}
+        onChangeFormulation={noop}
+        onSeekMeters={noop}
+      />
+    );
+    expect(screen.getByTestId('cassette-eco-static')).toBeTruthy();
+    expect(bayContainer.querySelector('svg[aria-label^="Cassette"]')).toBeNull();
+
+    act(() => {
+      setLowPowerVisualMode(false);
+    });
+    expect(screen.queryByTestId('cassette-eco-static')).toBeNull();
+    expect(bayContainer.querySelector('svg[aria-label^="Cassette"]')).not.toBeNull();
+    unmountBay();
+
+    // 3. LED meter: opaque flat off color in ECO ON (no translucent rgba)
+    setLowPowerVisualMode(true);
+    const { container: ledContainer, unmount: unmountLed } = render(
+      <ChannelInputLedMeter
+        channelNumber={1}
+        initialMeter={createIdleStageMeterTelemetry()}
+      />
+    );
+    const firstLed = ledContainer.querySelector('[data-led-id="sig"]') as HTMLElement;
+    expect(firstLed.style.opacity).toBe('1');
+    expect(firstLed.style.backgroundColor).not.toContain('rgba(');
+    unmountLed();
   });
 });

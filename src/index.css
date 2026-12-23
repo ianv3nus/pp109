@@ -1558,8 +1558,93 @@
 }
 
 /* ============================================================================
- * MODO VISUAL ECO (BAJO CONSUMO) — Reserva máxima de CPU/GPU para audio
+ * MODO VISUAL ECO (BAJO CONSUMO) — Interfaz técnica simplificada y plana
+ * Reserva máxima de CPU/GPU para audio; al desactivar ECO se recupera el
+ * aspecto analógico completo original.
  * ============================================================================ */
+[data-ui-eco='true'] {
+  --case-bg: #0b0d10 !important;
+  --case-shell: #101318 !important;
+  --case-header-bg: #0d1014 !important;
+  --case-cheek-244: #15181e !important;
+  --case-cheek-144: #15181e !important;
+  --case-cheek-246: #15181e !important;
+  --case-cheek-250: #15181e !important;
+  --case-cheek-x15: #15181e !important;
+  --case-cheek-cutec: #15181e !important;
+  --case-cheek-yamaha: #15181e !important;
+  --case-cheek-clarion: #15181e !important;
+  --case-bridge: #111419 !important;
+  --case-faceplate: #12151b !important;
+  --case-faceplate-alt: #101318 !important;
+  --case-faceplate-header: #0d1014 !important;
+  --case-panel: #141820 !important;
+  --case-panel-2: #0f1217 !important;
+  --case-timeline-neutral: #141820 !important;
+  --case-well: #090b0e !important;
+  --case-border: #3a414c !important;
+  --case-border-muted: #262c35 !important;
+  --case-ink: #e5e7eb !important;
+  --case-ink-muted: #9ca3af !important;
+  --case-well-ink: #f3f4f6 !important;
+  --case-well-muted: #9ca3af !important;
+  --case-face-ink: #e5e7eb !important;
+  --case-face-ink-muted: #9ca3af !important;
+  --case-face-divider: #262c35 !important;
+  --case-face-tint: transparent !important;
+  --case-face-tint-soft: transparent !important;
+  --case-face-tint-strong: #171b22 !important;
+  --case-vu-frame: #090b0e !important;
+  --case-vu-bg: #11151b !important;
+  --case-vu-ink: #e5e7eb !important;
+  --case-vu-red: #ef4444 !important;
+  --case-cassette-shell: #101318 !important;
+  --case-cassette-label: #1c222b !important;
+  --case-btn-bg: #1c222b !important;
+  --case-btn-hover: #252d39 !important;
+  --case-btn-border: #3f4855 !important;
+  --case-btn-ink: #e5e7eb !important;
+  --case-select-bg: #171c24 !important;
+  --case-select-hover: #1f2631 !important;
+  --case-select-border: #3f4855 !important;
+  --case-select-ink: #e5e7eb !important;
+}
+
+[data-ui-eco='true'] .chassis-teac-144,
+[data-ui-eco='true'] .chassis-tascam-244,
+[data-ui-eco='true'] .chassis-tascam-246,
+[data-ui-eco='true'] .chassis-fostex-250,
+[data-ui-eco='true'] .chassis-fostex-x15,
+[data-ui-eco='true'] .chassis-yamaha-mt44,
+[data-ui-eco='true'] .chassis-cutec-mr402,
+[data-ui-eco='true'] .chassis-clarion-5500 {
+  --case-bg: #0b0d10;
+  --case-shell: #101318;
+  --case-header-bg: #0d1014;
+  --case-cheek-144: #15181e;
+  --case-cheek-244: #15181e;
+  --case-bridge: #111419;
+  --case-faceplate: #12151b;
+  --case-faceplate-alt: #101318;
+  --case-faceplate-header: #0d1014;
+  --case-panel: #141820;
+  --case-panel-2: #0f1217;
+  --case-timeline-neutral: #141820;
+  --case-well: #090b0e;
+  --case-border: #3a414c;
+  --case-border-muted: #262c35;
+  --case-vu-frame: #090b0e;
+  --case-vu-bg: #11151b;
+  --case-vu-ink: #e5e7eb;
+  --case-vu-red: #ef4444;
+  --case-cassette-shell: #101318;
+  --case-cassette-label: #1c222b;
+  --case-btn-bg: #1c222b;
+  --case-btn-hover: #252d39;
+  --case-btn-border: #3f4855;
+  --case-btn-ink: #e5e7eb;
+}
+
 [data-ui-eco='true'] *,
 [data-ui-eco='true'] *::before,
 [data-ui-eco='true'] *::after {
@@ -1569,5 +1654,15 @@
   text-shadow: none !important;
   filter: none !important;
   backdrop-filter: none !important;
+  background-image: none !important;
+  border-radius: 0 !important;
 }
 
+[data-ui-eco='true'] .vu-glass {
+  background-color: #0d1015 !important;
+  border: 1px solid #3a414c !important;
+}
+
+[data-ui-eco='true'] .machine-cheek {
+  background-color: #14171d !important;
+}

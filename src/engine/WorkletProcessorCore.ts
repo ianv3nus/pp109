@@ -61,6 +61,16 @@ import {
   PerformanceProfileId,
   resolvePerformanceProfile,
 } from './PerformanceProfile';
+import {
+  dspForensicFlags,
+  FORENSIC_EVENT_KIND_CODE,
+  ForensicEventRing,
+  ForensicTimingRing,
+  ForensicWorkletSnapshot,
+  measurePerformanceNowCostNs,
+  resetDspForensicCounters,
+  snapshotDspForensicCounters,
+} from './ForensicInstrumentation';
 
 export interface WorkletTapeChunk {
   trackIndex: number;
@@ -338,6 +348,9 @@ export type WorkletInboundMessage =
   | { type: 'setPerformanceProfile'; profile: PerformanceProfileId }
   | { type: 'setPerformanceInstrumentation'; enabled: boolean }
   | { type: 'resetPerformanceStats' }
+  | { type: 'setForensicInstrumentation'; enabled: boolean }
+  | { type: 'resetForensicStats' }
+  | { type: 'requestForensicSnapshot'; requestId?: string }
   | { type: 'injectTestError'; message?: string }
   | { type: 'dispose' };
 
@@ -387,6 +400,11 @@ export type WorkletOutboundMessage =
       message: string;
       errorCount: number;
       recovered: boolean;
+    }
+  | {
+      type: 'forensicSnapshot';
+      requestId?: string;
+      snapshot: ForensicWorkletSnapshot;
     };
 
 interface UnackedSyncEntry {
@@ -447,6 +465,27 @@ export class WorkletProcessorCore {
   private performanceProfile: PerformanceProfileId = DEFAULT_PERFORMANCE_PROFILE;
   private readonly perfTracker: PerformanceInstrumentationTracker;
   private readonly perfStatsScratch: DspPerformanceStats;
+  private forensicEnabled = false;
+  private forensicStartMs = 0;
+  private forensicLastBlockSize = 128;
+  private readonly forensicWorkletRing = new ForensicTimingRing(16384);
+  private readonly forensicKernelRing = new ForensicTimingRing(16384);
+  private readonly forensicResampleRing = new ForensicTimingRing(16384);
+  private readonly forensicFlushRing = new ForensicTimingRing(1024);
+  private forensicEventRing = new ForensicEventRing(4096);
+  private forensicSharedEventRing = false;
+  private forensicTapeSyncCount = 0;
+  private forensicTapeSyncChunks = 0;
+  private forensicTapeSyncBytes = 0;
+  private forensicTimerCalls = 0;
+  private forensicTimerCostNs = 0;
+  private forensicMaxOverheadUs = 0;
+  private readonly forensicNowMs: () => number =
+    typeof globalThis !== 'undefined' &&
+    globalThis.performance &&
+    typeof globalThis.performance.now === 'function'
+      ? () => globalThis.performance.now()
+      : () => Date.now();
   private simulatedErrorMessage: string | null = null;
 
   // Resamplers & SRC buffers (null when deviceSampleRate === projectSampleRate)
@@ -1222,12 +1261,123 @@ export class WorkletProcessorCore {
     }
   }
 
+  public setForensicEnabled(enabled: boolean): void {
+    const next = Boolean(enabled);
+    if (next && !this.forensicEnabled) {
+      this.resetForensicStats();
+      this.forensicTimerCostNs = measurePerformanceNowCostNs(1000);
+      this.forensicStartMs = this.forensicNowMs();
+    }
+    this.forensicEnabled = next;
+    dspForensicFlags.enabled = next;
+  }
+
+  public isForensicEnabled(): boolean {
+    return this.forensicEnabled;
+  }
+
+  public setSharedForensicEventRing(ring: ForensicEventRing | null): void {
+    if (ring) {
+      this.forensicEventRing = ring;
+      this.forensicSharedEventRing = true;
+    } else {
+      this.forensicEventRing = new ForensicEventRing(4096);
+      this.forensicSharedEventRing = false;
+    }
+  }
+
+  public resetForensicStats(): void {
+    this.forensicStartMs = this.forensicNowMs();
+    this.forensicWorkletRing.reset();
+    this.forensicKernelRing.reset();
+    this.forensicResampleRing.reset();
+    this.forensicFlushRing.reset();
+    if (!this.forensicSharedEventRing) {
+      this.forensicEventRing.reset(this.forensicStartMs);
+    }
+    this.forensicTapeSyncCount = 0;
+    this.forensicTapeSyncChunks = 0;
+    this.forensicTapeSyncBytes = 0;
+    this.forensicTimerCalls = 0;
+    this.forensicMaxOverheadUs = 0;
+    resetDspForensicCounters();
+  }
+
+  public getForensicSnapshot(): ForensicWorkletSnapshot {
+    const now = this.forensicNowMs();
+    const blockFrames = this.forensicLastBlockSize > 0 ? this.forensicLastBlockSize : 128;
+    const budgetUs = this.deviceSampleRate > 0 ? (blockFrames * 1e6) / this.deviceSampleRate : 2666.667;
+    const workletProcess = this.forensicWorkletRing.computeStats();
+    const totalTrackedOverheadUs = (this.forensicTimerCalls * this.forensicTimerCostNs) / 1000;
+    const avgOverheadPerBlockUs =
+      workletProcess.count > 0 ? totalTrackedOverheadUs / workletProcess.count : 0;
+    return {
+      enabled: this.forensicEnabled,
+      sampleRateHz: this.deviceSampleRate,
+      projectSampleRateHz: this.projectSampleRate,
+      blockFrames,
+      budgetUs,
+      elapsedMs: this.forensicStartMs > 0 ? Math.max(0, now - this.forensicStartMs) : 0,
+      workletProcess,
+      kernelProcess: this.forensicKernelRing.computeStats(),
+      resample: this.forensicResampleRing.computeStats(),
+      flushDirtyChunks: this.forensicFlushRing.computeStats(),
+      dspCounters: snapshotDspForensicCounters(),
+      tapeSyncCount: this.forensicTapeSyncCount,
+      tapeSyncChunks: this.forensicTapeSyncChunks,
+      tapeSyncBytes: this.forensicTapeSyncBytes,
+      overhead: {
+        timerCallsCount: this.forensicTimerCalls,
+        measuredTimerCostNsPerCall: this.forensicTimerCostNs,
+        totalTrackedOverheadUs,
+        avgOverheadPerBlockUs,
+        maxOverheadPerBlockUs: this.forensicMaxOverheadUs,
+      },
+      timelineEvents: this.forensicSharedEventRing
+        ? undefined
+        : this.forensicEventRing.drainChronological(),
+      droppedTimelineEvents: this.forensicSharedEventRing
+        ? undefined
+        : this.forensicEventRing.getDroppedCount(),
+    };
+  }
+
+  private recordForensicTapeSyncBatch(chunks: ReadonlyArray<WorkletTapeChunk>, flushT0Ms: number): void {
+    if (!this.forensicEnabled) return;
+    const nowMs = this.forensicNowMs();
+    const elapsedUs = (nowMs - flushT0Ms) * 1000;
+    this.forensicFlushRing.recordUs(elapsedUs, 0);
+    this.forensicTapeSyncCount += 1;
+    this.forensicTapeSyncChunks += chunks.length;
+    let bytes = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      bytes += chunks[i].data.byteLength;
+    }
+    this.forensicTapeSyncBytes += bytes;
+    this.forensicTimerCalls += 2;
+    this.forensicEventRing.record(
+      FORENSIC_EVENT_KIND_CODE.flush_dirty,
+      flushT0Ms,
+      elapsedUs,
+      chunks.length,
+      bytes
+    );
+    this.forensicEventRing.record(
+      FORENSIC_EVENT_KIND_CODE.tape_sync,
+      nowMs,
+      elapsedUs,
+      chunks.length,
+      bytes
+    );
+  }
+
   private flushDirtyChunks(
     requestId?: string,
     forceFull = false,
     deck: 'primary' | 'secondary' = 'primary',
     retryUnacked = false
   ): void {
+    const fFlushT0 = this.forensicEnabled ? this.forensicNowMs() : 0;
     const isSecondary = deck === 'secondary';
     const sourceTape = isSecondary ? this.secondaryTape : this.tape;
     const epoch = isSecondary ? this.secondaryTapeEpoch : this.primaryTapeEpoch;
@@ -1286,6 +1436,7 @@ export class WorkletProcessorCore {
           });
         }
       }
+      this.recordForensicTapeSyncBatch(binaryChunks, fFlushT0);
       this.postOutbound({
         type: 'tapeSync',
         requestId,
@@ -1386,6 +1537,7 @@ export class WorkletProcessorCore {
     }
 
     const binaryChunks = this.extractDirtyBinaryChunksFrom(sourceTape, rangesToSend, deck);
+    this.recordForensicTapeSyncBatch(binaryChunks, fFlushT0);
     this.postOutbound({
       type: 'tapeSync',
       requestId,
@@ -1512,6 +1664,22 @@ export class WorkletProcessorCore {
           this.inputSrcConversionCalls = 0;
           this.outputSrcConversionCalls = 0;
           this.sentIdleZeroTelemetry = false;
+          return;
+
+        case 'setForensicInstrumentation':
+          this.setForensicEnabled(Boolean(m.enabled));
+          return;
+
+        case 'resetForensicStats':
+          this.resetForensicStats();
+          return;
+
+        case 'requestForensicSnapshot':
+          this.postOutbound({
+            type: 'forensicSnapshot',
+            requestId: m.requestId,
+            snapshot: this.getForensicSnapshot(),
+          });
           return;
 
         case 'initState': {
@@ -2316,6 +2484,13 @@ export class WorkletProcessorCore {
 
     const perfEnabled = this.perfTracker.isEnabled();
     const perfStartMs = perfEnabled ? this.perfTracker.now() : 0;
+    const fEnabled = this.forensicEnabled;
+    const fStartMs = fEnabled ? this.forensicNowMs() : 0;
+    const fBudgetUs = fEnabled && this.deviceSampleRate > 0 ? (blockSize * 1e6) / this.deviceSampleRate : 0;
+    if (fEnabled) {
+      this.forensicLastBlockSize = blockSize;
+      this.forensicTimerCalls += 1;
+    }
 
     try {
       if (this.simulatedErrorMessage) {
@@ -2348,7 +2523,15 @@ export class WorkletProcessorCore {
           this.identityOutputsTuple[0] = outL;
           this.identityOutputsTuple[1] = outR;
           this.identityBlockCtx.blockSize = blockSize;
-          this.kernel.processBlock(this.identityBlockCtx);
+          if (fEnabled) {
+            const fKT0 = this.forensicNowMs();
+            this.kernel.processBlock(this.identityBlockCtx);
+            const fKUs = (this.forensicNowMs() - fKT0) * 1000;
+            this.forensicKernelRing.recordUs(fKUs, fBudgetUs);
+            this.forensicTimerCalls += 2;
+          } else {
+            this.kernel.processBlock(this.identityBlockCtx);
+          }
           capturedKernelFrames = blockSize;
 
           if (
@@ -2399,6 +2582,8 @@ export class WorkletProcessorCore {
 
           this.ensureScratchCapacity(Math.max(blockSize, neededInternal + 4));
 
+          let fResampUs = 0;
+          const fResampInT0 = fEnabled ? this.forensicNowMs() : 0;
           for (let ch = 0; ch < chCount; ch++) {
             const rawSrc = inBus[ch];
             const src =
@@ -2443,10 +2628,21 @@ export class WorkletProcessorCore {
             inRingReadIdx[ch] = readIdx;
             inRingCount[ch] = qCount - pullCount;
           }
+          if (fEnabled) {
+            fResampUs += (this.forensicNowMs() - fResampInT0) * 1000;
+            this.forensicTimerCalls += 2;
+          }
 
           if (neededInternal > 0) {
             resampBlockCtx.blockSize = neededInternal;
-            this.kernel.processBlock(resampBlockCtx);
+            if (fEnabled) {
+              const fKT0 = this.forensicNowMs();
+              this.kernel.processBlock(resampBlockCtx);
+              this.forensicKernelRing.recordUs((this.forensicNowMs() - fKT0) * 1000, fBudgetUs);
+              this.forensicTimerCalls += 2;
+            } else {
+              this.kernel.processBlock(resampBlockCtx);
+            }
             capturedKernelFrames = neededInternal;
             if (
               !this.kernel.isFostex250Machine() &&
@@ -2465,8 +2661,14 @@ export class WorkletProcessorCore {
             }
           }
 
+          const fResampOutT0 = fEnabled ? this.forensicNowMs() : 0;
           outResamplerL.processBlock(kernelOutL, neededInternal, outL, blockSize);
           outResamplerR.processBlock(kernelOutR, neededInternal, outR, blockSize);
+          if (fEnabled) {
+            fResampUs += (this.forensicNowMs() - fResampOutT0) * 1000;
+            this.forensicResampleRing.recordUs(fResampUs, fBudgetUs);
+            this.forensicTimerCalls += 2;
+          }
           this.outputSrcConversionCalls += 2;
 
           if (
@@ -2534,6 +2736,35 @@ export class WorkletProcessorCore {
       }
 
       this.totalDeviceSamplesProcessed += blockSize;
+      if (fEnabled) {
+        const fEndMs = this.forensicNowMs();
+        const fElapsedUs = (fEndMs - fStartMs) * 1000;
+        this.forensicWorkletRing.recordUs(fElapsedUs, fBudgetUs);
+        if (!this.forensicSharedEventRing) {
+          if (fElapsedUs > fBudgetUs) {
+            this.forensicEventRing.record(
+              FORENSIC_EVENT_KIND_CODE.worker_deadline_miss,
+              fStartMs,
+              fElapsedUs,
+              blockSize,
+              fBudgetUs
+            );
+          } else if (fElapsedUs > fBudgetUs * 0.5 || fElapsedUs >= 1000) {
+            this.forensicEventRing.record(
+              FORENSIC_EVENT_KIND_CODE.dsp_slow,
+              fStartMs,
+              fElapsedUs,
+              blockSize,
+              fBudgetUs
+            );
+          }
+        }
+        this.forensicTimerCalls += 1;
+        const estOverheadUs = (this.forensicTimerCostNs * 4) / 1000;
+        if (estOverheadUs > this.forensicMaxOverheadUs) {
+          this.forensicMaxOverheadUs = estOverheadUs;
+        }
+      }
       if (perfEnabled) {
         const perfElapsedMs = this.perfTracker.now() - perfStartMs;
         const re = this.kernel.routingEngine;

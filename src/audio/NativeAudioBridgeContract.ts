@@ -233,4 +233,13 @@ export interface CaseNativeAudioBridgeGlobal {
   }>;
   openDiagnosticLogFolder?(): Promise<{ ok: boolean; path: string; error: string | null }>;
   openDiagnosticLogFile?(): Promise<{ ok: boolean; path: string; error: string | null }>;
+  setForensicEnabled?(enabled: boolean): Promise<{ ok: boolean; enabled: boolean }>;
+  resetForensicStats?(): Promise<{ ok: boolean }>;
+  getForensicSnapshot?(): Promise<Record<string, unknown>>;
+  exportForensicReport?(payload: {
+    report: unknown;
+    csv: string;
+    markdown: string;
+    filePrefix?: string;
+  }): Promise<{ ok: boolean; dir: string; files: string[]; error: string | null }>;
 }

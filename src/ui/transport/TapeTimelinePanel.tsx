@@ -15,7 +15,11 @@ import {
 import type { EngineLiveTelemetry } from '../../engine/AudioEngine';
 import type { LoopRangeState, TransportSnapshot } from '../../session/Session';
 import type { TrackState } from '../../session/Track';
-import { getUiTimelineIntervalMs, nowMs } from '../../app/useUiLiveTelemetry';
+import {
+  getUiTimelineIntervalMs,
+  nowMs,
+  useLowPowerVisualMode,
+} from '../../app/useUiLiveTelemetry';
 
 export interface TapeTimelinePanelProps {
   cassette?: CassetteState | null;
@@ -77,22 +81,25 @@ function formatHeadLabel(headEngagement: number): 'ACOPLADO' | 'PAUSA' | 'RETIRA
   return headEngagement > 0.9 ? 'ACOPLADO' : headEngagement > 0.3 ? 'PAUSA' : 'RETIRADO';
 }
 
-const TimelineStaticGridLines = React.memo(() => (
-  <>
-    <div
-      style={{ backgroundColor: 'var(--case-border-muted)' }}
-      className="pointer-events-none absolute inset-y-0 left-1/4 w-px opacity-50"
-    />
-    <div
-      style={{ backgroundColor: 'var(--case-border-muted)' }}
-      className="pointer-events-none absolute inset-y-0 left-1/2 w-px opacity-50"
-    />
-    <div
-      style={{ backgroundColor: 'var(--case-border-muted)' }}
-      className="pointer-events-none absolute inset-y-0 left-3/4 w-px opacity-50"
-    />
-  </>
-));
+const TimelineStaticGridLines = React.memo<{ eco?: boolean }>(({ eco = false }) => {
+  if (eco) return null;
+  return (
+    <>
+      <div
+        style={{ backgroundColor: 'var(--case-border-muted)' }}
+        className="pointer-events-none absolute inset-y-0 left-1/4 w-px opacity-50"
+      />
+      <div
+        style={{ backgroundColor: 'var(--case-border-muted)' }}
+        className="pointer-events-none absolute inset-y-0 left-1/2 w-px opacity-50"
+      />
+      <div
+        style={{ backgroundColor: 'var(--case-border-muted)' }}
+        className="pointer-events-none absolute inset-y-0 left-3/4 w-px opacity-50"
+      />
+    </>
+  );
+});
 
 interface TimelineTrackLanesProps {
   resolvedTracks: readonly Pick<TrackState, 'id' | 'recordings'>[];
@@ -611,6 +618,7 @@ export const TapeTimelinePanel: React.FC<TapeTimelinePanelProps> = React.memo(
     );
 
     const totalTapeMeters = Math.max(1, cassette?.totalLengthMeters ?? 85.725);
+    const lowPowerMode = useLowPowerVisualMode();
     const cassetteCode = cassette?.lengthCode ?? 'C-60';
     const safeSpeedMps = Math.max(0.001, nominalSpeedMetersPerSec);
 
@@ -1132,7 +1140,7 @@ export const TapeTimelinePanel: React.FC<TapeTimelinePanelProps> = React.memo(
           }}
           className="relative flex flex-col gap-[1px] p-[1px] rounded-[3px] border-[1.5px] cursor-ew-resize select-none touch-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--case-accent)]"
         >
-          <TimelineStaticGridLines />
+          <TimelineStaticGridLines eco={lowPowerMode} />
 
           {hasValidLoopRange && loopInPct !== null && loopOutPct !== null && (
             <div
@@ -1141,13 +1149,17 @@ export const TapeTimelinePanel: React.FC<TapeTimelinePanelProps> = React.memo(
               style={{
                 left: `${loopInPct}%`,
                 width: `${Math.max(0.4, loopOutPct - loopInPct)}%`,
-                backgroundColor: loop.enabled
-                  ? 'rgba(74, 222, 128, 0.22)'
-                  : 'rgba(245, 158, 11, 0.14)',
+                backgroundColor: lowPowerMode
+                  ? loop.enabled
+                    ? '#10291a'
+                    : '#241b0f'
+                  : loop.enabled
+                    ? 'rgba(74, 222, 128, 0.22)'
+                    : 'rgba(245, 158, 11, 0.14)',
                 borderColor: loop.enabled ? 'var(--case-ok)' : 'var(--case-accent)',
               }}
               className={`pointer-events-none absolute inset-y-0 border-x z-[12] ${
-                loop.enabled ? 'border-solid' : 'border-dashed opacity-75'
+                loop.enabled || lowPowerMode ? 'border-solid' : 'border-dashed opacity-75'
               }`}
             />
           )}

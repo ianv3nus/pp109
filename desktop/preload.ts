@@ -231,6 +231,27 @@ const nativeAudioBridge = Object.freeze({
       path: string;
       error: string | null;
     }>,
+  setForensicEnabled: (enabled: boolean): Promise<{ ok: boolean; enabled: boolean }> =>
+    ipcRenderer.invoke('teac144:forensic:set-enabled', Boolean(enabled)) as Promise<{
+      ok: boolean;
+      enabled: boolean;
+    }>,
+  resetForensicStats: (): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('teac144:forensic:reset') as Promise<{ ok: boolean }>,
+  getForensicSnapshot: (): Promise<Record<string, unknown>> =>
+    ipcRenderer.invoke('teac144:forensic:snapshot') as Promise<Record<string, unknown>>,
+  exportForensicReport: (payload: {
+    report: unknown;
+    csv: string;
+    markdown: string;
+    filePrefix?: string;
+  }): Promise<{ ok: boolean; dir: string; files: string[]; error: string | null }> =>
+    ipcRenderer.invoke('teac144:forensic:export', payload) as Promise<{
+      ok: boolean;
+      dir: string;
+      files: string[];
+      error: string | null;
+    }>,
 });
 
 contextBridge.exposeInMainWorld('teac144Desktop', desktopBridge);

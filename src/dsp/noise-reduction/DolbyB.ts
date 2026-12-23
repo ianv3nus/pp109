@@ -1,5 +1,6 @@
 import { CalibratedParam, param } from '../../machines/Machine';
 import { NOMINAL_0VU_INTERNAL } from '../preamps/ChannelPreampFactory';
+import { dspForensicCounters, dspForensicFlags } from '../../engine/ForensicInstrumentation';
 
 export interface DolbyBConfig {
   readonly fixedHighPassHz: CalibratedParam<number>;
@@ -178,10 +179,14 @@ export class DolbyBEncoder {
   }
 
   public processSample(input: number): number {
+    const fOn = dspForensicFlags.enabled;
+    if (fOn) dspForensicCounters.dolbyBProcessSampleCalls += 1;
     if (input === 0 && this.env === 0 && this.zf === 0 && this.zs === 0 && this.zDet === 0) {
+      if (fOn) dspForensicCounters.dolbyBSilenceFastPathZeroHits += 1;
       this.lastSlidingHz = this.minSlidingHz;
       return 0;
     }
+    if (fOn && this.env > 0) dspForensicCounters.dolbyBEnvelopeCalcs += 1;
     const fSlide = computeSlidingCutoffHz(
       this.env,
       this.sampleRate,
@@ -196,6 +201,7 @@ export class DolbyBEncoder {
     } else {
       const tol = Math.max(0.5, this.cachedSlideHz * 0.001);
       if (this.cachedSlideHz < 0 || Math.abs(fSlide - this.cachedSlideHz) > tol) {
+        if (fOn) dspForensicCounters.dolbyBCoeffUpdates += 1;
         const ks = Math.tan((TWO_PI_INV_SAMPLE_BASE * fSlide) / this.sampleRate);
         this.cachedBs0 = 1 / (1 + ks);
         this.cachedPs = (1 - ks) / (1 + ks);
@@ -249,10 +255,13 @@ export class DolbyBEncoder {
     let bs0 = this.cachedBs0;
     let ps = this.cachedPs;
 
+    const fOn = dspForensicFlags.enabled;
+    if (fOn) dspForensicCounters.dolbyBProcessBlockSamples += count;
     for (let i = 0; i < count; i++) {
       if (env <= 0) {
         fSlide = minSlidingHz;
       } else {
+        if (fOn) dspForensicCounters.dolbyBEnvelopeCalcs += 1;
         const ratio = env * invRefThreshold;
         const powRatio = ratio * Math.sqrt(Math.sqrt(ratio));
         fSlide = minSlidingHz + (maxF - minSlidingHz) * (powRatio / (1 + powRatio));
@@ -261,6 +270,7 @@ export class DolbyBEncoder {
       if (cachedSlideHz < 0 || env > 0) {
         const tol = 1.2 > cachedSlideHz * 0.0035 ? 1.2 : cachedSlideHz * 0.0035;
         if (cachedSlideHz < 0 || Math.abs(fSlide - cachedSlideHz) > tol) {
+          if (fOn) dspForensicCounters.dolbyBCoeffUpdates += 1;
           const ks = Math.tan(piOverSr * fSlide);
           bs0 = 1 / (1 + ks);
           ps = (1 - ks) / (1 + ks);
@@ -361,10 +371,14 @@ export class DolbyBDecoder {
   }
 
   public processSample(tapeSample: number): number {
+    const fOn = dspForensicFlags.enabled;
+    if (fOn) dspForensicCounters.dolbyBProcessSampleCalls += 1;
     if (tapeSample === 0 && this.env === 0 && this.zf === 0 && this.zs === 0 && this.zDet === 0) {
+      if (fOn) dspForensicCounters.dolbyBSilenceFastPathZeroHits += 1;
       this.lastSlidingHz = this.minSlidingHz;
       return 0;
     }
+    if (fOn && this.env > 0) dspForensicCounters.dolbyBEnvelopeCalcs += 1;
     const fSlide = computeSlidingCutoffHz(
       this.env,
       this.sampleRate,
@@ -379,6 +393,7 @@ export class DolbyBDecoder {
     } else {
       const tol = Math.max(0.5, this.cachedSlideHz * 0.001);
       if (this.cachedSlideHz < 0 || Math.abs(fSlide - this.cachedSlideHz) > tol) {
+        if (fOn) dspForensicCounters.dolbyBCoeffUpdates += 1;
         const ks = Math.tan((TWO_PI_INV_SAMPLE_BASE * fSlide) / this.sampleRate);
         this.cachedBs0 = 1 / (1 + ks);
         this.cachedPs = (1 - ks) / (1 + ks);
@@ -436,19 +451,24 @@ export class DolbyBDecoder {
     const slideSpan = maxF - minSlidingHz;
     const quietEnvLimit = 5e-5 / invRefThreshold;
 
+    const fOn = dspForensicFlags.enabled;
+    if (fOn) dspForensicCounters.dolbyBProcessBlockSamples += count;
     for (let i = offset; i < end; i++) {
       const tapeSample = buffer[i];
       if (tapeSample === 0 && env === 0 && zf === 0 && zs === 0 && zDet === 0) {
+        if (fOn) dspForensicCounters.dolbyBSilenceFastPathZeroHits += 1;
         fSlide = minSlidingHz;
         continue;
       }
 
       if (env <= quietEnvLimit && cachedSlideHz === minSlidingHz) {
+        if (fOn) dspForensicCounters.dolbyBSilenceFastPathQuietHits += 1;
         fSlide = minSlidingHz;
       } else {
         if (env <= 0) {
           fSlide = minSlidingHz;
         } else {
+          if (fOn) dspForensicCounters.dolbyBEnvelopeCalcs += 1;
           const ratio = env * invRefThreshold;
           const powRatio = ratio * Math.sqrt(Math.sqrt(ratio));
           fSlide = minSlidingHz + slideSpan * (powRatio / (1 + powRatio));
@@ -457,6 +477,7 @@ export class DolbyBDecoder {
         if (cachedSlideHz < 0 || env > 0) {
           const tol = 0.5 > cachedSlideHz * 0.001 ? 0.5 : cachedSlideHz * 0.001;
           if (cachedSlideHz < 0 || Math.abs(fSlide - cachedSlideHz) > tol) {
+            if (fOn) dspForensicCounters.dolbyBCoeffUpdates += 1;
             const ks = Math.tan(piOverSr * fSlide);
             bs0 = 1 / (1 + ks);
             ps = (1 - ks) / (1 + ks);

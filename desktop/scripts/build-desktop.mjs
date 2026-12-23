@@ -19,6 +19,17 @@ execFileSync(process.execPath, [tscBin, '-p', path.join(desktopDir, 'tsconfig.js
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 
+let appCommit = 'unknown';
+try {
+  appCommit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+    cwd: rootDir,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim() || 'unknown';
+} catch {
+  appCommit = process.env.GIT_COMMIT || 'unknown';
+}
+
 await esbuild.build({
   entryPoints: [path.join(desktopDir, 'main.ts')],
   outfile: path.join(outDir, 'main.cjs'),
@@ -31,6 +42,7 @@ await esbuild.build({
   minify: false,
   define: {
     'process.env.NODE_ENV': JSON.stringify('production'),
+    __TEAC144_APP_COMMIT__: JSON.stringify(appCommit),
   },
 });
 
