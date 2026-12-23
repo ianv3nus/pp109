@@ -129,7 +129,7 @@ import {
   TapeActivityIncrementalCache,
   TrackSignalActivityTuple,
 } from '../cassette/TapeActivity';
-import { fillReelGeometry, metersToNominalSeconds, nominalSecondsToMeters, ReelGeometry } from '../cassette/TapePosition';
+import { fillReelGeometry, metersToNominalSeconds, metersToSampleIndex, nominalSecondsToMeters, ReelGeometry } from '../cassette/TapePosition';
 import { BiquadFilter } from '../dsp/filters/BiquadFilter';
 import { DbxTypeIIEncoder } from '../dsp/noise-reduction/DbxTypeII';
 import { DolbyBEncoder, FOSTEX_X15_DOLBY_B_CONFIG } from '../dsp/noise-reduction/DolbyB';
@@ -785,6 +785,7 @@ export class AudioEngine {
   ];
   private activeRecordGen = 1;
   private activeRecordNrMode: 'dolby-b' | 'off' | undefined = undefined;
+  private teac144PrintedRangesKey = '';
   private auxReturnGainState = 0;
   private auxLoopbackState = false;
   private phonesLevelState = 0;
@@ -3917,12 +3918,125 @@ export class AudioEngine {
     }
   }
 
+  private buildTeac144PrintedRanges(): Array<Array<{ start: number; end: number }>> {
+    const ranges: Array<Array<{ start: number; end: number }>> = [[], [], [], []];
+    if (this.hardwareConfig.identity.machineId !== 'teac-144') return ranges;
+    const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+    const speed = this.cassette.recordedSpeedMetersPerSec ??
+      this.hardwareConfig.cassette.defaultFormatSpec.nominalSpeedMetersPerSec;
+    for (let track = 0; track < 4; track++) {
+      const recordings = this.session.tracks[track]?.recordings ?? [];
+      for (const region of recordings) {
+        if (region.printVersion !== 1) continue;
+        const start = metersToSampleIndex(region.startPosition, sampleRate, speed);
+        const end = metersToSampleIndex(region.endPosition, sampleRate, speed);
+        if (end > start) ranges[track].push({ start, end });
+      }
+      ranges[track].sort((a, b) => a.start - b.start);
+    }
+    return ranges;
+  }
+
+  private syncTeac144PrintedRangesToTape(): {
+    changed: boolean;
+    ranges: Array<Array<{ start: number; end: number }>>;
+  } {
+    const ranges = this.buildTeac144PrintedRanges();
+    if (this.hardwareConfig.identity.machineId !== 'teac-144') {
+      const changed = this.teac144PrintedRangesKey !== '';
+      if (changed) this.tape.clearPrintedRanges();
+      this.teac144PrintedRangesKey = '';
+      return { changed, ranges };
+    }
+    const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+    const speed = this.cassette.recordedSpeedMetersPerSec ??
+      this.hardwareConfig.cassette.defaultFormatSpec.nominalSpeedMetersPerSec;
+    const key = JSON.stringify([sampleRate, speed, ranges]);
+    if (key === this.teac144PrintedRangesKey) return { changed: false, ranges };
+    this.tape.replacePrintedRanges(ranges);
+    this.teac144PrintedRangesKey = key;
+    return { changed: true, ranges };
+  }
+
+  private printTeac144RecordedRegion(
+    trackIndex: 0 | 1 | 2 | 3,
+    startMeters: number,
+    endMeters: number,
+    nrMode: 'dolby-b' | 'off'
+  ): boolean {
+    if (this.hardwareConfig.identity.machineId !== 'teac-144' || endMeters <= startMeters) return false;
+    const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+    const speed = this.getActiveNominalSpeedMetersPerSec();
+    const startSample = metersToSampleIndex(startMeters, sampleRate, speed);
+    const endSample = Math.min(
+      this.tape.totalSamplesPerTrack,
+      metersToSampleIndex(endMeters, sampleRate, speed)
+    );
+    const sampleCount = endSample - startSample;
+    if (sampleCount <= 0) return false;
+
+    const printTransport = new TransportEngine(
+      this.cassette.totalLengthMeters,
+      this.hardwareConfig.transport,
+      this.hardwareConfig.cassette.defaultFormatSpec,
+      extractTransportControls(this.hardwareConfig.controls)
+    );
+    printTransport.setMediumWowFlutterPercent(getActiveMediumAdditionalWowFlutterPercent());
+    printTransport.seekToMetersWithPreRoll(startMeters, sampleRate);
+    printTransport.pressPlay();
+
+    const printKernel = new Tascam244DspKernel(
+      sampleRate,
+      this.tape,
+      printTransport,
+      this.hardwareConfig,
+      this.secondaryTape
+    );
+    try {
+      printKernel.setMonitoringMode('remix');
+      printKernel.setDolbyBEnabled(nrMode === 'dolby-b');
+      printKernel.setCassetteProfile(
+        this.cassette.formulationId,
+        this.getEffectiveCassetteBiasOffset(),
+        NORMAL_COERCIVITY_RETENTION,
+        this.cassette.defects,
+        this.cassette.recordedCalibrationTrimDb ?? 0,
+        this.isPrimaryTapeWriteProtected()
+      );
+      printKernel.configureHeadCoupling({
+        cassette: this.cassette,
+        activeMachineSpeedMps: speed,
+        experimentalLab: this.experimentalLabConfig,
+      });
+      const rendered = renderKernelOffline({
+        kernel: printKernel,
+        totalSamples: sampleCount,
+        blockSize: 256,
+        captureTrackOutputs: true,
+      });
+      const output = rendered.trackOutputs?.[trackIndex];
+      if (!output || output.length < sampleCount) return false;
+      const printedPcm = new Float32Array(sampleCount);
+      for (let i = 0; i < sampleCount; i++) {
+        const value = output[i] / 2.5;
+        if (!Number.isFinite(value)) return false;
+        printedPcm[i] = value;
+      }
+      this.tape.writeBlock(trackIndex, startSample, printedPcm, sampleCount);
+      this.tape.markPrintedRange(trackIndex, startSample, endSample);
+      return true;
+    } finally {
+      printKernel.dispose();
+    }
+  }
+
   private syncSessionToKernel(
     immediate = false,
     tapeSyncMode: 'full' | 'tracks' | 'none' = 'full',
     modifiedTracks?: readonly number[],
     forceFullInitState = false
   ): void {
+    const printedRangeSync = this.syncTeac144PrintedRangesToTape();
     this.ensureSanitizedUniversalRouting();
     this.syncAccessStateFromRouting();
     const curLoop = this.getNormalizedSessionLoop();
@@ -3997,6 +4111,9 @@ export class AudioEngine {
           }
         }
       }
+    }
+    if (printedRangeSync.changed && ((this.workletNode && this.audioBackend === 'audioworklet') || this.nativeAudioEngaged)) {
+      this.postWorkletMessage({ type: 'setPrintedTapeRanges', ranges: printedRangeSync.ranges });
     }
     this.recomputeAndPushLatencyCompensation();
   }
@@ -19958,6 +20075,17 @@ export class AudioEngine {
       const start = this.activeRecordStartMeters;
       if (endMeters > start + 0.002) {
         for (const idx of this.activeRecordTracks) {
+          const regionNrMode = isYamaha
+            ? this.getYamahaTrackDolbyMode(idx)
+            : isCutec
+            ? 'off'
+            : this.hardwareConfig.identity.machineId === 'teac-144' &&
+              this.hardwareConfig.noiseReduction.system === 'dolby-b'
+            ? this.activeRecordNrMode ?? (this.isDolbyBEnabled() ? 'dolby-b' : 'off')
+            : clarionDolbyMode ?? x15DolbyMode;
+          const teacPrinted = this.hardwareConfig.identity.machineId === 'teac-144'
+            ? this.printTeac144RecordedRegion(idx, start, endMeters, regionNrMode === 'dolby-b' ? 'dolby-b' : 'off')
+            : false;
           this.recordingEngine.commitRecordedRegion({
             session: this.session,
             cassette: this.cassette,
@@ -19969,14 +20097,8 @@ export class AudioEngine {
             dbxEnabled:
               this.hardwareConfig.noiseReduction.system === 'dbx-type-ii' &&
               this.session.mixer.dbxGlobalEnabled,
-            nrMode: isYamaha
-              ? this.getYamahaTrackDolbyMode(idx)
-              : isCutec
-              ? 'off'
-              : this.hardwareConfig.identity.machineId === 'teac-144' &&
-                this.hardwareConfig.noiseReduction.system === 'dolby-b'
-              ? this.activeRecordNrMode ?? (this.isDolbyBEnabled() ? 'dolby-b' : 'off')
-              : clarionDolbyMode ?? x15DolbyMode,
+            nrMode: regionNrMode,
+            ...(teacPrinted ? { printVersion: 1 as const } : {}),
             operationType:
               !isYamaha && this.session.recordingMode === 'four-channel' ? 'four-ch-rec' : 'punch-in',
           });
@@ -20075,6 +20197,13 @@ export class AudioEngine {
         this.kernel?.setFostexTrackRecStates(states);
         this.postWorkletMessage({ type: 'fostexTrackRecStates', states: [...states] });
       }
+    }
+    if (this.hardwareConfig.identity.machineId === 'teac-144') {
+      const printedSync = this.syncTeac144PrintedRangesToTape();
+      if (printedSync.changed) {
+        this.postWorkletMessage({ type: 'setPrintedTapeRanges', ranges: printedSync.ranges });
+      }
+      this.scheduleCoalescedTapeSync('primary', true);
     }
     this.recomputeTrackSignalActivity();
     this.releaseActiveTakeCompensationIfIdle();
