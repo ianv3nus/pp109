@@ -1780,30 +1780,40 @@ export async function saveLocalProjectRecord(
 }
 
 export async function getLocalProjectRecord(
-  projectId: string
+  projectId: string,
+  backupId?: string
 ): Promise<StoredLocalProjectRecord | null> {
   if (typeof indexedDB === 'undefined') {
-    return memoryProjectsFallback.get(projectId) ?? null;
+    const record = memoryProjectsFallback.get(projectId);
+    if (!record) return null;
+    return {
+      ...record,
+      backups: backupId
+        ? record.backups.filter((backup) => backup.entry.id === backupId)
+        : [],
+    };
   }
   const db = await openProjectsDb();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(
-      [STORE_PROJECTS, STORE_PROJECT_INDEX, STORE_PROJECT_BACKUPS],
-      'readonly'
-    );
+    const stores = backupId
+      ? [STORE_PROJECTS, STORE_PROJECT_BACKUPS]
+      : [STORE_PROJECTS];
+    const tx = db.transaction(stores, 'readonly');
     const projectReq = tx.objectStore(STORE_PROJECTS).get(projectId);
-    const summaryReq = tx.objectStore(STORE_PROJECT_INDEX).get(projectId);
-    const backupReq = tx.objectStore(STORE_PROJECT_BACKUPS).index('projectId').getAll(projectId);
+    const backupReq = backupId
+      ? tx.objectStore(STORE_PROJECT_BACKUPS).get([projectId, backupId])
+      : null;
     tx.oncomplete = () => {
       const project = projectReq.result as Omit<StoredLocalProjectRecord, 'backups'> | undefined;
       if (!project) {
         resolve(null);
         return;
       }
-      const backups = ((backupReq.result ?? []) as StoredProjectBackup[])
-        .sort((a, b) => a.entry.createdAtIso.localeCompare(b.entry.createdAtIso))
-        .map(({ entry, bundle }) => ({ entry, bundle }));
-      resolve({ ...project, backups });
+      const backup = backupReq?.result as StoredProjectBackup | undefined;
+      resolve({
+        ...project,
+        backups: backup ? [{ entry: backup.entry, bundle: backup.bundle }] : [],
+      });
     };
     tx.onerror = () => reject(tx.error);
   });
