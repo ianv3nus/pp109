@@ -20326,6 +20326,17 @@ export class AudioEngine {
       for (const job of jobs) {
         const region = this.session.tracks[job.trackIndex]?.recordings.find((r) => r.id === job.regionId);
         if (!region || region.printVersion === 1) continue;
+        const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+        const speed = this.getActiveNominalSpeedMetersPerSec();
+        const startSample = metersToSampleIndex(job.startMeters, sampleRate, speed);
+        const endSample = Math.min(
+          this.tape.totalSamplesPerTrack,
+          metersToSampleIndex(job.endMeters, sampleRate, speed)
+        );
+        const sampleCount = Math.max(0, endSample - startSample);
+        const beforePcm = new Float32Array(sampleCount);
+        this.tape.readBlock(job.trackIndex, startSample, beforePcm, sampleCount);
+        const beforeRegions = this.cloneRecordingRegions(job.trackIndex);
         if (this.printTeac144RecordedRegion(
           job.trackIndex,
           job.startMeters,
@@ -20333,6 +20344,17 @@ export class AudioEngine {
           job.nrMode
         )) {
           region.printVersion = 1;
+          const afterPcm = new Float32Array(sampleCount);
+          this.tape.readBlock(job.trackIndex, startSample, afterPcm, sampleCount);
+          this.pushTapeEditHistory({
+            trackIndex: job.trackIndex,
+            startSample,
+            beforePcm,
+            afterPcm,
+            beforeRegions,
+            afterRegions: this.cloneRecordingRegions(job.trackIndex),
+            label: `Impresión final · Pista ${job.trackIndex + 1}`,
+          });
           printedTracks.push(job.trackIndex);
         }
       }
