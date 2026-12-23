@@ -859,6 +859,7 @@ export class Tascam244DspKernel {
   private readonly rawTapeBuf: [number, number, number, number] = [0, 0, 0, 0];
   private readonly crosstalkBuf: [number, number, number, number] = [0, 0, 0, 0];
   private readonly reproTrackBuf: [number, number, number, number] = [0, 0, 0, 0];
+  private readonly lastPrintedPlaybackState: [boolean, boolean, boolean, boolean] = [false, false, false, false];
   private readonly toRecordBuf: [number, number, number, number] = [0, 0, 0, 0];
   private readonly isArmedLookup: [boolean, boolean, boolean, boolean] = [false, false, false, false];
   private readonly effectiveRecActive: [boolean, boolean, boolean, boolean] = [false, false, false, false];
@@ -2688,6 +2689,10 @@ export class Tascam244DspKernel {
   }
 
   public resetAllDspStates(): void {
+    this.lastPrintedPlaybackState[0] = false;
+    this.lastPrintedPlaybackState[1] = false;
+    this.lastPrintedPlaybackState[2] = false;
+    this.lastPrintedPlaybackState[3] = false;
     this.dolbyEncoders?.[0].reset();
     this.dolbyEncoders?.[1].reset();
     this.previewDolbyEncoders?.[0].reset();
@@ -4442,6 +4447,12 @@ export class Tascam244DspKernel {
             : isRecording && this.effectiveRecActive[ch];
           if (headMoving && !trackRecActive && tapeReadEnabled) {
             const sampleAlreadyPrinted = this.isTeac144 && this.tape.isSamplePrinted(ch, idx0);
+            if (sampleAlreadyPrinted !== this.lastPrintedPlaybackState[ch]) {
+              teac144PlaybackHeads?.[ch].reset();
+              tapeStages[ch].reset();
+              this.dolbyDecoders?.[ch].reset();
+              this.lastPrintedPlaybackState[ch] = sampleAlreadyPrinted;
+            }
             const headOut = sampleAlreadyPrinted
               ? this.crosstalkBuf[ch]
               : teac144PlaybackHeads
