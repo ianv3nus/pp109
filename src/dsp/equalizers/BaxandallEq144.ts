@@ -466,6 +466,9 @@ export class BaxandallEq144 implements ChannelEqualizer {
 
   public processSample(x: number): number {
     if (!Number.isFinite(x)) return 0;
+    // A flat, settled EQ is a true wire: do not run the op-amp ceiling or
+    // either filter stage. This keeps 0 dB EQ from coloring the signal.
+    if (this.isIdentityAndZeroState()) return x;
     const y = this.stage2.processSample(this.stage1.processSample(x));
     // Techo amplio de operacional NJM4558DF (±12 V -> ~±10.5 V pico ≈ 2.35 u.i.)
     const opCeiling = 2.35;
