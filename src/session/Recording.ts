@@ -20,6 +20,8 @@ export interface RecordingRegion {
   nrMode?: RecordingRegionNrMode;
   eraseState: 'clean' | 'erased' | 'incomplete-erase';
   recordedAtIso: string;
+  /** 1 means TEAC 144 playback head/tape/Dolby decode has been printed into PCM. Missing = legacy/unprinted. */
+  printVersion?: 1;
 }
 
 /**
