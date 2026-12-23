@@ -861,17 +861,20 @@ if (!gotSingleInstanceLock) {
     );
   });
 
-  let finalQuitAfterAudioShutdown = false;
+  let audioShutdownStarted = false;
+  let audioShutdownComplete = false;
   app.on('before-quit', (event) => {
-    if (finalQuitAfterAudioShutdown) return;
+    if (audioShutdownComplete) return;
     event.preventDefault();
-    finalQuitAfterAudioShutdown = true;
+    if (audioShutdownStarted) return;
+    audioShutdownStarted = true;
     const manager = asioManager;
     asioManager = null;
     void (async () => {
       try {
         await manager?.dispose();
       } finally {
+        audioShutdownComplete = true;
         app.quit();
       }
     })();
