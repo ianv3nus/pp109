@@ -16,6 +16,7 @@ on:
       - "native/asio/**"
       - "desktop/**"
       - "src/engine/**"
+      - "src/audio/**"
       - "electron-builder.yml"
       - ".github/workflows/build-asio-windows.yml"
 
