@@ -124,8 +124,11 @@ export class MagneticTapeStage {
    * SOL drive remain tied to the nominal speed at which the tape was recorded.
    */
   public setPlaybackSpeedRatio(ratio: number): void {
-    const clamped = Math.max(0.45, Math.min(1.5, Number.isFinite(ratio) ? ratio : 1));
-    if (Math.abs(clamped - this.playbackSpeedRatio) <= 1e-4) return;
+    const bounded = Math.max(0.45, Math.min(1.5, Number.isFinite(ratio) ? ratio : 1));
+    // Coarse coefficient updates keep wow/flutter response inexpensive; the
+    // playback head itself still follows the full per-sample transport velocity.
+    const clamped = Math.round(bounded * 500) / 500;
+    if (Math.abs(clamped - this.playbackSpeedRatio) < 1e-3) return;
     this.playbackSpeedRatio = clamped;
 
     const profile = TAPE_PROFILES[this.profileId] ?? TAPE_PROFILES['tdk-sa'];
