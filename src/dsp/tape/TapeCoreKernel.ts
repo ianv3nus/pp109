@@ -4472,11 +4472,6 @@ export class Tascam244DspKernel {
               ? headStages[ch].processPlaybackSample(this.crosstalkBuf[ch])
               : this.crosstalkBuf[ch];
             if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
-            tapeStages[ch].setPlaybackSpeedRatio(
-              Math.abs(snap.linearVelocityMetersPerSec) > 1e-4
-                ? Math.abs(snap.linearVelocityMetersPerSec) / nominalSpeed
-                : activeSpeedRatio
-            );
             const tapeAmpOut = tapeStages[ch].processPlaybackSample(headOut, true);
             const dbxActiveTrack =
               ch === 0
