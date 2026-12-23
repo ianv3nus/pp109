@@ -76,6 +76,30 @@ describe('TransportEngine (TASCAM 244 13-state mechanical FSM)', () => {
     expect(engine.getSnapshot().linearVelocityMetersPerSec).toBeCloseTo(0.09525 * 0.85, 3);
   });
 
+  it('keeps recording at nominal speed when pitch is set, then applies pitch only after punch-out to playback', () => {
+    const length = getCassettePhysicalLengthMeters('C-60');
+    const engine = new TransportEngine(length);
+
+    engine.setPitch(0.15);
+    engine.pressRecordReady();
+    engine.pressPlay();
+    expect(engine.getSnapshot().state).toBe('RECORD');
+    expect(engine.getSnapshot().linearVelocityMetersPerSec).toBeCloseTo(0.09525, 6);
+
+    stepForSeconds(engine, 0.1);
+    expect(engine.getSnapshot().linearVelocityMetersPerSec).toBeCloseTo(0.09525, 3);
+
+    // Changing pitch while recording must not change tape speed or record-time sampling.
+    engine.setPitch(-0.15);
+    stepForSeconds(engine, 0.1);
+    expect(engine.getSnapshot().linearVelocityMetersPerSec).toBeCloseTo(0.09525, 3);
+
+    engine.punchOutToPlay();
+    stepForSeconds(engine, 0.05);
+    expect(engine.getSnapshot().state).toBe('PLAY');
+    expect(engine.getSnapshot().linearVelocityMetersPerSec).toBeCloseTo(0.09525 * 0.85, 3);
+  });
+
   it('accelerates during FF/REW, changes reel angular velocity, and physically seeks on ZERO RETURN', () => {
     const length = getCassettePhysicalLengthMeters('C-60');
     const engine = new TransportEngine(length);
