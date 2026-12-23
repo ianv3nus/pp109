@@ -2262,10 +2262,9 @@ export class AudioEngine {
     startMeters: number,
     endMeters: number
   ): void {
-    if (
-      this.hardwareConfig.identity.machineId !== 'teac-144' ||
-      ((!this.workletNode || this.audioBackend !== 'audioworklet') && !this.nativeAudioEngaged)
-    ) return;
+    if (this.hardwareConfig.identity.machineId !== 'teac-144') return;
+    const printedSync = this.syncTeac144PrintedRangesToTape();
+    if ((!this.workletNode || this.audioBackend !== 'audioworklet') && !this.nativeAudioEngaged) return;
     const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
     const speed = this.cassette.recordedSpeedMetersPerSec ??
       this.hardwareConfig.cassette.defaultFormatSpec.nominalSpeedMetersPerSec;
@@ -2275,7 +2274,6 @@ export class AudioEngine {
       metersToSampleIndex(endMeters, sampleRate, speed)
     );
     if (endSample <= startSample) return;
-    const printedSync = this.syncTeac144PrintedRangesToTape();
     this.postWorkletMessage({
       type: 'eraseTrackRange',
       trackIndex,
