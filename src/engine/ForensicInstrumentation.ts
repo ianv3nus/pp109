@@ -206,14 +206,14 @@ export interface ForensicMemorySnapshot {
   mainHeapUsedBytes: number | null;
   mainHeapTotalBytes: number | null;
   mainExternalBytes: number | null;
-  mainArrayBuffersBytes: number | null;
+  mainArrayBuffersBytes?: number | null;
   mainGcEvents: number;
   mainGcTotalMs: number;
   workerRssBytes: number | null;
   workerHeapUsedBytes: number | null;
   workerHeapTotalBytes: number | null;
-  workerExternalBytes: number | null;
-  workerArrayBuffersBytes: number | null;
+  workerExternalBytes?: number | null;
+  workerArrayBuffersBytes?: number | null;
   electronProcesses?: Array<{
     pid: number;
     type: string;
