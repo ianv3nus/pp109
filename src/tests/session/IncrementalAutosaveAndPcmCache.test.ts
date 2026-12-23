@@ -405,7 +405,6 @@ describe('Optimización 10 — Autosave incremental, caché PCM y concurrencia s
     await stalePromise;
     expect(coordinator.isDirty()).toBe(true);
   });
-});
 
   it('mantiene liviano el listado y permite activar CH2 después de guardar una toma de 60 segundos', async () => {
     const engine = new AudioEngine(undefined, { machineId: 'teac-144' });
@@ -459,4 +458,4 @@ describe('Optimización 10 — Autosave incremental, caché PCM y concurrencia s
       engine.dispose();
     }
   });
-
+});
