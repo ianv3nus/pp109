@@ -21,7 +21,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist desktop/dist release server.js",
     "lint": "tsc --noEmit",
-    "lint:desktop": "tsc -p desktop/tsconfig.json --noEmit"
+    "lint:desktop": "tsc -p desktop/tsconfig.json --noEmit",
+    "lab:teac144-tape": "tsx desktop/scripts/teac144-tape-lab.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
