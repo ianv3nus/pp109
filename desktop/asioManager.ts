@@ -963,6 +963,8 @@ export class DesktopAsioManager {
         this.logger.log('ERROR', 'recover', error);
         return { ok: false, status: this.buildUnavailableStatus(error), error };
       }
+      // Disable the native capture waiter before recover stops and resets the ASIO pipeline.
+      this.stopCaptureWakeLoop();
       // Wait until worker finishes any in-flight drain before native recover resets SAB rings.
       await this.stopWorkerAndWaitAck();
       let res: Awaited<ReturnType<AsioNativeAddon['recover']>>;
@@ -983,6 +985,7 @@ export class DesktopAsioManager {
         this.logger.log('INFO', 'recover', 'ASIO device recovered', { activeSr, activeBuf });
         this.ensureWorker(activeSr, activeBuf);
         this.postWorker({ type: 'start' });
+        this.startCaptureWakeLoop();
         this.startMonitorTimer();
       } else {
         this.logger.log('ERROR', 'recover', 'ASIO recover failed', {
