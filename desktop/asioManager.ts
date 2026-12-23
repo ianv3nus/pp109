@@ -62,6 +62,7 @@ export interface AsioNativeAddon {
   getCapabilities(): Record<string, unknown> | null;
   getStatus(): Record<string, unknown>;
   waitForCaptureBlock(lastSeq: number, timeoutMs: number): boolean;
+  waitForCaptureBlockAsync?(lastSeq: number, timeoutMs: number): Promise<boolean>;
   consumeResetRequested(): boolean;
   refreshLatenciesIfNeeded?(): Promise<boolean>;
   armLoopbackProbe(req: {
@@ -128,6 +129,8 @@ export class DesktopAsioManager {
   private workerReady = false;
   private workerNativeWaitAvailable = false;
   private workerNativeWaitError: string | null = null;
+  private captureWakeEnabled = false;
+  private captureWakeInFlight = false;
   private pendingWorkerCommands: AsioWorkerCommand[] = [];
   private latestWorkerStats: AsioWorkerStats = {
     dspAvgUs: 0,
@@ -346,6 +349,7 @@ export class DesktopAsioManager {
       deviceSampleRate: sampleRateHz,
       projectSampleRate,
       blockFrames,
+      nativeWakeAvailable: typeof this.addon?.waitForCaptureBlockAsync === 'function',
     };
 
     const worker = new Worker(workerEntry, { workerData });
@@ -511,6 +515,41 @@ export class DesktopAsioManager {
     } else {
       this.pendingWorkerCommands.push(cmd);
     }
+  }
+
+  private startCaptureWakeLoop(): void {
+    if (!this.addon?.waitForCaptureBlockAsync || !this.ctrlView) return;
+    this.captureWakeEnabled = true;
+    this.waitForNextCaptureWake();
+  }
+
+  private stopCaptureWakeLoop(): void {
+    this.captureWakeEnabled = false;
+  }
+
+  private waitForNextCaptureWake(): void {
+    const addon = this.addon;
+    const ctrl = this.ctrlView;
+    if (!this.captureWakeEnabled || this.captureWakeInFlight || !addon?.waitForCaptureBlockAsync || !ctrl) return;
+    this.captureWakeInFlight = true;
+    const lastSeq = Atomics.load(ctrl, SAB_CTRL.CAPTURE_WRITE_SEQ) >>> 0;
+    void addon.waitForCaptureBlockAsync(lastSeq, 1000)
+      .then((woken) => {
+        if (this.captureWakeEnabled && woken) this.postWorker({ type: 'captureWake' });
+      })
+      .catch((err) => {
+        if (this.captureWakeEnabled) {
+          this.logger.log('ERROR', 'capture-wake', 'Native asynchronous capture wait failed; switching DSP worker to bounded polling fallback.', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+          this.captureWakeEnabled = false;
+          this.postWorker({ type: 'captureWakeFallback' });
+        }
+      })
+      .finally(() => {
+        this.captureWakeInFlight = false;
+        if (this.captureWakeEnabled) this.waitForNextCaptureWake();
+      });
   }
 
   private startMonitorTimer(): void {
@@ -793,6 +832,8 @@ export class DesktopAsioManager {
         return { ok: false, status, error };
       }
 
+      // Stop the native wake waiter before resetting the ASIO capture ring.
+      this.stopCaptureWakeLoop();
       // Ensure any running worker finishes its in-flight drain before addon.start() resets SAB rings.
       await this.stopWorkerAndWaitAck();
       let res: Awaited<ReturnType<AsioNativeAddon['start']>>;
@@ -830,6 +871,7 @@ export class DesktopAsioManager {
         this.ensureWorker(activeSr, activeBuf);
         this.postWorker({ type: 'resetStats' });
         this.postWorker({ type: 'start' });
+        this.startCaptureWakeLoop();
         this.startMonitorTimer();
       } else {
         this.logger.log('ERROR', 'start', 'ASIO start failed; Web Audio fallback remains active', {
@@ -876,6 +918,7 @@ export class DesktopAsioManager {
     this.activeControlOp = 'stop';
     try {
       this.stopMonitorTimer();
+      this.stopCaptureWakeLoop();
       await this.stopWorkerAndWaitAck();
       if (this.addon) {
         try {
