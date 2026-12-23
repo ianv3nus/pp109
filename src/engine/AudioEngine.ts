@@ -20513,10 +20513,10 @@ export class AudioEngine {
    * Executes authentic magnetic bounce (Spec 14.1–14.2) through the complete
    * Playback -> DBX Decoder -> Mixer -> DBX Encoder -> Record Amp/Tape chain.
    */
-  public bounceTracks(
+  public async bounceTracks(
     sourceTrackIndices: number[],
     targetTrackIndex: 0 | 1 | 2 | 3
-  ): { ok: boolean; error?: string } {
+  ): Promise<{ ok: boolean; error?: string }> {
     if (this.isPrimaryTapeWriteProtected()) {
       return {
         ok: false,
@@ -20524,6 +20524,13 @@ export class AudioEngine {
       };
     }
     this.stop();
+    if (this.hardwareConfig.identity.machineId === 'teac-144') {
+      await this.pendingTeac144Prints;
+      const tapeSynchronized = await this.syncWorkletTapeToMain(false, 1500);
+      if (!tapeSynchronized) {
+        return { ok: false, error: 'No se pudo sincronizar la cinta del motor de audio; el bounce no modificó la pista destino.' };
+      }
+    }
     const maxEndMeters = this.session.tracks.reduce(
       (acc, tr) => Math.max(acc, ...tr.recordings.map((r) => r.endPosition), 0),
       0
@@ -20845,11 +20852,6 @@ export class AudioEngine {
             latestRegion.nrMode === 'dolby-b' ? 'dolby-b' : 'off'
           );
           if (printed) latestRegion.printVersion = 1;
-          const printedSync = this.syncTeac144PrintedRangesToTape();
-          if (printedSync.changed) {
-            this.postWorkletMessage({ type: 'setPrintedTapeRanges', ranges: printedSync.ranges });
-          }
-          this.scheduleCoalescedTapeSync('primary', true);
         }
       }
       if (isYamaha) {
