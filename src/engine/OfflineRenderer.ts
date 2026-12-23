@@ -6,12 +6,16 @@ export interface OfflineRenderRequest {
   blockSize?: number; // Tested with 64, 128, 256, 512, 1024, etc.
   inputs?: readonly Float32Array[];
   useLineOut?: boolean;
+  /** Capture post-head/tape/NR-decoder track outputs for deterministic print rendering. */
+  captureTrackOutputs?: boolean;
 }
 
 export interface OfflineRenderResult {
   left: Float32Array;
   right: Float32Array;
   sampleRate: number;
+  /** Present only when captureTrackOutputs was requested. */
+  trackOutputs?: [Float32Array, Float32Array, Float32Array, Float32Array];
 }
 
 export interface OfflineRenderAsyncRequest extends OfflineRenderRequest {
@@ -39,7 +43,8 @@ function yieldMacrotask(): Promise<void> {
 function createOfflineScratchBuffers(
   channelCount: number,
   blockSize: number,
-  useLineOut?: boolean
+  useLineOut?: boolean,
+  captureTrackOutputs = false
 ) {
   const inScratch: Float32Array[] = [];
   for (let ch = 0; ch < channelCount; ch++) {
@@ -52,7 +57,10 @@ function createOfflineScratchBuffers(
   const lineOutScratch: [Float32Array, Float32Array] | undefined = useLineOut
     ? [new Float32Array(blockSize), new Float32Array(blockSize)]
     : undefined;
-  return { inScratch, outScratch, lineOutScratch };
+  const trackOutScratch: [Float32Array, Float32Array, Float32Array, Float32Array] | undefined = captureTrackOutputs
+    ? [new Float32Array(blockSize), new Float32Array(blockSize), new Float32Array(blockSize), new Float32Array(blockSize)]
+    : undefined;
+  return { inScratch, outScratch, lineOutScratch, trackOutScratch };
 }
 
 function processOfflineChunk(
@@ -65,7 +73,9 @@ function processOfflineChunk(
   outScratch: [Float32Array, Float32Array],
   lineOutScratch: [Float32Array, Float32Array] | undefined,
   left: Float32Array,
-  right: Float32Array
+  right: Float32Array,
+  trackOutScratch?: [Float32Array, Float32Array, Float32Array, Float32Array],
+  trackOutputs?: [Float32Array, Float32Array, Float32Array, Float32Array]
 ): void {
   for (let ch = 0; ch < channelCount; ch++) {
     const src = inputs?.[ch];
@@ -82,6 +92,7 @@ function processOfflineChunk(
     inputs: inScratch,
     outputs: outScratch,
     lineOut: lineOutScratch,
+    trackOutputs: trackOutScratch,
     blockSize: chunk,
   });
 
@@ -89,6 +100,11 @@ function processOfflineChunk(
   const srcOutR = lineOutScratch ? lineOutScratch[1] : outScratch[1];
   left.set(srcOutL.subarray(0, chunk), cursor);
   right.set(srcOutR.subarray(0, chunk), cursor);
+  if (trackOutScratch && trackOutputs) {
+    for (let ch = 0; ch < 4; ch++) {
+      trackOutputs[ch].set(trackOutScratch[ch].subarray(0, chunk), cursor);
+    }
+  }
 }
 
 /**
@@ -102,10 +118,14 @@ export function renderKernelOffline(req: OfflineRenderRequest): OfflineRenderRes
 
   const left = new Float32Array(totalSamples);
   const right = new Float32Array(totalSamples);
-  const { inScratch, outScratch, lineOutScratch } = createOfflineScratchBuffers(
+  const trackOutputs: [Float32Array, Float32Array, Float32Array, Float32Array] | undefined = req.captureTrackOutputs
+    ? [new Float32Array(totalSamples), new Float32Array(totalSamples), new Float32Array(totalSamples), new Float32Array(totalSamples)]
+    : undefined;
+  const { inScratch, outScratch, lineOutScratch, trackOutScratch } = createOfflineScratchBuffers(
     channelCount,
     blockSize,
-    req.useLineOut
+    req.useLineOut,
+    Boolean(req.captureTrackOutputs)
   );
 
   let cursor = 0;
@@ -121,7 +141,9 @@ export function renderKernelOffline(req: OfflineRenderRequest): OfflineRenderRes
       outScratch,
       lineOutScratch,
       left,
-      right
+      right,
+      trackOutScratch,
+      trackOutputs
     );
     cursor += chunk;
   }
@@ -130,6 +152,7 @@ export function renderKernelOffline(req: OfflineRenderRequest): OfflineRenderRes
     left,
     right,
     sampleRate: kernel.sampleRate,
+    ...(trackOutputs ? { trackOutputs } : {}),
   };
 }
 
@@ -151,6 +174,9 @@ export async function renderKernelOfflineAsync(
 
   const left = new Float32Array(totalSamples);
   const right = new Float32Array(totalSamples);
+  const trackOutputs: [Float32Array, Float32Array, Float32Array, Float32Array] | undefined = req.captureTrackOutputs
+    ? [new Float32Array(totalSamples), new Float32Array(totalSamples), new Float32Array(totalSamples), new Float32Array(totalSamples)]
+    : undefined;
   const { inScratch, outScratch, lineOutScratch } = createOfflineScratchBuffers(
     channelCount,
     blockSize,
