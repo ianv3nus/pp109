@@ -31,7 +31,7 @@ export interface AsioHostInfo {
 
 export interface AsioNativeAddon {
   getHostInfo(): AsioHostInfo;
-  enumerateDrivers(): Array<Record<string, unknown>>;
+  enumerateDrivers(): Promise<Array<Record<string, unknown>>>;
   attachSharedBuffers(
     ctrlView: Int32Array,
     captureView: Float32Array,
@@ -45,25 +45,25 @@ export interface AsioNativeAddon {
     sampleRateHz: number;
     preferredBufferFrames: number;
     channelCount?: number;
-  }): {
+  }): Promise<{
     ok: boolean;
     error?: string;
     status: Record<string, unknown>;
     capabilities?: Record<string, unknown>;
-  };
-  stop(): { ok: boolean; error?: string; status: Record<string, unknown> };
-  recover(): {
+  }>;
+  stop(): Promise<{ ok: boolean; error?: string; status: Record<string, unknown> }>;
+  recover(): Promise<{
     ok: boolean;
     error?: string;
     status: Record<string, unknown>;
     capabilities?: Record<string, unknown>;
-  };
-  openControlPanel(): { ok: boolean; error?: string; status: Record<string, unknown> };
+  }>;
+  openControlPanel(): Promise<{ ok: boolean; error?: string; status: Record<string, unknown> }>;
   getCapabilities(): Record<string, unknown> | null;
   getStatus(): Record<string, unknown>;
   waitForCaptureBlock(lastSeq: number, timeoutMs: number): boolean;
   consumeResetRequested(): boolean;
-  refreshLatenciesIfNeeded?(): boolean;
+  refreshLatenciesIfNeeded?(): Promise<boolean>;
   armLoopbackProbe(req: {
     inputChannelIndex: number;
     outputChannelIndex: number;
@@ -83,7 +83,7 @@ export interface AsioNativeAddon {
     measurementScope?: string;
     captured: Float32Array | null;
   };
-  dispose(): boolean;
+  dispose(): Promise<boolean>;
   setDiagnosticLogPath?(filePath: string): boolean;
   consumeDiagnosticEvents?(): string[];
 }
@@ -372,7 +372,11 @@ export class DesktopAsioManager {
           this.stopMonitorTimer();
           if (this.addon) {
             try {
-              this.addon.stop();
+              void this.addon.stop().catch((err) => {
+                this.logger.log('ERROR', 'stop', 'Exception during addon.stop() after native wait failure', {
+                  error: err instanceof Error ? err.message : String(err),
+                });
+              });
             } catch (err) {
               this.logger.log('ERROR', 'stop', 'Exception during addon.stop() after native wait failure', {
                 error: err instanceof Error ? err.message : String(err),
@@ -493,7 +497,11 @@ export class DesktopAsioManager {
     this.monitorTimer = setInterval(() => {
       if (!this.addon) return;
       if (typeof this.addon.refreshLatenciesIfNeeded === 'function') {
-        this.addon.refreshLatenciesIfNeeded();
+        void this.addon.refreshLatenciesIfNeeded().catch((err) => {
+          this.logger.log('WARN', 'latency-refresh', 'Background ASIO latency refresh failed', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
       }
       if (!this.recoveringFromReset && this.addon.consumeResetRequested()) {
         this.recoveringFromReset = true;
@@ -658,7 +666,7 @@ export class DesktopAsioManager {
       }
       this.logger.log('INFO', 'enumerate', 'Starting ASIO driver enumeration (single-flight)');
       try {
-        const list = addon.enumerateDrivers();
+        const list = await addon.enumerateDrivers();
         const elapsedMs = Date.now() - t0;
         const postStatus = addon.getStatus();
         if (postStatus.state === 'error' && postStatus.lastError) {
@@ -767,9 +775,9 @@ export class DesktopAsioManager {
 
       // Ensure any running worker finishes its in-flight drain before addon.start() resets SAB rings.
       await this.stopWorkerAndWaitAck();
-      let res: ReturnType<AsioNativeAddon['start']>;
+      let res: Awaited<ReturnType<AsioNativeAddon['start']>>;
       try {
-        res = addon.start({
+        res = await addon.start({
           deviceId: config.deviceId,
           sampleRateHz: config.sampleRateHz,
           preferredBufferFrames: config.preferredBufferFrames,
@@ -831,7 +839,7 @@ export class DesktopAsioManager {
       await this.stopWorkerAndWaitAck();
       if (this.addon) {
         try {
-          const stopRes = this.addon.stop();
+          const stopRes = await this.addon.stop();
           this.logger.log(stopRes.ok ? 'INFO' : 'WARN', 'stop', 'addon.stop() finished', {
             ok: stopRes.ok,
             error: stopRes.error ?? null,
@@ -879,9 +887,9 @@ export class DesktopAsioManager {
       }
       // Wait until worker finishes any in-flight drain before native recover resets SAB rings.
       await this.stopWorkerAndWaitAck();
-      let res: ReturnType<AsioNativeAddon['recover']>;
+      let res: Awaited<ReturnType<AsioNativeAddon['recover']>>;
       try {
-        res = addon.recover();
+        res = await addon.recover();
       } catch (err) {
         const error = `Excepción al recuperar ASIO: ${err instanceof Error ? err.message : String(err)}`;
         this.logger.log('ERROR', 'recover', error);
@@ -937,7 +945,7 @@ export class DesktopAsioManager {
     }
     this.activeControlOp = 'controlPanel';
     try {
-      const res = this.addon.openControlPanel();
+      const res = await this.addon.openControlPanel();
       this.logger.log(res.ok ? 'INFO' : 'WARN', 'controlPanel', 'openControlPanel completed', {
         ok: res.ok,
         error: res.error ?? null,
@@ -1185,7 +1193,11 @@ export class DesktopAsioManager {
       void w.terminate();
     }
     if (this.addon) {
-      this.addon.dispose();
+      void this.addon.dispose().catch((err) => {
+        this.logger.log('ERROR', 'dispose', 'Native ASIO addon disposal failed', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
     }
     this.ctrlSab = null;
     this.captureSab = null;
