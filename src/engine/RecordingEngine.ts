@@ -307,16 +307,9 @@ export class RecordingEngine {
       };
     }
 
-    // Target track must be free (no existing recordings) OR explicitly free of active source use
-    if (session.tracks[targetTrackIndex]?.recordings.length > 0) {
-      return {
-        valid: false,
-        error: `La Pista ${targetTrackIndex + 1} tiene grabaciones previas. En el flujo de ${this.hardwareConfig.identity.shortName} se rebota hacia una pista libre.`,
-        sourceTrackIndices: [],
-        targetTrackIndex,
-        busUsed: 'bus-l',
-      };
-    }
+    // A bounce may destructively overwrite an occupied destination track.
+    // The source list already excludes the destination; executeMagneticBounce erases
+    // the written interval and commitRecordedRegion trims/replaces overlapping regions.
 
     // En Yamaha MT44 el patchbay PB44 permite rutear BUS L o BUS R a cualquiera de las 4 pistas;
     // en otros modelos Pistas impares = BUS L, Pistas pares = BUS R.
