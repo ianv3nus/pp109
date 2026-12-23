@@ -3,6 +3,7 @@
 
 #include "asio_host.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <exception>
