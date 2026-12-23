@@ -20749,7 +20749,6 @@ export class AudioEngine {
     this.cassette.magneticState = { ...snapshot.magneticState };
     this.cassette.history.entries = JSON.parse(JSON.stringify(snapshot.cassetteHistory));
     this.cassette.generations = JSON.parse(JSON.stringify(snapshot.generations));
-    this.session.cassette = this.cassette;
     this.persistCurrentWorkspaceToCase();
   }
 
