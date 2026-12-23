@@ -20441,6 +20441,7 @@ export class AudioEngine {
     const sessionId = this.session.id;
     const cassetteId = this.cassette.id;
     const tapeRef = this.tape;
+    this.teac144PrintError = null;
     this.teac144PrintPendingCount += jobs.length;
     this.notifyAllListeners();
     this.pendingTeac144Prints = this.pendingTeac144Prints.then(async () => {
@@ -21137,7 +21138,12 @@ export class AudioEngine {
             latestRegion.endPosition,
             latestRegion.nrMode === 'dolby-b' ? 'dolby-b' : 'off'
           );
-          if (printed) latestRegion.printVersion = 1;
+          if (printed) {
+            latestRegion.printVersion = 1;
+            this.teac144PrintError = null;
+          } else {
+            this.teac144PrintError = 'Falló la impresión final del bounce; el destino quedó sin imprimir y conservará la cadena de reproducción.';
+          }
           teacBounceRegion = {
             startMeters: latestRegion.startPosition,
             endMeters: latestRegion.endPosition,
