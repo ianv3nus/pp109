@@ -649,7 +649,11 @@ export const App: React.FC = () => {
                 ? 'Sin cambios desde el último respaldo (duplicado evitado)'
                 : prev.lastBackupStatusNote,
           }));
-          await refreshLocalProjects();
+          // Only refresh the heavyweight project index while its dialog is visible.
+          // ProjectManagerDialog refreshes on open; autosave must not compete with the next take/channel arm.
+          if (openDialogRef.current === 'projects') {
+            await refreshLocalProjects();
+          }
         },
         options,
         () => engine.isTransportActiveOrRecording()
