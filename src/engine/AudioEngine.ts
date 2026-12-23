@@ -786,6 +786,7 @@ export class AudioEngine {
   private activeRecordGen = 1;
   private activeRecordNrMode: 'dolby-b' | 'off' | undefined = undefined;
   private teac144PrintedRangesKey = '';
+  private pendingTeac144Prints: Promise<void> = Promise.resolve();
   private auxReturnGainState = 0;
   private auxLoopbackState = false;
   private phonesLevelState = 0;
@@ -2764,8 +2765,8 @@ export class AudioEngine {
     }
   }
 
-  public async syncWorkletTapeToMain(full = false, timeoutMs = 400): Promise<void> {
-    if ((!this.workletNode || this.audioBackend !== 'audioworklet') && !this.nativeAudioEngaged) return;
+  public async syncWorkletTapeToMain(full = false, timeoutMs = 400): Promise<boolean> {
+    if ((!this.workletNode || this.audioBackend !== 'audioworklet') && !this.nativeAudioEngaged) return true;
     const syncDeck = async (deck: 'primary' | 'secondary'): Promise<boolean> => {
       const attempt = async (retryUnacked: boolean): Promise<boolean> => {
         const requestId = `sync-${deck}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -2822,6 +2823,7 @@ export class AudioEngine {
     if (primaryOk && !this.isTransportActiveOrRecording()) {
       this.workletMayHavePendingTapeSync = false;
     }
+    return primaryOk;
   }
 
   private releaseLocalKernel(): void {
@@ -20072,6 +20074,7 @@ export class AudioEngine {
         : 'off'
       : undefined;
     if (this.activeRecordStartMeters !== null && this.activeRecordTracks.length > 0) {
+      const teacPrintJobs: Array<{ trackIndex: 0 | 1 | 2 | 3; regionId: string; startMeters: number; endMeters: number; nrMode: 'dolby-b' | 'off' }> = [];
       const start = this.activeRecordStartMeters;
       if (endMeters > start + 0.002) {
         for (const idx of this.activeRecordTracks) {
@@ -20083,10 +20086,7 @@ export class AudioEngine {
               this.hardwareConfig.noiseReduction.system === 'dolby-b'
             ? this.activeRecordNrMode ?? (this.isDolbyBEnabled() ? 'dolby-b' : 'off')
             : clarionDolbyMode ?? x15DolbyMode;
-          const teacPrinted = this.hardwareConfig.identity.machineId === 'teac-144'
-            ? this.printTeac144RecordedRegion(idx, start, endMeters, regionNrMode === 'dolby-b' ? 'dolby-b' : 'off')
-            : false;
-          this.recordingEngine.commitRecordedRegion({
+          const committedRegion = this.recordingEngine.commitRecordedRegion({
             session: this.session,
             cassette: this.cassette,
             trackIndex: idx,
@@ -20098,15 +20098,24 @@ export class AudioEngine {
               this.hardwareConfig.noiseReduction.system === 'dbx-type-ii' &&
               this.session.mixer.dbxGlobalEnabled,
             nrMode: regionNrMode,
-            ...(teacPrinted ? { printVersion: 1 as const } : {}),
             operationType:
               !isYamaha && this.session.recordingMode === 'four-channel' ? 'four-ch-rec' : 'punch-in',
           });
+          if (this.hardwareConfig.identity.machineId === 'teac-144') {
+            teacPrintJobs.push({
+              trackIndex: idx,
+              regionId: committedRegion.id,
+              startMeters: start,
+              endMeters,
+              nrMode: regionNrMode === 'dolby-b' ? 'dolby-b' : 'off',
+            });
+          }
         }
       }
       this.activeRecordStartMeters = null;
       this.activeRecordTracks = [];
       this.activeRecordNrMode = undefined;
+      this.enqueueTeac144PrintJobs(teacPrintJobs);
     }
     if (isYamaha) {
       for (let t = 0; t < 4; t++) {
@@ -20198,16 +20207,59 @@ export class AudioEngine {
         this.postWorkletMessage({ type: 'fostexTrackRecStates', states: [...states] });
       }
     }
-    if (this.hardwareConfig.identity.machineId === 'teac-144') {
-      const printedSync = this.syncTeac144PrintedRangesToTape();
-      if (printedSync.changed) {
-        this.postWorkletMessage({ type: 'setPrintedTapeRanges', ranges: printedSync.ranges });
-      }
-      this.scheduleCoalescedTapeSync('primary', true);
-    }
     this.recomputeTrackSignalActivity();
     this.releaseActiveTakeCompensationIfIdle();
     this.flushPendingPerformanceProfileOrContextRebuild();
+  }
+
+  private enqueueTeac144PrintJobs(
+    jobs: Array<{
+      trackIndex: 0 | 1 | 2 | 3;
+      regionId: string;
+      startMeters: number;
+      endMeters: number;
+      nrMode: 'dolby-b' | 'off';
+    }>
+  ): void {
+    if (jobs.length === 0 || this.hardwareConfig.identity.machineId !== 'teac-144') return;
+    const sessionId = this.session.id;
+    const cassetteId = this.cassette.id;
+    const tapeRef = this.tape;
+    this.pendingTeac144Prints = this.pendingTeac144Prints.then(async () => {
+      if (
+        this.disposed ||
+        this.hardwareConfig.identity.machineId !== 'teac-144' ||
+        this.session.id !== sessionId ||
+        this.cassette.id !== cassetteId ||
+        this.tape !== tapeRef
+      ) return;
+      const synchronized = await this.syncWorkletTapeToMain(false, 1500);
+      if (!synchronized) return;
+      const printedTracks: number[] = [];
+      for (const job of jobs) {
+        const region = this.session.tracks[job.trackIndex]?.recordings.find((r) => r.id === job.regionId);
+        if (!region || region.printVersion === 1) continue;
+        if (this.printTeac144RecordedRegion(
+          job.trackIndex,
+          job.startMeters,
+          job.endMeters,
+          job.nrMode
+        )) {
+          region.printVersion = 1;
+          printedTracks.push(job.trackIndex);
+        }
+      }
+      if (printedTracks.length === 0) return;
+      const uniqueTracks = [...new Set(printedTracks)] as Array<0 | 1 | 2 | 3>;
+      // Re-send the finalized track PCM and its print map together. This is a control-path
+      // operation after a take, never an audio-thread allocation or per-block transfer.
+      this.syncSessionToKernel(true, 'tracks', uniqueTracks);
+      this.persistCurrentWorkspaceToCase();
+      this.recomputeTrackSignalActivity();
+      this.notifyAllListeners();
+    }).catch(() => {
+      // A failed offline print leaves the region unmarked; playback keeps its legacy chain.
+    });
   }
 
   private lockActiveTakeCompensation(): void {
