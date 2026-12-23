@@ -47,6 +47,7 @@ function resolveNativeWaitForCapture(): ((lastSeq: number, timeoutMs: number) =>
 }
 const nativeWaitForCapture = resolveNativeWaitForCapture();
 const nativeWaitAvailable = Boolean(initData.nativeWakeAvailable);
+let nativeWakeAvailable = nativeWaitAvailable;
 const nativeWaitError: string | null = null;
 
 function postEvent(ev: AsioWorkerEvent): void {
@@ -924,6 +925,11 @@ port.on('message', (cmd: AsioWorkerCommand) => {
       break;
     }
     case 'captureWake': {
+      if (running && !shuttingDown) schedulePump();
+      break;
+    }
+    case 'captureWakeFallback': {
+      nativeWakeAvailable = false;
       if (running && !shuttingDown) schedulePump();
       break;
     }
