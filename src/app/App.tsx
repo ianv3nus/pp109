@@ -464,6 +464,8 @@ export const App: React.FC = () => {
     lastBackupStatusNote: null,
   }));
   const activeProjectRef = useRef(activeProject);
+  const [isSavingProject, setIsSavingProject] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   activeProjectRef.current = activeProject;
 
   useEffect(() => {
@@ -572,7 +574,10 @@ export const App: React.FC = () => {
       pickDirectoryIfUnlinked?: boolean;
       reason?: 'manual' | 'autosave' | 'lifecycle';
     }) => {
-      await autosaveCoordinator.requestSave(
+      setIsSavingProject(true);
+      setSaveError(null);
+      try {
+        await autosaveCoordinator.requestSave(
         async ({ capturedRevision, options: runOpts, incrementalCache, isCurrentEpoch }) => {
           const proj = activeProjectRef.current;
           let dirAdapter = projectDirectoryAdapterRef.current;
@@ -584,9 +589,9 @@ export const App: React.FC = () => {
             }
           }
 
-          const snap = engine.getSnapshot();
           const pcm = await engine.getTrackPcmBuffers();
           if (!isCurrentEpoch()) return;
+          const snap = engine.getSnapshot();
 
           const payload = {
             projectId: proj.projectId,
@@ -617,16 +622,17 @@ export const App: React.FC = () => {
           let savedAtIso = new Date().toISOString();
 
           if (dirAdapter) {
+            // A linked directory is the single canonical project destination.
+            // Do not serialize/write the same complete PCM project a second time to IndexedDB.
             const res = await saveProjectToDirectory(dirAdapter, payload);
             if (!isCurrentEpoch()) return;
             backupCreated = res.backupCreated;
             skippedDuplicateBackup = res.skippedDuplicateBackup;
             savedAtIso = res.manifest.updatedAtIso;
-          }
-
-          const localRes = await saveLocalProjectRecord(payload);
-          if (!isCurrentEpoch()) return;
-          if (!dirAdapter) {
+          } else {
+            // Without a linked directory, IndexedDB is the canonical destination.
+            const localRes = await saveLocalProjectRecord(payload);
+            if (!isCurrentEpoch()) return;
             backupCreated = localRes.backupCreated;
             skippedDuplicateBackup = localRes.skippedDuplicateBackup;
             savedAtIso = localRes.record.updatedAtIso;
@@ -648,15 +654,23 @@ export const App: React.FC = () => {
                 ? 'Sin cambios desde el último respaldo (duplicado evitado)'
                 : prev.lastBackupStatusNote,
           }));
-          await refreshLocalProjects();
+          if (!dirAdapter) {
+            await refreshLocalProjects();
+          }
         },
         options,
-        () => engine.isTransportActiveOrRecording()
-      );
-      setActiveProject((prev) => {
+          () => engine.isTransportActiveOrRecording()
+        );
+        setActiveProject((prev) => {
         const coordinatorDirty = autosaveCoordinator.isDirty();
         return prev.dirty === coordinatorDirty ? prev : { ...prev, dirty: coordinatorDirty };
-      });
+        });
+      } catch (error) {
+        setSaveError(error instanceof Error ? error.message : 'No se pudo guardar el proyecto.');
+        throw error;
+      } finally {
+        setIsSavingProject(false);
+      }
     },
     [autosaveCoordinator, engine, refreshLocalProjects]
   );
@@ -776,8 +790,8 @@ export const App: React.FC = () => {
 
   const handleSaveProjectCopy = useCallback(
     async (newName: string, useDirectory: boolean) => {
-      const snap = engine.getSnapshot();
       const pcm = await engine.getTrackPcmBuffers();
+      const snap = engine.getSnapshot();
       const basePayload = {
         name: newName,
         machineId: snap.machineProfile.machineId,
@@ -881,8 +895,8 @@ export const App: React.FC = () => {
 
   const handleExportPortableProject = useCallback(async () => {
     const proj = activeProjectRef.current;
-    const snap = engine.getSnapshot();
     const pcm = await engine.getTrackPcmBuffers();
+    const snap = engine.getSnapshot();
     const { manifest, wavFiles } = await buildProjectSaveArtifactsAsync({
       projectId: proj.projectId,
       name: proj.name,
@@ -3146,6 +3160,8 @@ export const App: React.FC = () => {
     () => snapshot.automation.lanes.filter((l) => l.points.length > 0).length,
     [snapshot.automation.lanes]
   );
+  const tapeEditHistoryStatus = engine.getTapeEditHistoryStatus();
+  const teac144PrintStatus = engine.getTeac144PrintStatus();
 
   return (
     <UiDragCoalesceProvider value={uiDragCoalesceValue}>
@@ -3216,6 +3232,29 @@ export const App: React.FC = () => {
             </select>
           </div>
 
+          <div className="flex md:hidden items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              aria-label="Deshacer última edición de cinta"
+              title={tapeEditHistoryStatus.undoLabel ?? 'Deshacer'}
+              disabled={!tapeEditHistoryStatus.canUndo}
+              onClick={() => void engine.undoTapeEdit().then(refreshSnapshot)}
+              className="px-1 text-[13px] leading-none disabled:opacity-30"
+            >
+              ↶
+            </button>
+            <button
+              type="button"
+              aria-label="Rehacer última edición de cinta"
+              title={tapeEditHistoryStatus.redoLabel ?? 'Rehacer'}
+              disabled={!tapeEditHistoryStatus.canRedo}
+              onClick={() => void engine.redoTapeEdit().then(refreshSnapshot)}
+              className="px-1 text-[13px] leading-none disabled:opacity-30"
+            >
+              ↷
+            </button>
+          </div>
+
           <div
             style={{ color: 'var(--case-ink-muted)' }}
             className="hidden xl:flex items-center gap-1 text-[9px] font-mono tabular-nums min-w-0 truncate"
@@ -3281,15 +3320,52 @@ export const App: React.FC = () => {
           <button
             type="button"
             data-testid="quick-save-project-btn"
-            onClick={() => void handleSaveCurrentProject({ createBackup: true })}
+            onClick={() => void handleSaveCurrentProject({ createBackup: true }).catch(() => {})}
+            disabled={isSavingProject}
             title={
-              activeProject.dirty
+              saveError ??
+              (activeProject.dirty
                 ? 'Hay cambios sin guardar en el proyecto actual'
-                : 'Proyecto guardado'
+                : 'Proyecto guardado')
             }
             className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Guardar{activeProject.dirty ? ' *' : ''}
+            {isSavingProject ? 'Guardando…' : `Guardar${activeProject.dirty ? ' *' : ''}`}
+          </button>
+          {saveError && (
+            <span role="alert" title={saveError} className="max-w-40 truncate text-[9px] text-red-400">
+              Error al guardar
+            </span>
+          )}
+          {teac144PrintStatus.pending && (
+            <span className="whitespace-nowrap text-[9px] opacity-70" title="La toma está esperando la impresión final offline">
+              Imprimiendo cinta…
+            </span>
+          )}
+          {teac144PrintStatus.error && (
+            <span role="alert" title={teac144PrintStatus.error} className="max-w-40 truncate text-[9px] text-red-400">
+              Cinta sin imprimir
+            </span>
+          )}
+          <button
+            type="button"
+            data-testid="tape-undo-btn"
+            disabled={!tapeEditHistoryStatus.canUndo}
+            onClick={() => void engine.undoTapeEdit().then(refreshSnapshot)}
+            title={tapeEditHistoryStatus.undoLabel ?? 'Deshacer última edición de cinta'}
+            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+          >
+            Deshacer
+          </button>
+          <button
+            type="button"
+            data-testid="tape-redo-btn"
+            disabled={!tapeEditHistoryStatus.canRedo}
+            onClick={() => void engine.redoTapeEdit().then(refreshSnapshot)}
+            title={tapeEditHistoryStatus.redoLabel ?? 'Rehacer última edición de cinta'}
+            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+          >
+            Rehacer
           </button>
           <button
             type="button"
@@ -4288,8 +4364,8 @@ export const App: React.FC = () => {
             history={session.history}
             hardwareConfig={hardwareConfig}
             onClose={() => setOpenDialog(null)}
-            onExecuteBounce={(sources, target) => {
-              const res = engine.bounceTracks(sources, target);
+            onExecuteBounce={async (sources, target) => {
+              const res = await engine.bounceTracks(sources, target);
               refreshSnapshot();
               return res;
             }}

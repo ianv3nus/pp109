@@ -302,6 +302,13 @@ export type WorkletInboundMessage =
       nominalSpeedMetersPerSec?: number;
       recordedTrackCount?: number;
       tapeEpoch?: number;
+      /** Atomically replace one region while loading its updated chunks and print map. */
+      replaceRange?: { trackIndex: number; startSample: number; endSample: number };
+      printedRanges?: Array<Array<{ start: number; end: number }>>;
+    }
+  | {
+      type: 'setPrintedTapeRanges';
+      ranges: Array<Array<{ start: number; end: number }>>;
     }
   | {
       type: 'eraseTrackRange';
@@ -2923,7 +2930,23 @@ export class WorkletProcessorCore {
           return;
         }
 
+        case 'setPrintedTapeRanges':
+          this.tape.replacePrintedRanges(m.ranges);
+          return;
         case 'loadTapeChunks':
+          if (m.replaceRange && (m.deck ?? 'primary') === 'primary') {
+            this.tape.setDirtyTrackingPaused(true);
+            try {
+              this.tape.eraseRange(
+                m.replaceRange.trackIndex,
+                m.replaceRange.startSample,
+                m.replaceRange.endSample,
+                0
+              );
+            } finally {
+              this.tape.setDirtyTrackingPaused(false);
+            }
+          }
           this.applyChunksToTape(
             m.totalLengthMeters,
             m.chunks,
@@ -2934,6 +2957,9 @@ export class WorkletProcessorCore {
             m.tapeEpoch,
             m.recordedTrackCount
           );
+          if (m.printedRanges && (m.deck ?? 'primary') === 'primary') {
+            this.tape.replacePrintedRanges(m.printedRanges);
+          }
           return;
         case 'eraseTrackRange':
           this.bootKernelAwaitingFirstInit = false;

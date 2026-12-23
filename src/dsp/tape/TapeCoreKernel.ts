@@ -859,6 +859,7 @@ export class Tascam244DspKernel {
   private readonly rawTapeBuf: [number, number, number, number] = [0, 0, 0, 0];
   private readonly crosstalkBuf: [number, number, number, number] = [0, 0, 0, 0];
   private readonly reproTrackBuf: [number, number, number, number] = [0, 0, 0, 0];
+  private readonly lastPrintedPlaybackState: [boolean, boolean, boolean, boolean] = [false, false, false, false];
   private readonly toRecordBuf: [number, number, number, number] = [0, 0, 0, 0];
   private readonly isArmedLookup: [boolean, boolean, boolean, boolean] = [false, false, false, false];
   private readonly effectiveRecActive: [boolean, boolean, boolean, boolean] = [false, false, false, false];
@@ -2688,6 +2689,10 @@ export class Tascam244DspKernel {
   }
 
   public resetAllDspStates(): void {
+    this.lastPrintedPlaybackState[0] = false;
+    this.lastPrintedPlaybackState[1] = false;
+    this.lastPrintedPlaybackState[2] = false;
+    this.lastPrintedPlaybackState[3] = false;
     this.dolbyEncoders?.[0].reset();
     this.dolbyEncoders?.[1].reset();
     this.previewDolbyEncoders?.[0].reset();
@@ -3834,6 +3839,9 @@ export class Tascam244DspKernel {
     const activeNomSpeed = this.transport.getActiveNominalSpeedMetersPerSec();
     const maxBlockTravelMeters = count * dtPerSample * activeNomSpeed * 2.5;
     const blockStartPos = this.transport.getPositionMeters();
+    const blockStartSample = Math.floor((blockStartPos * this.sampleRate) / Math.max(1e-9, effectiveReadSpeed));
+    const blockEndSample = Math.ceil(((blockStartPos + maxBlockTravelMeters) * this.sampleRate) / Math.max(1e-9, effectiveReadSpeed));
+    const printedRangeIntersectsBlock = this.isTeac144 && this.tape.hasPrintedRangeInSampleWindow(blockStartSample, blockEndSample);
     const useBlockPlayFastPath =
       count > 0 &&
       !isFostex &&
@@ -3842,6 +3850,7 @@ export class Tascam244DspKernel {
       !hasDefects &&
       this.loopCrossfadeRemaining === 0 &&
       !this.offlineTapeReadMuted &&
+      !printedRangeIntersectsBlock &&
       !hasAnyTapePlaybackInserts &&
       !hasAnySourceSends &&
       nrOverride === 'machine-default' &&
@@ -4274,7 +4283,8 @@ export class Tascam244DspKernel {
           // In 2-head deck, armed recording track cannot reproduce off-tape simultaneously
           if (headMoving && !trackRecActive && tapeReadEnabled) {
             let interp: number;
-            if (useCoupler) {
+            const sampleAlreadyPrinted = this.isTeac144 && this.tape.isSamplePrinted(ch, idx0);
+            if (useCoupler && !sampleAlreadyPrinted) {
               if (fOnFallback) dspForensicCounters.tapeReadCalls += 1;
               interp = this.headCoupler.readCoupledTrackSample(
                 this.tape,
@@ -4306,7 +4316,7 @@ export class Tascam244DspKernel {
             if (xfadeActive) {
               const outExact = this.loopCrossfadeOutExactSample + xfadeElapsed;
               let outTail: number;
-              if (useCoupler) {
+              if (useCoupler && !sampleAlreadyPrinted) {
                 const outMeters = (outExact * effectiveReadSpeed) / this.sampleRate;
                 outTail = this.headCoupler.readCoupledTrackSample(
                   this.tape,
@@ -4325,8 +4335,8 @@ export class Tascam244DspKernel {
               }
               interp = outTail * (1 - xfadeAlpha) + interp * xfadeAlpha;
             }
-            const couplerSpacingLoss = useCoupler ? this.headCoupler.getSpacingLossSeverity(ch) : 0;
-            const couplerAzimuthDb = useCoupler ? this.headCoupler.getAzimuthLossDb(ch) : 0;
+            const couplerSpacingLoss = useCoupler && !sampleAlreadyPrinted ? this.headCoupler.getSpacingLossSeverity(ch) : 0;
+            const couplerAzimuthDb = useCoupler && !sampleAlreadyPrinted ? this.headCoupler.getAzimuthLossDb(ch) : 0;
             if (hasDefects) {
               const def = evaluateTapeDefectsAtPosition(
                 this.defects,
@@ -4339,7 +4349,7 @@ export class Tascam244DspKernel {
               if (val !== 0) anyRawTape = true;
               const totalSpacing = Math.min(1, def.spacingLossSeverity + couplerSpacingLoss);
               const totalAzimuth = def.azimuthLossDb + couplerAzimuthDb;
-              if (teac144PlaybackHeads) {
+              if (!sampleAlreadyPrinted && teac144PlaybackHeads) {
                 teac144PlaybackHeads[ch].updateDynamicHeadGeometry(
                   snap.headEngagement,
                   snap.linearVelocityMetersPerSec,
@@ -4347,7 +4357,7 @@ export class Tascam244DspKernel {
                   false,
                   totalAzimuth
                 );
-              } else if (tascam244PlaybackHeads) {
+              } else if (!sampleAlreadyPrinted && tascam244PlaybackHeads) {
                 tascam244PlaybackHeads[ch].updateDynamicHeadGeometry(
                   snap.headEngagement,
                   snap.linearVelocityMetersPerSec,
@@ -4355,7 +4365,7 @@ export class Tascam244DspKernel {
                   false,
                   totalAzimuth
                 );
-              } else if (fostex250PlaybackHeads) {
+              } else if (!sampleAlreadyPrinted && fostex250PlaybackHeads) {
                 fostex250PlaybackHeads[ch].updateDynamicHeadGeometry(
                   snap.headEngagement,
                   snap.linearVelocityMetersPerSec,
@@ -4363,7 +4373,7 @@ export class Tascam244DspKernel {
                   false,
                   totalAzimuth
                 );
-              } else if (headStages) {
+              } else if (!sampleAlreadyPrinted && headStages) {
                 headStages[ch].updateDynamicHeadGeometry(
                   snap.headEngagement,
                   snap.linearVelocityMetersPerSec,
@@ -4375,7 +4385,7 @@ export class Tascam244DspKernel {
             } else {
               this.rawTapeBuf[ch] = interp;
               if (interp !== 0) anyRawTape = true;
-              if (teac144PlaybackHeads) {
+              if (!sampleAlreadyPrinted && teac144PlaybackHeads) {
                 teac144PlaybackHeads[ch].updateDynamicHeadGeometry(
                   snap.headEngagement,
                   snap.linearVelocityMetersPerSec,
@@ -4383,7 +4393,7 @@ export class Tascam244DspKernel {
                   false,
                   couplerAzimuthDb
                 );
-              } else if (tascam244PlaybackHeads) {
+              } else if (!sampleAlreadyPrinted && tascam244PlaybackHeads) {
                 tascam244PlaybackHeads[ch].updateDynamicHeadGeometry(
                   snap.headEngagement,
                   snap.linearVelocityMetersPerSec,
@@ -4391,7 +4401,7 @@ export class Tascam244DspKernel {
                   false,
                   couplerAzimuthDb
                 );
-              } else if (fostex250PlaybackHeads) {
+              } else if (!sampleAlreadyPrinted && fostex250PlaybackHeads) {
                 fostex250PlaybackHeads[ch].updateDynamicHeadGeometry(
                   snap.headEngagement,
                   snap.linearVelocityMetersPerSec,
@@ -4399,7 +4409,7 @@ export class Tascam244DspKernel {
                   false,
                   couplerAzimuthDb
                 );
-              } else if (headStages) {
+              } else if (!sampleAlreadyPrinted && headStages) {
                 headStages[ch].updateDynamicHeadGeometry(
                   snap.headEngagement,
                   snap.linearVelocityMetersPerSec,
@@ -4440,7 +4450,16 @@ export class Tascam244DspKernel {
             ? this.fostexTrackRecActive[ch]
             : isRecording && this.effectiveRecActive[ch];
           if (headMoving && !trackRecActive && tapeReadEnabled) {
-            const headOut = teac144PlaybackHeads
+            const sampleAlreadyPrinted = this.isTeac144 && this.tape.isSamplePrinted(ch, idx0);
+            if (sampleAlreadyPrinted !== this.lastPrintedPlaybackState[ch]) {
+              teac144PlaybackHeads?.[ch].reset();
+              tapeStages[ch].reset();
+              this.dolbyDecoders?.[ch].reset();
+              this.lastPrintedPlaybackState[ch] = sampleAlreadyPrinted;
+            }
+            const headOut = sampleAlreadyPrinted
+              ? this.rawTapeBuf[ch]
+              : teac144PlaybackHeads
               ? teac144PlaybackHeads[ch].processPlaybackSample(this.crosstalkBuf[ch])
               : tascam244PlaybackHeads
               ? tascam244PlaybackHeads[ch].processPlaybackSample(this.crosstalkBuf[ch])
@@ -4450,7 +4469,7 @@ export class Tascam244DspKernel {
               ? headStages[ch].processPlaybackSample(this.crosstalkBuf[ch])
               : this.crosstalkBuf[ch];
             if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
-            const tapeAmpOut = tapeStages[ch].processPlaybackSample(headOut, true);
+            const tapeAmpOut = sampleAlreadyPrinted ? headOut : tapeStages[ch].processPlaybackSample(headOut, true);
             const dbxActiveTrack =
               ch === 0
                 ? useDbxTrack0
@@ -4460,7 +4479,7 @@ export class Tascam244DspKernel {
                 ? useDbxTrack2
                 : useDbxTrack3;
             let decoded: number;
-            if (nrOverride === 'bypass') {
+            if (sampleAlreadyPrinted || nrOverride === 'bypass') {
               decoded = tapeAmpOut;
             } else if (nrOverride === 'dbx-type-ii') {
               decoded = this.dbxDecoders ? this.dbxDecoders[ch].processSample(tapeAmpOut) : tapeAmpOut;

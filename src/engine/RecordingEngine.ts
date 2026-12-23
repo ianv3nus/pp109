@@ -165,6 +165,7 @@ export class RecordingEngine {
     preEncodedSourceNr?: 'aria-nr';
     eraseState?: 'clean' | 'erased' | 'incomplete-erase';
     operationType?: 'record' | 'punch-in' | 'bounce' | 'four-ch-rec';
+    printVersion?: 1;
   }): RecordingRegion {
     const start = Math.max(0, Math.min(params.startMeters, params.endMeters));
     const end = Math.max(start, params.endMeters);
@@ -191,6 +192,7 @@ export class RecordingEngine {
       ...(effectiveNrMode ? { nrMode: effectiveNrMode } : {}),
       eraseState: params.eraseState ?? 'erased',
       recordedAtIso: new Date().toISOString(),
+      ...(params.printVersion === 1 ? { printVersion: 1 as const } : {}),
     };
 
     if (params.session.tracks[params.trackIndex]) {
@@ -307,16 +309,9 @@ export class RecordingEngine {
       };
     }
 
-    // Target track must be free (no existing recordings) OR explicitly free of active source use
-    if (session.tracks[targetTrackIndex]?.recordings.length > 0) {
-      return {
-        valid: false,
-        error: `La Pista ${targetTrackIndex + 1} tiene grabaciones previas. En el flujo de ${this.hardwareConfig.identity.shortName} se rebota hacia una pista libre.`,
-        sourceTrackIndices: [],
-        targetTrackIndex,
-        busUsed: 'bus-l',
-      };
-    }
+    // A bounce may destructively overwrite an occupied destination track.
+    // The source list already excludes the destination; executeMagneticBounce erases
+    // the written interval and commitRecordedRegion trims/replaces overlapping regions.
 
     // En Yamaha MT44 el patchbay PB44 permite rutear BUS L o BUS R a cualquiera de las 4 pistas;
     // en otros modelos Pistas impares = BUS L, Pistas pares = BUS R.
@@ -361,13 +356,38 @@ export class RecordingEngine {
       Math.max(1, Math.floor(params.durationSeconds * params.session.sampleRate))
     );
 
-    // Erase destination track region first via Ferrite erase model
+    // Render before touching the destination. If offline DSP fails (or returns a
+    // truncated buffer), the existing take must remain intact and playable.
+    let bouncedMono: Float32Array;
+    try {
+      bouncedMono = params.processBounceAudio(durationSamples, plan);
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error
+          ? `Falló el render del bounce; la pista destino no fue modificada: ${error.message}`
+          : 'Falló el render del bounce; la pista destino no fue modificada.',
+      };
+    }
+    if (!(bouncedMono instanceof Float32Array) || bouncedMono.length < durationSamples) {
+      return {
+        ok: false,
+        error: 'El render del bounce devolvió un buffer incompleto; la pista destino no fue modificada.',
+      };
+    }
+    for (let s = 0; s < durationSamples; s++) {
+      if (!Number.isFinite(bouncedMono[s])) {
+        return {
+          ok: false,
+          error: `El render del bounce contiene una muestra inválida (${s}); la pista destino no fue modificada.`,
+        };
+      }
+    }
+
+    // Commit is destructive only after a complete, finite offline render is available.
     params.tape.eraseRange(params.targetTrackIndex, 0, durationSamples, 0);
     params.cassette.magneticState.cumulativeErasePasses += 1;
-
-    // Render full magnetic playback -> mixer -> magnetic record signal chain
-    const bouncedMono = params.processBounceAudio(durationSamples, plan);
-    for (let s = 0; s < bouncedMono.length && s < durationSamples; s++) {
+    for (let s = 0; s < durationSamples; s++) {
       params.tape.writeSample(params.targetTrackIndex, s, bouncedMono[s]);
     }
 

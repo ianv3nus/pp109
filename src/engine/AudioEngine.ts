@@ -129,7 +129,7 @@ import {
   TapeActivityIncrementalCache,
   TrackSignalActivityTuple,
 } from '../cassette/TapeActivity';
-import { fillReelGeometry, metersToNominalSeconds, nominalSecondsToMeters, ReelGeometry } from '../cassette/TapePosition';
+import { fillReelGeometry, metersToNominalSeconds, metersToSampleIndex, nominalSecondsToMeters, ReelGeometry } from '../cassette/TapePosition';
 import { BiquadFilter } from '../dsp/filters/BiquadFilter';
 import { DbxTypeIIEncoder } from '../dsp/noise-reduction/DbxTypeII';
 import { DolbyBEncoder, FOSTEX_X15_DOLBY_B_CONFIG } from '../dsp/noise-reduction/DolbyB';
@@ -271,6 +271,7 @@ import {
   type MixdownExportConfig,
   type MixdownVersionRecord,
 } from '../session/MixdownExporter';
+import type { RecordingRegion } from '../session/Recording';
 import {
   ChannelMixerState,
   createInitialSessionForMachine,
@@ -785,6 +786,31 @@ export class AudioEngine {
   ];
   private activeRecordGen = 1;
   private activeRecordNrMode: 'dolby-b' | 'off' | undefined = undefined;
+  private teac144PrintedRangesKey = '';
+  private pendingTeac144Prints: Promise<void> = Promise.resolve();
+  private teac144PrintPendingCount = 0;
+  private teac144PrintError: string | null = null;
+  private readonly tapeEditUndoStack: Array<{
+    trackIndex: 0 | 1 | 2 | 3;
+    startSample: number;
+    beforePcm: Float32Array;
+    afterPcm: Float32Array;
+    beforeRegions: RecordingRegion[];
+    afterRegions: RecordingRegion[];
+    label: string;
+  }> = [];
+  private readonly tapeEditRedoStack: Array<{
+    trackIndex: 0 | 1 | 2 | 3;
+    startSample: number;
+    beforePcm: Float32Array;
+    afterPcm: Float32Array;
+    beforeRegions: RecordingRegion[];
+    afterRegions: RecordingRegion[];
+    label: string;
+  }> = [];
+  private tapeEditHistoryBytes = 0;
+  private tapeEditHistoryContextKey = '';
+  private static readonly MAX_TAPE_EDIT_HISTORY_BYTES = 64 * 1024 * 1024;
   private auxReturnGainState = 0;
   private auxLoopbackState = false;
   private phonesLevelState = 0;
@@ -2212,7 +2238,8 @@ export class AudioEngine {
   private extractBinaryChunksForWorklet(
     trackIndices?: readonly number[],
     sourceTape: SparseTapeMedium = this.tape,
-    deck: 'primary' | 'secondary' = 'primary'
+    deck: 'primary' | 'secondary' = 'primary',
+    sampleRange?: { startSample: number; endSample: number }
   ): WorkletTapeChunk[] {
     const out: WorkletTapeChunk[] = [];
     const tracks = trackIndices ?? (deck === 'secondary' ? [0, 1] : [0, 1, 2, 3]);
@@ -2223,12 +2250,48 @@ export class AudioEngine {
         const start = chunkId * TAPE_CHUNK_SAMPLES;
         const len = Math.min(TAPE_CHUNK_SAMPLES, sourceTape.totalSamplesPerTrack - start);
         if (len <= 0) continue;
+        if (sampleRange && (start >= sampleRange.endSample || start + len <= sampleRange.startSample)) continue;
         const data = new Float32Array(len);
         sourceTape.readBlock(t, start, data, len);
         out.push({ trackIndex: t, chunkId, data, deck });
       }
     }
     return out;
+  }
+
+  private pushTeac144RegionToWorklet(
+    trackIndex: 0 | 1 | 2 | 3,
+    startMeters: number,
+    endMeters: number
+  ): void {
+    if (this.hardwareConfig.identity.machineId !== 'teac-144') return;
+    const printedSync = this.syncTeac144PrintedRangesToTape();
+    if ((!this.workletNode || this.audioBackend !== 'audioworklet') && !this.nativeAudioEngaged) return;
+    const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+    const speed = this.cassette.recordedSpeedMetersPerSec ??
+      this.hardwareConfig.cassette.defaultFormatSpec.nominalSpeedMetersPerSec;
+    const startSample = metersToSampleIndex(startMeters, sampleRate, speed);
+    const endSample = Math.min(
+      this.tape.totalSamplesPerTrack,
+      metersToSampleIndex(endMeters, sampleRate, speed)
+    );
+    if (endSample <= startSample) return;
+    const binaryChunks = this.extractBinaryChunksForWorklet(
+      [trackIndex],
+      this.tape,
+      'primary',
+      { startSample, endSample }
+    );
+    this.postWorkletMessage({
+      type: 'loadTapeChunks',
+      totalLengthMeters: this.cassette.totalLengthMeters,
+      nominalSpeedMetersPerSec: speed,
+      recordedTrackCount: this.cassette.recordedTrackCount ?? this.hardwareConfig.controls.trackCount,
+      binaryChunks,
+      replaceExisting: false,
+      replaceRange: { trackIndex, startSample, endSample },
+      printedRanges: printedSync.ranges,
+    });
   }
 
   private buildInitStateMessage(
@@ -2763,8 +2826,11 @@ export class AudioEngine {
     }
   }
 
-  public async syncWorkletTapeToMain(full = false, timeoutMs = 400): Promise<void> {
-    if ((!this.workletNode || this.audioBackend !== 'audioworklet') && !this.nativeAudioEngaged) return;
+  public async syncWorkletTapeToMain(full = false, timeoutMs = 400): Promise<boolean> {
+    if ((!this.workletNode || this.audioBackend !== 'audioworklet') && !this.nativeAudioEngaged) {
+      this.workletMayHavePendingTapeSync = false;
+      return true;
+    }
     const syncDeck = async (deck: 'primary' | 'secondary'): Promise<boolean> => {
       const attempt = async (retryUnacked: boolean): Promise<boolean> => {
         const requestId = `sync-${deck}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -2821,6 +2887,7 @@ export class AudioEngine {
     if (primaryOk && !this.isTransportActiveOrRecording()) {
       this.workletMayHavePendingTapeSync = false;
     }
+    return primaryOk;
   }
 
   private releaseLocalKernel(): void {
@@ -3917,12 +3984,130 @@ export class AudioEngine {
     }
   }
 
+  private buildTeac144PrintedRanges(): Array<Array<{ start: number; end: number }>> {
+    const ranges: Array<Array<{ start: number; end: number }>> = [[], [], [], []];
+    if (this.hardwareConfig.identity.machineId !== 'teac-144') return ranges;
+    const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+    const speed = this.cassette.recordedSpeedMetersPerSec ??
+      this.hardwareConfig.cassette.defaultFormatSpec.nominalSpeedMetersPerSec;
+    for (let track = 0; track < 4; track++) {
+      const recordings = this.session.tracks[track]?.recordings ?? [];
+      const activeWriteStart = this.activeRecordStartMeters !== null &&
+        this.activeRecordTracks.some((trackIndex) => trackIndex === track)
+        ? metersToSampleIndex(this.activeRecordStartMeters, sampleRate, speed)
+        : null;
+      for (const region of recordings) {
+        if (region.printVersion !== 1) continue;
+        const start = metersToSampleIndex(region.startPosition, sampleRate, speed);
+        let end = metersToSampleIndex(region.endPosition, sampleRate, speed);
+        if (activeWriteStart !== null) end = Math.min(end, activeWriteStart);
+        if (end > start) ranges[track].push({ start, end });
+      }
+      ranges[track].sort((a, b) => a.start - b.start);
+    }
+    return ranges;
+  }
+
+  private syncTeac144PrintedRangesToTape(): {
+    changed: boolean;
+    ranges: Array<Array<{ start: number; end: number }>>;
+  } {
+    const ranges = this.buildTeac144PrintedRanges();
+    if (this.hardwareConfig.identity.machineId !== 'teac-144') {
+      const changed = this.teac144PrintedRangesKey !== '';
+      if (changed) this.tape.clearPrintedRanges();
+      this.teac144PrintedRangesKey = '';
+      return { changed, ranges };
+    }
+    const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+    const speed = this.cassette.recordedSpeedMetersPerSec ??
+      this.hardwareConfig.cassette.defaultFormatSpec.nominalSpeedMetersPerSec;
+    const key = JSON.stringify([sampleRate, speed, ranges]);
+    if (key === this.teac144PrintedRangesKey) return { changed: false, ranges };
+    this.tape.replacePrintedRanges(ranges);
+    this.teac144PrintedRangesKey = key;
+    return { changed: true, ranges };
+  }
+
+  private printTeac144RecordedRegion(
+    trackIndex: 0 | 1 | 2 | 3,
+    startMeters: number,
+    endMeters: number,
+    nrMode: 'dolby-b' | 'off'
+  ): boolean {
+    if (this.hardwareConfig.identity.machineId !== 'teac-144' || endMeters <= startMeters) return false;
+    const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+    const speed = this.getActiveNominalSpeedMetersPerSec();
+    const startSample = metersToSampleIndex(startMeters, sampleRate, speed);
+    const endSample = Math.min(
+      this.tape.totalSamplesPerTrack,
+      metersToSampleIndex(endMeters, sampleRate, speed)
+    );
+    const sampleCount = endSample - startSample;
+    if (sampleCount <= 0) return false;
+
+    const printTransport = new TransportEngine(
+      this.cassette.totalLengthMeters,
+      this.hardwareConfig.transport,
+      this.hardwareConfig.cassette.defaultFormatSpec,
+      extractTransportControls(this.hardwareConfig.controls)
+    );
+    printTransport.setMediumWowFlutterPercent(getActiveMediumAdditionalWowFlutterPercent());
+    printTransport.seekToMetersWithPreRoll(startMeters, sampleRate);
+    printTransport.pressPlay();
+
+    const printKernel = new Tascam244DspKernel(
+      sampleRate,
+      this.tape,
+      printTransport,
+      this.hardwareConfig,
+      this.secondaryTape
+    );
+    try {
+      printKernel.setMonitoringMode('remix');
+      printKernel.setDolbyBEnabled(nrMode === 'dolby-b');
+      printKernel.setCassetteProfile(
+        this.cassette.formulationId,
+        this.getEffectiveCassetteBiasOffset(),
+        NORMAL_COERCIVITY_RETENTION,
+        [],
+        this.cassette.recordedCalibrationTrimDb ?? 0,
+        this.isPrimaryTapeWriteProtected()
+      );
+      printKernel.configureHeadCoupling({
+        cassette: { ...this.cassette, defects: [] },
+        activeMachineSpeedMps: speed,
+        experimentalLab: this.experimentalLabConfig,
+      });
+      const rendered = renderKernelOffline({
+        kernel: printKernel,
+        totalSamples: sampleCount,
+        blockSize: 256,
+        captureTrackOutputs: true,
+      });
+      const output = rendered.trackOutputs?.[trackIndex];
+      if (!output || output.length < sampleCount) return false;
+      const printedPcm = new Float32Array(sampleCount);
+      for (let i = 0; i < sampleCount; i++) {
+        const value = output[i] / 2.5;
+        if (!Number.isFinite(value)) return false;
+        printedPcm[i] = value;
+      }
+      this.tape.writeBlock(trackIndex, startSample, printedPcm, sampleCount);
+      this.tape.markPrintedRange(trackIndex, startSample, endSample);
+      return true;
+    } finally {
+      printKernel.dispose();
+    }
+  }
+
   private syncSessionToKernel(
     immediate = false,
     tapeSyncMode: 'full' | 'tracks' | 'none' = 'full',
     modifiedTracks?: readonly number[],
     forceFullInitState = false
   ): void {
+    const printedRangeSync = this.syncTeac144PrintedRangesToTape();
     this.ensureSanitizedUniversalRouting();
     this.syncAccessStateFromRouting();
     const curLoop = this.getNormalizedSessionLoop();
@@ -3936,6 +4121,7 @@ export class AudioEngine {
       this.applySessionStateToLocalKernel(immediate);
     }
 
+    let workletPrintedRangesMustBePushed = false;
     if ((this.workletNode && this.audioBackend === 'audioworklet') || this.nativeAudioEngaged) {
       const synced = this.workletSyncedState;
       const currentRecordedTrackCount =
@@ -3958,19 +4144,23 @@ export class AudioEngine {
 
       if (tapeSyncMode === 'full') {
         this.postWorkletMessage(this.buildInitStateMessage(true, false));
+        workletPrintedRangesMustBePushed = true;
       } else if (tapeSyncMode === 'none') {
         if (canUseIncrementalSync) {
           this.syncChangedWorkletDeltas(immediate);
         } else {
           this.postWorkletMessage(this.buildInitStateMessage(false, true));
+          workletPrintedRangesMustBePushed = true;
         }
       } else {
         if (canUseIncrementalSync) {
           this.syncChangedWorkletDeltas(immediate);
         } else {
           this.postWorkletMessage(this.buildInitStateMessage(false, true));
+          workletPrintedRangesMustBePushed = true;
         }
         if (modifiedTracks && modifiedTracks.length > 0) {
+          workletPrintedRangesMustBePushed = true;
           for (let i = 0; i < modifiedTracks.length; i++) {
             const trIdx = modifiedTracks[i];
             if (trIdx >= 0 && trIdx < 4) {
@@ -3997,6 +4187,9 @@ export class AudioEngine {
           }
         }
       }
+    }
+    if ((printedRangeSync.changed || workletPrintedRangesMustBePushed) && ((this.workletNode && this.audioBackend === 'audioworklet') || this.nativeAudioEngaged)) {
+      this.postWorkletMessage({ type: 'setPrintedTapeRanges', ranges: printedRangeSync.ranges });
     }
     this.recomputeAndPushLatencyCompensation();
   }
@@ -15271,13 +15464,18 @@ export class AudioEngine {
     trackRevisions: number[];
     changedTrackIndices: number[];
   }> {
+    await this.pendingTeac144Prints;
     const needsWorkletSync =
       Boolean(this.workletNode && this.audioBackend === 'audioworklet') &&
       (Boolean(options?.fullWorkletSync) ||
         this.workletMayHavePendingTapeSync ||
         this.isTransportActiveOrRecording());
     if (needsWorkletSync) {
-      await this.syncWorkletTapeToMain(Boolean(options?.fullWorkletSync));
+      const synchronized = await this.syncWorkletTapeToMain(Boolean(options?.fullWorkletSync));
+      if (!synchronized) {
+        throw new Error('No se pudo confirmar la sincronización de la cinta con el motor de audio. El guardado se canceló para no escribir una toma incompleta.');
+      }
+      this.syncTeac144PrintedRangesToTape();
     }
 
     const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
@@ -15311,7 +15509,34 @@ export class AudioEngine {
       const trimmedLen = tape.getTrackTrimmedSampleLength(t);
       const buf = trimmedLen === 0 ? AudioEngine.EMPTY_PCM_FLOAT32 : new Float32Array(trimmedLen);
       if (trimmedLen > 0) {
-        tape.readBlock(t, 0, buf, trimmedLen);
+        let cursor = 0;
+        let sliceStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        while (cursor < trimmedLen) {
+          const count = Math.min(TAPE_CHUNK_SAMPLES, trimmedLen - cursor);
+          tape.readBlock(t, cursor, buf.subarray(cursor, cursor + count), count);
+          cursor += count;
+          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          if (now - sliceStartedAt >= 6 && cursor < trimmedLen) {
+            await new Promise<void>((resolve) => {
+              let settled = false;
+              const finish = () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(fallbackTimer);
+                resolve();
+              };
+              const fallbackTimer = setTimeout(finish, 16);
+              if (typeof requestAnimationFrame === 'function') requestAnimationFrame(finish);
+            });
+            if (tape.getTrackRevision(t) !== revision || this.tape !== tape) {
+              throw new Error('La pista cambió mientras se preparaba el PCM para guardar. Volvé a detener el transporte e intentá guardar nuevamente.');
+            }
+            sliceStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          }
+        }
+        if (tape.getTrackRevision(t) !== revision || this.tape !== tape) {
+          throw new Error('La pista cambió mientras se preparaba el PCM para guardar. Volvé a detener el transporte e intentá guardar nuevamente.');
+        }
       }
       tracks[t] = buf;
       nextCacheEntries[t] = { revision, buffer: buf };
@@ -19955,10 +20180,19 @@ export class AudioEngine {
         : 'off'
       : undefined;
     if (this.activeRecordStartMeters !== null && this.activeRecordTracks.length > 0) {
+      const teacPrintJobs: Array<{ trackIndex: 0 | 1 | 2 | 3; regionId: string; startMeters: number; endMeters: number; nrMode: 'dolby-b' | 'off' }> = [];
       const start = this.activeRecordStartMeters;
       if (endMeters > start + 0.002) {
         for (const idx of this.activeRecordTracks) {
-          this.recordingEngine.commitRecordedRegion({
+          const regionNrMode = isYamaha
+            ? this.getYamahaTrackDolbyMode(idx)
+            : isCutec
+            ? 'off'
+            : this.hardwareConfig.identity.machineId === 'teac-144' &&
+              this.hardwareConfig.noiseReduction.system === 'dolby-b'
+            ? this.activeRecordNrMode ?? (this.isDolbyBEnabled() ? 'dolby-b' : 'off')
+            : clarionDolbyMode ?? x15DolbyMode;
+          const committedRegion = this.recordingEngine.commitRecordedRegion({
             session: this.session,
             cassette: this.cassette,
             trackIndex: idx,
@@ -19969,22 +20203,25 @@ export class AudioEngine {
             dbxEnabled:
               this.hardwareConfig.noiseReduction.system === 'dbx-type-ii' &&
               this.session.mixer.dbxGlobalEnabled,
-            nrMode: isYamaha
-              ? this.getYamahaTrackDolbyMode(idx)
-              : isCutec
-              ? 'off'
-              : this.hardwareConfig.identity.machineId === 'teac-144' &&
-                this.hardwareConfig.noiseReduction.system === 'dolby-b'
-              ? this.activeRecordNrMode ?? (this.isDolbyBEnabled() ? 'dolby-b' : 'off')
-              : clarionDolbyMode ?? x15DolbyMode,
+            nrMode: regionNrMode,
             operationType:
               !isYamaha && this.session.recordingMode === 'four-channel' ? 'four-ch-rec' : 'punch-in',
           });
+          if (this.hardwareConfig.identity.machineId === 'teac-144') {
+            teacPrintJobs.push({
+              trackIndex: idx,
+              regionId: committedRegion.id,
+              startMeters: start,
+              endMeters,
+              nrMode: regionNrMode === 'dolby-b' ? 'dolby-b' : 'off',
+            });
+          }
         }
       }
       this.activeRecordStartMeters = null;
       this.activeRecordTracks = [];
       this.activeRecordNrMode = undefined;
+      this.enqueueTeac144PrintJobs(teacPrintJobs);
     }
     if (isYamaha) {
       for (let t = 0; t < 4; t++) {
@@ -20079,6 +20316,228 @@ export class AudioEngine {
     this.recomputeTrackSignalActivity();
     this.releaseActiveTakeCompensationIfIdle();
     this.flushPendingPerformanceProfileOrContextRebuild();
+  }
+
+  private ensureTapeEditHistoryContext(): void {
+    const key = `${this.session.id}:${this.tape.tapeInstanceId}`;
+    if (key === this.tapeEditHistoryContextKey) return;
+    this.tapeEditUndoStack.length = 0;
+    this.tapeEditRedoStack.length = 0;
+    this.tapeEditHistoryBytes = 0;
+    this.tapeEditHistoryContextKey = key;
+  }
+
+  private cloneRecordingRegions(trackIndex: 0 | 1 | 2 | 3): RecordingRegion[] {
+    return (this.session.tracks[trackIndex]?.recordings ?? []).map((region) => ({ ...region }));
+  }
+
+  private pushTapeEditHistory(entry: {
+    trackIndex: 0 | 1 | 2 | 3;
+    startSample: number;
+    beforePcm: Float32Array;
+    afterPcm: Float32Array;
+    beforeRegions: RecordingRegion[];
+    afterRegions: RecordingRegion[];
+    label: string;
+  }): void {
+    this.ensureTapeEditHistoryContext();
+    const bytes = entry.beforePcm.byteLength + entry.afterPcm.byteLength;
+    if (bytes > AudioEngine.MAX_TAPE_EDIT_HISTORY_BYTES) return;
+    for (const redoEntry of this.tapeEditRedoStack) {
+      this.tapeEditHistoryBytes -= redoEntry.beforePcm.byteLength + redoEntry.afterPcm.byteLength;
+    }
+    this.tapeEditRedoStack.length = 0;
+    while (
+      this.tapeEditUndoStack.length > 0 &&
+      this.tapeEditHistoryBytes + bytes > AudioEngine.MAX_TAPE_EDIT_HISTORY_BYTES
+    ) {
+      const discarded = this.tapeEditUndoStack.shift()!;
+      this.tapeEditHistoryBytes -= discarded.beforePcm.byteLength + discarded.afterPcm.byteLength;
+    }
+    this.tapeEditUndoStack.push(entry);
+    this.tapeEditHistoryBytes += bytes;
+  }
+
+  public getTapeEditHistoryStatus(): { canUndo: boolean; canRedo: boolean; undoLabel?: string; redoLabel?: string } {
+    this.ensureTapeEditHistoryContext();
+    return {
+      canUndo: this.tapeEditUndoStack.length > 0,
+      canRedo: this.tapeEditRedoStack.length > 0,
+      ...(this.tapeEditUndoStack.length > 0 ? { undoLabel: this.tapeEditUndoStack[this.tapeEditUndoStack.length - 1].label } : {}),
+      ...(this.tapeEditRedoStack.length > 0 ? { redoLabel: this.tapeEditRedoStack[this.tapeEditRedoStack.length - 1].label } : {}),
+    };
+  }
+
+  public async undoTapeEdit(): Promise<boolean> {
+    this.ensureTapeEditHistoryContext();
+    if (this.isActivelyRecordingNow()) return false;
+    this.stop();
+    await this.pendingTeac144Prints;
+    const entry = this.tapeEditUndoStack.pop();
+    if (!entry) return false;
+    this.tape.writeBlock(entry.trackIndex, entry.startSample, entry.beforePcm);
+    this.session.tracks[entry.trackIndex].recordings = entry.beforeRegions.map((region) => ({ ...region }));
+    this.tapeEditRedoStack.push(entry);
+    if (this.hardwareConfig.identity.machineId === 'teac-144') {
+      const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+      const speed = this.cassette.recordedSpeedMetersPerSec ??
+        this.hardwareConfig.cassette.defaultFormatSpec.nominalSpeedMetersPerSec;
+      this.pushTeac144RegionToWorklet(
+        entry.trackIndex,
+        nominalSecondsToMeters(entry.startSample / sampleRate, speed),
+        nominalSecondsToMeters((entry.startSample + entry.beforePcm.length) / sampleRate, speed)
+      );
+    } else {
+      this.syncSessionToKernel(true, 'tracks', [entry.trackIndex]);
+    }
+    this.persistCurrentWorkspaceToCase();
+    this.recomputeTrackSignalActivity();
+    this.notifyAllListeners();
+    return true;
+  }
+
+  public async redoTapeEdit(): Promise<boolean> {
+    this.ensureTapeEditHistoryContext();
+    if (this.isActivelyRecordingNow()) return false;
+    this.stop();
+    await this.pendingTeac144Prints;
+    const entry = this.tapeEditRedoStack.pop();
+    if (!entry) return false;
+    this.tape.writeBlock(entry.trackIndex, entry.startSample, entry.afterPcm);
+    this.session.tracks[entry.trackIndex].recordings = entry.afterRegions.map((region) => ({ ...region }));
+    this.tapeEditUndoStack.push(entry);
+    if (this.hardwareConfig.identity.machineId === 'teac-144') {
+      const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+      const speed = this.cassette.recordedSpeedMetersPerSec ??
+        this.hardwareConfig.cassette.defaultFormatSpec.nominalSpeedMetersPerSec;
+      this.pushTeac144RegionToWorklet(
+        entry.trackIndex,
+        nominalSecondsToMeters(entry.startSample / sampleRate, speed),
+        nominalSecondsToMeters((entry.startSample + entry.beforePcm.length) / sampleRate, speed)
+      );
+    } else {
+      this.syncSessionToKernel(true, 'tracks', [entry.trackIndex]);
+    }
+    this.persistCurrentWorkspaceToCase();
+    this.recomputeTrackSignalActivity();
+    this.notifyAllListeners();
+    return true;
+  }
+
+  public getTeac144PrintStatus(): { pending: boolean; error: string | null } {
+    if (this.hardwareConfig.identity.machineId !== 'teac-144') {
+      return { pending: false, error: null };
+    }
+    return {
+      pending: this.teac144PrintPendingCount > 0,
+      error: this.teac144PrintError,
+    };
+  }
+
+  private enqueueTeac144PrintJobs(
+    jobs: Array<{
+      trackIndex: 0 | 1 | 2 | 3;
+      regionId: string;
+      startMeters: number;
+      endMeters: number;
+      nrMode: 'dolby-b' | 'off';
+    }>
+  ): void {
+    if (jobs.length === 0 || this.hardwareConfig.identity.machineId !== 'teac-144') return;
+    const sessionId = this.session.id;
+    const cassetteId = this.cassette.id;
+    const tapeRef = this.tape;
+    this.teac144PrintError = null;
+    this.teac144PrintPendingCount += jobs.length;
+    this.notifyAllListeners();
+    this.pendingTeac144Prints = this.pendingTeac144Prints.then(async () => {
+      let failed = false;
+      try {
+        if (
+          this.disposed ||
+          this.hardwareConfig.identity.machineId !== 'teac-144' ||
+          this.session.id !== sessionId ||
+          this.cassette.id !== cassetteId ||
+          this.tape !== tapeRef
+        ) return;
+        const synchronized = await this.syncWorkletTapeToMain(false, 1500);
+        if (!synchronized) {
+          this.teac144PrintError = 'No se pudo sincronizar la cinta del motor de audio. La toma quedó sin impresión final y se reproducirá por la cadena legacy.';
+          return;
+        }
+        if (
+          this.disposed ||
+          this.hardwareConfig.identity.machineId !== 'teac-144' ||
+          this.session.id !== sessionId ||
+          this.cassette.id !== cassetteId ||
+          this.tape !== tapeRef
+        ) return;
+        // Tape chunk synchronization writes full chunks; restore print metadata from the
+        // post-overwrite session regions before rendering the new unprinted take.
+        this.syncTeac144PrintedRangesToTape();
+        const printedTracks: number[] = [];
+        for (const job of jobs) {
+          const region = this.session.tracks[job.trackIndex]?.recordings.find((r) => r.id === job.regionId);
+          if (!region || region.printVersion === 1) continue;
+          const sampleRate = resolveSessionSampleRate(this.session.sampleRate, PROJECT_SAMPLE_RATE);
+          const speed = this.getActiveNominalSpeedMetersPerSec();
+          const startSample = metersToSampleIndex(job.startMeters, sampleRate, speed);
+          const endSample = Math.min(
+            this.tape.totalSamplesPerTrack,
+            metersToSampleIndex(job.endMeters, sampleRate, speed)
+          );
+          const sampleCount = Math.max(0, endSample - startSample);
+          if (sampleCount <= 0) continue;
+          const beforePcm = new Float32Array(sampleCount);
+          this.tape.readBlock(job.trackIndex, startSample, beforePcm, sampleCount);
+          const beforeRegions = this.cloneRecordingRegions(job.trackIndex);
+          if (this.printTeac144RecordedRegion(
+            job.trackIndex,
+            job.startMeters,
+            job.endMeters,
+            job.nrMode
+          )) {
+            region.printVersion = 1;
+            const afterPcm = new Float32Array(sampleCount);
+            this.tape.readBlock(job.trackIndex, startSample, afterPcm, sampleCount);
+            this.pushTapeEditHistory({
+              trackIndex: job.trackIndex,
+              startSample,
+              beforePcm,
+              afterPcm,
+              beforeRegions,
+              afterRegions: this.cloneRecordingRegions(job.trackIndex),
+              label: `Impresión final · Pista ${job.trackIndex + 1}`,
+            });
+            printedTracks.push(job.trackIndex);
+          } else {
+            failed = true;
+          }
+        }
+        if (printedTracks.length === 0) {
+          if (failed) this.teac144PrintError = 'Falló el render final de cinta. La toma quedó sin impresión y conservará su cadena de reproducción.';
+          return;
+        }
+        const pushed = new Set<number>();
+        for (const job of jobs) {
+          if (!printedTracks.includes(job.trackIndex) || pushed.has(job.trackIndex)) continue;
+          pushed.add(job.trackIndex);
+          this.pushTeac144RegionToWorklet(job.trackIndex, job.startMeters, job.endMeters);
+        }
+        this.teac144PrintError = failed
+          ? 'Una o más pistas no pudieron imprimirse; las pistas afectadas conservan la cadena de reproducción.'
+          : null;
+        this.persistCurrentWorkspaceToCase();
+        this.recomputeTrackSignalActivity();
+      } catch (error) {
+        this.teac144PrintError = error instanceof Error
+          ? `Falló la impresión final: ${error.message}`
+          : 'Falló la impresión final de cinta.';
+      } finally {
+        this.teac144PrintPendingCount = Math.max(0, this.teac144PrintPendingCount - jobs.length);
+        this.notifyAllListeners();
+      }
+    });
   }
 
   private lockActiveTakeCompensation(): void {
@@ -20332,10 +20791,10 @@ export class AudioEngine {
    * Executes authentic magnetic bounce (Spec 14.1–14.2) through the complete
    * Playback -> DBX Decoder -> Mixer -> DBX Encoder -> Record Amp/Tape chain.
    */
-  public bounceTracks(
+  public async bounceTracks(
     sourceTrackIndices: number[],
     targetTrackIndex: 0 | 1 | 2 | 3
-  ): { ok: boolean; error?: string } {
+  ): Promise<{ ok: boolean; error?: string }> {
     if (this.isPrimaryTapeWriteProtected()) {
       return {
         ok: false,
@@ -20343,6 +20802,14 @@ export class AudioEngine {
       };
     }
     this.stop();
+    if (this.hardwareConfig.identity.machineId === 'teac-144') {
+      await this.pendingTeac144Prints;
+      const tapeSynchronized = await this.syncWorkletTapeToMain(false, 1500);
+      if (!tapeSynchronized) {
+        return { ok: false, error: 'No se pudo sincronizar la cinta del motor de audio; el bounce no modificó la pista destino.' };
+      }
+      this.syncTeac144PrintedRangesToTape();
+    }
     const maxEndMeters = this.session.tracks.reduce(
       (acc, tr) => Math.max(acc, ...tr.recordings.map((r) => r.endPosition), 0),
       0
@@ -20352,6 +20819,14 @@ export class AudioEngine {
       4,
       metersToNominalSeconds(maxEndMeters, activeSpeed)
     );
+
+    const bounceSampleCount = Math.min(
+      this.tape.totalSamplesPerTrack,
+      Math.max(1, Math.floor(durationSec * this.session.sampleRate))
+    );
+    const bounceBeforePcm = new Float32Array(bounceSampleCount);
+    this.tape.readBlock(targetTrackIndex, 0, bounceBeforePcm, bounceSampleCount);
+    const bounceBeforeRegions = this.cloneRecordingRegions(targetTrackIndex);
 
     const isYamaha = this.hardwareConfig.identity.machineId === 'yamaha-mt44';
     const isClarion = this.hardwareConfig.identity.machineId === 'clarion-5500';
@@ -20650,10 +21125,51 @@ export class AudioEngine {
     });
 
     if (res.ok) {
+      let teacBounceRegion: { startMeters: number; endMeters: number } | null = null;
+      if (this.hardwareConfig.identity.machineId === 'teac-144') {
+        const targetRegions = this.session.tracks[targetTrackIndex]?.recordings ?? [];
+        const latestRegion = targetRegions.reduce<typeof targetRegions[number] | null>(
+          (latest, region) => !latest || region.recordedAtIso > latest.recordedAtIso ? region : latest,
+          null
+        );
+        if (latestRegion) {
+          const printed = this.printTeac144RecordedRegion(
+            targetTrackIndex,
+            latestRegion.startPosition,
+            latestRegion.endPosition,
+            latestRegion.nrMode === 'dolby-b' ? 'dolby-b' : 'off'
+          );
+          if (printed) {
+            latestRegion.printVersion = 1;
+            this.teac144PrintError = null;
+          } else {
+            this.teac144PrintError = 'Falló la impresión final del bounce; el destino quedó sin imprimir y conservará la cadena de reproducción.';
+          }
+          teacBounceRegion = {
+            startMeters: latestRegion.startPosition,
+            endMeters: latestRegion.endPosition,
+          };
+        }
+      }
       if (isYamaha) {
         this.syncYamahaRecordedRegionsFromSession();
       }
-      this.syncSessionToKernel(true, 'tracks', [targetTrackIndex]);
+      const bounceAfterPcm = new Float32Array(bounceSampleCount);
+      this.tape.readBlock(targetTrackIndex, 0, bounceAfterPcm, bounceSampleCount);
+      this.pushTapeEditHistory({
+        trackIndex: targetTrackIndex,
+        startSample: 0,
+        beforePcm: bounceBeforePcm,
+        afterPcm: bounceAfterPcm,
+        beforeRegions: bounceBeforeRegions,
+        afterRegions: this.cloneRecordingRegions(targetTrackIndex),
+        label: `Bounce magnético · Pista ${targetTrackIndex + 1}`,
+      });
+      if (teacBounceRegion) {
+        this.pushTeac144RegionToWorklet(targetTrackIndex, teacBounceRegion.startMeters, teacBounceRegion.endMeters);
+      } else {
+        this.syncSessionToKernel(true, 'tracks', [targetTrackIndex]);
+      }
       this.recomputeTrackSignalActivity();
       this.onUpdate?.();
     }
