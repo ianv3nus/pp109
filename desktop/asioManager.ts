@@ -218,7 +218,6 @@ export class DesktopAsioManager {
           'start',
           'stop',
           'recover',
-          'waitForCaptureBlock',
           'dispose',
         ];
         const missingExports = requiredExports.filter((fn) => typeof mod[fn] !== 'function');
@@ -364,25 +363,17 @@ export class DesktopAsioManager {
           nativeWaitAvailable: ev.nativeWaitAvailable,
           nativeWaitError: ev.nativeWaitError,
         };
-        if (!ev.nativeWaitAvailable) {
-          const reason =
-            ev.nativeWaitError ??
-            'El worker ASIO no pudo inicializar waitForCaptureBlock(); se detiene el stream para evitar busy-spin.';
+        if (!ev.nativeWaitAvailable && ev.nativeWaitError) {
+          const reason = ev.nativeWaitError;
           this.pendingWorkerCommands = [];
           this.logger.log('ERROR', 'dsp-worker', reason);
           this.stopMonitorTimer();
           if (this.addon) {
-            try {
-              void this.addon.stop().catch((err) => {
-                this.logger.log('ERROR', 'stop', 'Exception during addon.stop() after native wait failure', {
-                  error: err instanceof Error ? err.message : String(err),
-                });
-              });
-            } catch (err) {
-              this.logger.log('ERROR', 'stop', 'Exception during addon.stop() after native wait failure', {
+            void this.addon.stop().catch((err) => {
+              this.logger.log('ERROR', 'stop', 'Exception during addon.stop() after worker wait initialization failure', {
                 error: err instanceof Error ? err.message : String(err),
               });
-            }
+            });
           }
           const status = this.getStatus();
           status.state = 'error';
@@ -391,6 +382,9 @@ export class DesktopAsioManager {
           status.lastError = reason;
           this.callbacks.onStatusChange(status);
           return;
+        }
+        if (!ev.nativeWaitAvailable) {
+          this.logger.log('INFO', 'dsp-worker', 'Worker uses bounded 1 ms SAB polling; native addon remains loaded only in Electron Main.');
         }
         while (this.pendingWorkerCommands.length > 0) {
           const cmd = this.pendingWorkerCommands.shift();
@@ -768,13 +762,6 @@ export class DesktopAsioManager {
         this.callbacks.onStatusChange(status);
         return { ok: false, status, error };
       }
-      if (typeof addon.waitForCaptureBlock !== 'function') {
-        const error = 'El addon ASIO no exporta waitForCaptureBlock(); no se puede iniciar el stream sin espera nativa eficiente.';
-        this.logger.log('ERROR', 'start', error);
-        const status = this.buildUnavailableStatus(error);
-        this.callbacks.onStatusChange(status);
-        return { ok: false, status, error };
-      }
       if (!this.ensureSharedBuffers()) {
         const error = 'No se pudieron vincular los SharedArrayBuffers lock-free con el addon ASIO.';
         this.logger.log('ERROR', 'start', error);
@@ -887,11 +874,6 @@ export class DesktopAsioManager {
       const addon = this.ensureAddonLoaded();
       if (!addon) {
         const error = this.addonLoadError ?? 'Addon nativo ASIO no disponible.';
-        this.logger.log('ERROR', 'recover', error);
-        return { ok: false, status: this.buildUnavailableStatus(error), error };
-      }
-      if (typeof addon.waitForCaptureBlock !== 'function') {
-        const error = 'El addon ASIO no exporta waitForCaptureBlock(); no se puede recuperar el stream sin espera nativa eficiente.';
         this.logger.log('ERROR', 'recover', error);
         return { ok: false, status: this.buildUnavailableStatus(error), error };
       }
