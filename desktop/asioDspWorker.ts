@@ -261,6 +261,8 @@ function buildForensicWorkerSnapshot(): ForensicWorkerSnapshot {
       rssBytes: mu.rss,
       heapUsedBytes: mu.heapUsed,
       heapTotalBytes: mu.heapTotal,
+      externalBytes: mu.external,
+      arrayBuffersBytes: mu.arrayBuffers,
     };
   } catch {
     workerMemory = null;
