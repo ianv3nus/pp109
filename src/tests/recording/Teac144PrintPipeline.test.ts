@@ -112,6 +112,66 @@ describe('TEAC 144 print pipeline', () => {
     }
   });
 
+  it('finalizes a region asynchronously and supports PCM Undo/Redo', async () => {
+    const sampleRate = 44100;
+    const engine = new AudioEngine(undefined, {
+      machineId: 'teac-144',
+      sampleRate,
+    });
+    try {
+      const tape = engine.getTapeMedium();
+      const speed = engine.getHardwareConfig().cassette.defaultFormatSpec.nominalSpeedMetersPerSec;
+      const source = makeTone(sampleRate, 4096, 733);
+      tape.writeBlock(0, 0, source);
+      const endMeters = (source.length / sampleRate) * speed;
+      const internals = engine as unknown as {
+        session: ReturnType<AudioEngine['getSnapshot']>['session'];
+        cassette: ReturnType<AudioEngine['getSnapshot']>['cassette'];
+        enqueueTeac144PrintJobs: (jobs: Array<{
+          trackIndex: 0;
+          regionId: string;
+          startMeters: number;
+          endMeters: number;
+          nrMode: 'dolby-b' | 'off';
+        }>) => void;
+        pendingTeac144Prints: Promise<void>;
+      };
+      const region = engine.recordingEngine.commitRecordedRegion({
+        session: internals.session,
+        cassette: internals.cassette,
+        trackIndex: 0,
+        startMeters: 0,
+        endMeters,
+        generation: 1,
+        recordingLevel: 0,
+        dbxEnabled: false,
+        nrMode: 'dolby-b',
+      });
+      internals.enqueueTeac144PrintJobs([{
+        trackIndex: 0,
+        regionId: region.id,
+        startMeters: 0,
+        endMeters,
+        nrMode: 'dolby-b',
+      }]);
+      await internals.pendingTeac144Prints;
+
+      expect(engine.getSnapshot().session.tracks[0].recordings[0].printVersion).toBe(1);
+      expect(tape.isSamplePrinted(0, 0)).toBe(true);
+      expect(engine.getTapeEditHistoryStatus().canUndo).toBe(true);
+
+      expect(await engine.undoTapeEdit()).toBe(true);
+      expect(engine.getSnapshot().session.tracks[0].recordings[0].printVersion).toBeUndefined();
+      expect(tape.isSamplePrinted(0, 0)).toBe(false);
+
+      expect(await engine.redoTapeEdit()).toBe(true);
+      expect(engine.getSnapshot().session.tracks[0].recordings[0].printVersion).toBe(1);
+      expect(tape.isSamplePrinted(0, 0)).toBe(true);
+    } finally {
+      engine.dispose();
+    }
+  });
+
   it('bypasses playback head, tape stage and Dolby B for already printed samples', () => {
     const sampleRate = 44100;
     const cassette = createCassetteState({ id: 'cas-teac-print-bypass', label: 'TEAC print bypass' });
