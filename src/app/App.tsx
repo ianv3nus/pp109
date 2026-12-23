@@ -617,16 +617,17 @@ export const App: React.FC = () => {
           let savedAtIso = new Date().toISOString();
 
           if (dirAdapter) {
+            // A linked directory is the single canonical project destination.
+            // Do not serialize/write the same complete PCM project a second time to IndexedDB.
             const res = await saveProjectToDirectory(dirAdapter, payload);
             if (!isCurrentEpoch()) return;
             backupCreated = res.backupCreated;
             skippedDuplicateBackup = res.skippedDuplicateBackup;
             savedAtIso = res.manifest.updatedAtIso;
-          }
-
-          const localRes = await saveLocalProjectRecord(payload);
-          if (!isCurrentEpoch()) return;
-          if (!dirAdapter) {
+          } else {
+            // Without a linked directory, IndexedDB is the canonical destination.
+            const localRes = await saveLocalProjectRecord(payload);
+            if (!isCurrentEpoch()) return;
             backupCreated = localRes.backupCreated;
             skippedDuplicateBackup = localRes.skippedDuplicateBackup;
             savedAtIso = localRes.record.updatedAtIso;
@@ -648,7 +649,9 @@ export const App: React.FC = () => {
                 ? 'Sin cambios desde el último respaldo (duplicado evitado)'
                 : prev.lastBackupStatusNote,
           }));
-          await refreshLocalProjects();
+          if (!dirAdapter) {
+            await refreshLocalProjects();
+          }
         },
         options,
         () => engine.isTransportActiveOrRecording()
