@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -269,9 +270,21 @@ napi_value fnGetHostInfo(napi_env env, napi_callback_info /*info*/) {
   return obj;
 }
 
-napi_value fnEnumerateDrivers(napi_env env, napi_callback_info /*info*/) {
-  auto& s = getAddonState();
-  const auto list = s.host->enumerateDrivers();
+
+enum class AsyncOperationKind { Enumerate, Start, Stop, Recover, OpenControlPanel, RefreshLatencies, Dispose };
+
+struct AsyncOperationData {
+  AsyncOperationKind kind;
+  napi_async_work work = nullptr;
+  napi_deferred deferred = nullptr;
+  AsioStartRequest startRequest;
+  std::vector<AsioDriverDescriptor> drivers;
+  AsioOperationResult operation;
+  bool boolResult = false;
+  std::string error;
+};
+
+napi_value buildDriverArrayObject(napi_env env, const std::vector<AsioDriverDescriptor>& list) {
   napi_value arr = nullptr;
   napi_create_array_with_length(env, list.size(), &arr);
   for (std::size_t i = 0; i < list.size(); ++i) {
@@ -290,24 +303,123 @@ napi_value fnEnumerateDrivers(napi_env env, napi_callback_info /*info*/) {
     setProp(env, obj, "available", makeBool(env, d.available));
     setProp(env, obj, "unavailableReason",
             d.unavailableReason.empty() ? makeNull(env) : makeString(env, d.unavailableReason));
-
     napi_value srArr = nullptr;
     napi_create_array_with_length(env, d.supportedSampleRatesHz.size(), &srArr);
     for (std::size_t k = 0; k < d.supportedSampleRatesHz.size(); ++k) {
       napi_set_element(env, srArr, static_cast<std::uint32_t>(k), makeUint32(env, d.supportedSampleRatesHz[k]));
     }
     setProp(env, obj, "supportedSampleRatesHz", srArr);
-
     napi_value bufArr = nullptr;
     napi_create_array_with_length(env, d.supportedBufferFrames.size(), &bufArr);
     for (std::size_t k = 0; k < d.supportedBufferFrames.size(); ++k) {
       napi_set_element(env, bufArr, static_cast<std::uint32_t>(k), makeUint32(env, d.supportedBufferFrames[k]));
     }
     setProp(env, obj, "supportedBufferFrames", bufArr);
-
     napi_set_element(env, arr, static_cast<std::uint32_t>(i), obj);
   }
   return arr;
+}
+
+void executeAsyncOperation(napi_env /*env*/, void* data) {
+  auto* task = static_cast<AsyncOperationData*>(data);
+  auto& state = getAddonState();
+  try {
+    switch (task->kind) {
+      case AsyncOperationKind::Enumerate:
+        task->drivers = state.host->enumerateDrivers();
+        break;
+      case AsyncOperationKind::Start:
+        task->operation = state.host->start(task->startRequest);
+        break;
+      case AsyncOperationKind::Stop:
+        task->operation = state.host->stop();
+        break;
+      case AsyncOperationKind::Recover:
+        task->operation = state.host->recover();
+        break;
+      case AsyncOperationKind::OpenControlPanel:
+        task->operation = state.host->openControlPanel();
+        break;
+      case AsyncOperationKind::RefreshLatencies:
+        task->boolResult = state.host->refreshLatencies();
+        break;
+      case AsyncOperationKind::Dispose:
+        state.host->dispose();
+        task->boolResult = state.host->isSafeToDestroy();
+        break;
+    }
+  } catch (const std::exception& ex) {
+    task->error = ex.what();
+  } catch (...) {
+    task->error = "Unknown native ASIO operation failure.";
+  }
+}
+
+void completeAsyncOperation(napi_env env, napi_status status, void* data) {
+  std::unique_ptr<AsyncOperationData> task(static_cast<AsyncOperationData*>(data));
+  napi_value result = nullptr;
+  if (status != napi_ok && task->error.empty()) {
+    task->error = "Native ASIO operation was cancelled before completion.";
+  }
+  if (!task->error.empty()) {
+    napi_value message = makeString(env, task->error);
+    napi_value error = nullptr;
+    napi_create_error(env, nullptr, message, &error);
+    napi_reject_deferred(env, task->deferred, error);
+  } else {
+    switch (task->kind) {
+      case AsyncOperationKind::Enumerate:
+        result = buildDriverArrayObject(env, task->drivers);
+        break;
+      case AsyncOperationKind::Start:
+      case AsyncOperationKind::Stop:
+      case AsyncOperationKind::Recover:
+      case AsyncOperationKind::OpenControlPanel:
+        result = buildOperationResultObject(env, task->operation);
+        break;
+      case AsyncOperationKind::RefreshLatencies:
+        result = makeBool(env, task->boolResult);
+        break;
+      case AsyncOperationKind::Dispose:
+        result = makeBool(env, task->boolResult);
+        if (task->boolResult) getAddonState().releaseRefs(env);
+        break;
+    }
+    napi_resolve_deferred(env, task->deferred, result);
+  }
+  if (task->work) napi_delete_async_work(env, task->work);
+}
+
+napi_value queueAsyncOperation(napi_env env, AsyncOperationData* rawTask) {
+  napi_value promise = nullptr;
+  napi_create_promise(env, &rawTask->deferred, &promise);
+  napi_value resourceName = makeString(env, "TEAC144 native ASIO control operation");
+  napi_status status = napi_create_async_work(
+      env, nullptr, resourceName, executeAsyncOperation, completeAsyncOperation, rawTask, &rawTask->work);
+  if (status != napi_ok) {
+    napi_value message = makeString(env, "Could not create background ASIO operation.");
+    napi_value error = nullptr;
+    napi_create_error(env, nullptr, message, &error);
+    napi_reject_deferred(env, rawTask->deferred, error);
+    delete rawTask;
+    return promise;
+  }
+  status = napi_queue_async_work(env, rawTask->work);
+  if (status != napi_ok) {
+    napi_delete_async_work(env, rawTask->work);
+    napi_value message = makeString(env, "Could not queue background ASIO operation.");
+    napi_value error = nullptr;
+    napi_create_error(env, nullptr, message, &error);
+    napi_reject_deferred(env, rawTask->deferred, error);
+    delete rawTask;
+  }
+  return promise;
+}
+
+napi_value fnEnumerateDrivers(napi_env env, napi_callback_info /*info*/) {
+  auto* task = new AsyncOperationData();
+  task->kind = AsyncOperationKind::Enumerate;
+  return queueAsyncOperation(env, task);
 }
 
 napi_value fnAttachSharedBuffers(napi_env env, napi_callback_info info) {
@@ -368,36 +480,36 @@ napi_value fnStart(napi_env env, napi_callback_info info) {
   std::size_t argc = 1;
   napi_value args[1] = {};
   napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-
-  AsioStartRequest req;
+  auto* task = new AsyncOperationData();
+  task->kind = AsyncOperationKind::Start;
   if (argc >= 1 && args[0]) {
-    req.deviceId = getStringProp(env, args[0], "deviceId");
-    req.sampleRateHz = getUint32Prop(env, args[0], "sampleRateHz", 44100);
-    req.preferredBufferFrames = getUint32Prop(env, args[0], "preferredBufferFrames", 256);
-    req.requestedInputChannels = getUint32Prop(env, args[0], "channelCount", 6);
-    req.requestedOutputChannels = 2;
+    task->startRequest.deviceId = getStringProp(env, args[0], "deviceId");
+    task->startRequest.sampleRateHz = getUint32Prop(env, args[0], "sampleRateHz", 44100);
+    task->startRequest.preferredBufferFrames = getUint32Prop(env, args[0], "preferredBufferFrames", 256);
+    task->startRequest.requestedInputChannels = getUint32Prop(env, args[0], "channelCount", 6);
+    task->startRequest.requestedOutputChannels = 2;
   }
-
-  auto& s = getAddonState();
-  if (!s.ownerEnv) {
-    s.ownerEnv = env;
-  }
-  return buildOperationResultObject(env, s.host->start(req));
+  auto& state = getAddonState();
+  if (!state.ownerEnv) state.ownerEnv = env;
+  return queueAsyncOperation(env, task);
 }
 
 napi_value fnStop(napi_env env, napi_callback_info /*info*/) {
-  auto& s = getAddonState();
-  return buildOperationResultObject(env, s.host->stop());
+  auto* task = new AsyncOperationData();
+  task->kind = AsyncOperationKind::Stop;
+  return queueAsyncOperation(env, task);
 }
 
 napi_value fnRecover(napi_env env, napi_callback_info /*info*/) {
-  auto& s = getAddonState();
-  return buildOperationResultObject(env, s.host->recover());
+  auto* task = new AsyncOperationData();
+  task->kind = AsyncOperationKind::Recover;
+  return queueAsyncOperation(env, task);
 }
 
 napi_value fnOpenControlPanel(napi_env env, napi_callback_info /*info*/) {
-  auto& s = getAddonState();
-  return buildOperationResultObject(env, s.host->openControlPanel());
+  auto* task = new AsyncOperationData();
+  task->kind = AsyncOperationKind::OpenControlPanel;
+  return queueAsyncOperation(env, task);
 }
 
 napi_value fnGetCapabilities(napi_env env, napi_callback_info /*info*/) {
@@ -432,11 +544,17 @@ napi_value fnConsumeResetRequested(napi_env env, napi_callback_info /*info*/) {
 }
 
 napi_value fnRefreshLatenciesIfNeeded(napi_env env, napi_callback_info /*info*/) {
-  auto& s = getAddonState();
-  if (!s.pipeline.consumeLatencyRefreshRequested()) {
-    return makeBool(env, false);
+  auto& state = getAddonState();
+  if (!state.pipeline.consumeLatencyRefreshRequested()) {
+    napi_deferred deferred = nullptr;
+    napi_value promise = nullptr;
+    napi_create_promise(env, &deferred, &promise);
+    napi_resolve_deferred(env, deferred, makeBool(env, false));
+    return promise;
   }
-  return makeBool(env, s.host->refreshLatencies());
+  auto* task = new AsyncOperationData();
+  task->kind = AsyncOperationKind::RefreshLatencies;
+  return queueAsyncOperation(env, task);
 }
 
 napi_value fnArmLoopbackProbe(napi_env env, napi_callback_info info) {
@@ -532,13 +650,9 @@ napi_value fnConsumeDiagnosticEvents(napi_env env, napi_callback_info /*info*/) 
 }
 
 napi_value fnDispose(napi_env env, napi_callback_info /*info*/) {
-  auto& s = getAddonState();
-  s.host->dispose();
-  if (!s.host->isSafeToDestroy()) {
-    return makeBool(env, false);
-  }
-  s.releaseRefs(env);
-  return makeBool(env, true);
+  auto* task = new AsyncOperationData();
+  task->kind = AsyncOperationKind::Dispose;
+  return queueAsyncOperation(env, task);
 }
 
 void onEnvCleanup(void* arg) {
