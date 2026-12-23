@@ -358,6 +358,7 @@ import {
   PerformanceProfileId,
   resolvePerformanceProfile,
 } from './PerformanceProfile';
+import { AudioEditHistory } from '../session/AudioEditHistory';
 import { RecordingEngine } from './RecordingEngine';
 import { extractTransportControls, TransportEngine, transportSnapshotsEqual } from './TransportEngine';
 import { WorkletInboundMessage, WorkletOutboundMessage, WorkletTapeChunk } from './WorkletProcessorCore';
@@ -481,6 +482,7 @@ export class AudioEngine {
   private hardwareConfig: PortastudioHardwareConfig;
   private _machine: Machine;
   public readonly recordingEngine: RecordingEngine;
+  private readonly audioEditHistory = new AudioEditHistory(24, 256 * 1024 * 1024);
 
   public get machine(): Machine {
     return this._machine;
@@ -20343,6 +20345,7 @@ export class AudioEngine {
       };
     }
     this.stop();
+    const beforeBounceEdit = this.captureTapeTrackEditSnapshot(targetTrackIndex);
     const maxEndMeters = this.session.tracks.reduce(
       (acc, tr) => Math.max(acc, ...tr.recordings.map((r) => r.endPosition), 0),
       0
@@ -20653,11 +20656,101 @@ export class AudioEngine {
       if (isYamaha) {
         this.syncYamahaRecordedRegionsFromSession();
       }
+      const afterBounceEdit = this.captureTapeTrackEditSnapshot(targetTrackIndex);
+      this.audioEditHistory.push({
+        id: `bounce-${Date.now()}-${targetTrackIndex}`,
+        label: `Bounce a Pista ${targetTrackIndex + 1}`,
+        bytes: beforeBounceEdit.bytes + afterBounceEdit.bytes,
+        undo: () => this.restoreTapeTrackEditSnapshot(beforeBounceEdit),
+        redo: () => this.restoreTapeTrackEditSnapshot(afterBounceEdit),
+      });
       this.syncSessionToKernel(true, 'tracks', [targetTrackIndex]);
       this.recomputeTrackSignalActivity();
       this.onUpdate?.();
     }
     return { ok: res.ok, error: res.error };
+  }
+
+  public canUndoAudioEdit(): boolean {
+    return this.audioEditHistory.canUndo();
+  }
+
+  public canRedoAudioEdit(): boolean {
+    return this.audioEditHistory.canRedo();
+  }
+
+  public undoAudioEdit(): { ok: boolean; label?: string; error?: string } {
+    this.stop();
+    try {
+      const label = this.audioEditHistory.undo();
+      if (!label) return { ok: false, error: 'No hay operaciones para deshacer.' };
+      this.syncSessionToKernel(true, 'tracks');
+      this.recomputeTrackSignalActivity();
+      this.onUpdate?.();
+      return { ok: true, label };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  public redoAudioEdit(): { ok: boolean; label?: string; error?: string } {
+    this.stop();
+    try {
+      const label = this.audioEditHistory.redo();
+      if (!label) return { ok: false, error: 'No hay operaciones para rehacer.' };
+      this.syncSessionToKernel(true, 'tracks');
+      this.recomputeTrackSignalActivity();
+      this.onUpdate?.();
+      return { ok: true, label };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  private captureTapeTrackEditSnapshot(trackIndex: number): {
+    trackIndex: number;
+    chunks: Array<{ chunkId: number; data: Float32Array }>;
+    recordings: any[];
+    sessionHistory: any[];
+    magneticState: any;
+    cassetteHistory: any[];
+    generations: any[];
+    bytes: number;
+  } {
+    const chunkIds = this.tape.getAllocatedChunkIds(trackIndex);
+    const chunks = chunkIds.map((chunkId) => {
+      const data = new Float32Array(TAPE_CHUNK_SAMPLES);
+      const start = chunkId * TAPE_CHUNK_SAMPLES;
+      const length = Math.min(TAPE_CHUNK_SAMPLES, this.tape.totalSamplesPerTrack - start);
+      for (let i = 0; i < length; i++) data[i] = this.tape.readSample(trackIndex, start + i);
+      return { chunkId, data };
+    });
+    const recordings = JSON.parse(JSON.stringify(this.session.tracks[trackIndex]?.recordings ?? []));
+    const sessionHistory = JSON.parse(JSON.stringify(this.session.history));
+    const magneticState = { ...this.cassette.magneticState };
+    const cassetteHistory = JSON.parse(JSON.stringify(this.cassette.history.entries));
+    const generations = JSON.parse(JSON.stringify(this.cassette.generations));
+    const bytes =
+      chunks.reduce((sum, chunk) => sum + chunk.data.byteLength, 0) +
+      new TextEncoder().encode(JSON.stringify({ recordings, sessionHistory, magneticState, cassetteHistory, generations })).byteLength;
+    return { trackIndex, chunks, recordings, sessionHistory, magneticState, cassetteHistory, generations, bytes };
+  }
+
+  private restoreTapeTrackEditSnapshot(snapshot: ReturnType<AudioEngine['captureTapeTrackEditSnapshot']>): void {
+    const { trackIndex } = snapshot;
+    this.tape.eraseRange(trackIndex, 0, this.tape.totalSamplesPerTrack, 0);
+    for (const chunk of snapshot.chunks) {
+      this.tape.writeOwnedChunk(trackIndex, chunk.chunkId, chunk.data.slice());
+    }
+    if (this.session.tracks[trackIndex]) {
+      this.session.tracks[trackIndex].recordings = JSON.parse(JSON.stringify(snapshot.recordings));
+    }
+    this.session.history = JSON.parse(JSON.stringify(snapshot.sessionHistory));
+    this.cassette.magneticState = { ...snapshot.magneticState };
+    this.cassette.history.entries = JSON.parse(JSON.stringify(snapshot.cassetteHistory));
+    this.cassette.generations = JSON.parse(JSON.stringify(snapshot.generations));
+    this.session.cassette = this.cassette;
+    this.persistCurrentWorkspaceToCase();
   }
 
   private getOfflineMixdownHost(): OfflineMixdownHost {
