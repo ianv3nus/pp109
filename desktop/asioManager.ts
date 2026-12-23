@@ -831,6 +831,26 @@ export class DesktopAsioManager {
 
   public async stopStream(): Promise<Record<string, unknown>> {
     this.logger.log('INFO', 'stop', 'stopStream requested');
+    // Stop must not overtake an in-flight start/recover operation. Otherwise the
+    // native STA queue can stop the driver while the start continuation still
+    // creates the DSP Worker and posts a fresh start command.
+    const operationBeforeStop = this.activeControlOp;
+    if (operationBeforeStop) {
+      const waitDeadline = Date.now() + 32000;
+      while (this.activeControlOp !== null && Date.now() < waitDeadline) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      }
+      if (this.activeControlOp !== null) {
+        const error = `No se pudo detener ASIO de forma segura: sigue en curso la operación ${this.activeControlOp}.`;
+        this.logger.log('ERROR', 'stop', error, { operationBeforeStop });
+        const status = this.getStatus();
+        status.lastError = error;
+        return status;
+      }
+      if (operationBeforeStop === 'stop') {
+        return this.getStatus();
+      }
+    }
     const prevOp = this.activeControlOp;
     this.activeControlOp = 'stop';
     try {
