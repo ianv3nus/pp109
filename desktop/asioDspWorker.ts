@@ -1,6 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { performance } from 'node:perf_hooks';
-import { createRequire } from 'node:module';
 import {
   WorkletProcessorCore,
   type WorkletInboundMessage,
@@ -39,32 +38,17 @@ const outCh = initData.outputChannels;
 const cap = initData.capacityFrames;
 const mask = cap - 1;
 
-// Real ASIO mode requires native waitForCaptureBlock (SetEvent on Win32 / eventfd on Linux).
-// Only standalone software tests (addonPath === null && requireNativeWait === false) use the timed fallback.
-const requireNativeWait = initData.requireNativeWait ?? initData.addonPath !== null;
-const FALLBACK_POLL_INTERVAL_MS = 4;
-let nativeWaitForCapture: ((lastSeq: number, timeoutMs: number) => boolean) | null = null;
-let nativeWaitError: string | null = null;
-if (initData.addonPath) {
-  try {
-    const req = createRequire(__filename);
-    const addon = req(initData.addonPath) as {
-      waitForCaptureBlock?: (lastSeq: number, timeoutMs: number) => boolean;
-    };
-    if (typeof addon.waitForCaptureBlock === 'function') {
-      nativeWaitForCapture = addon.waitForCaptureBlock.bind(addon);
-    } else {
-      nativeWaitError = `Addon ASIO en ${initData.addonPath} no exporta waitForCaptureBlock().`;
-    }
-  } catch (err) {
-    nativeWaitError = `No se pudo cargar el addon ASIO en ${initData.addonPath}: ${
-      err instanceof Error ? err.message : String(err)
-    }`;
-  }
-} else if (requireNativeWait) {
-  nativeWaitError = 'Falta addonPath para inicializar waitForCaptureBlock() en el worker ASIO.';
+// Never load a native Node addon from this Worker. Electron explicitly warns that
+// process.dlopen/native module initialization is not Worker-thread safe. The native
+// ASIO callback publishes capture blocks into the SAB; this worker checks that ring
+// on a bounded 1 ms timer. This keeps all native driver ownership in Electron Main.
+const FALLBACK_POLL_INTERVAL_MS = 1;
+function resolveNativeWaitForCapture(): ((lastSeq: number, timeoutMs: number) => boolean) | null {
+  return null;
 }
-const nativeWaitAvailable = nativeWaitForCapture !== null;
+const nativeWaitForCapture = resolveNativeWaitForCapture();
+const nativeWaitAvailable = false;
+const nativeWaitError: string | null = null;
 
 function postEvent(ev: AsioWorkerEvent): void {
   let transfers: ArrayBuffer[] = [];
