@@ -450,7 +450,7 @@ export class DesktopAsioManager {
     this.worker = worker;
   }
 
-  private async stopWorkerAndWaitAck(timeoutMs = 150): Promise<void> {
+  private async stopWorkerAndWaitAck(timeoutMs = 1000): Promise<void> {
     if (!this.worker) return;
     // A Worker does not accept commands from this manager until its ready event.
     // If stop arrives during startup, cancel any queued start before it can be
