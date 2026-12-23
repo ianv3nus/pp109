@@ -113,6 +113,15 @@ async function verifyAsioWorkerLifecycle() {
     const ready = await waitForMessage('ready', 15000);
     assert.equal(ready.nativeWaitAvailable, false, 'DSP Worker must not load a native wait addon');
     assert.equal(ready.nativeWaitError, null, 'DSP Worker must initialize without native addon errors');
+    // A single idle TEAC DSP core must stay bounded. Catch accidental duplicate cores
+    // or runaway initialization allocations before packaging an installer.
+    worker.postMessage({ type: 'getForensicSnapshot', requestId: 'startup-memory' });
+    const memorySnapshot = await waitForMessage('forensicSnapshot', 5000);
+    const workerHeapBytes = memorySnapshot.snapshot?.workerMemory?.heapUsedBytes;
+    assert.ok(
+      Number.isFinite(workerHeapBytes) && workerHeapBytes < 256 * 1024 * 1024,
+      `Idle DSP Worker heap must stay below 256 MiB (got ${workerHeapBytes} bytes)`
+    );
     const ctrlView = new Int32Array(ctrlSab);
     const captureView = new Float32Array(captureSab);
     const renderView = new Float32Array(renderSab);
