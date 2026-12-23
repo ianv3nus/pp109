@@ -46,8 +46,7 @@ function resolveNativeWaitForCapture(): ((lastSeq: number, timeoutMs: number) =>
   return null;
 }
 const nativeWaitForCapture = resolveNativeWaitForCapture();
-const nativeWaitAvailable = Boolean(initData.nativeWakeAvailable);
-let nativeWakeAvailable = nativeWaitAvailable;
+let nativeWakeAvailable = Boolean(initData.nativeWakeAvailable);
 const nativeWaitError: string | null = null;
 
 function postEvent(ev: AsioWorkerEvent): void {
@@ -373,7 +372,7 @@ function buildWorkerStats(): AsioWorkerStats {
       captureSabStaleDrops: Atomics.load(ctrl, SAB_CTRL.CAPTURE_STALE_DROPS) >>> 0,
       renderSabOverflowDrops: Atomics.load(ctrl, SAB_CTRL.RENDER_OVERFLOW_DROPS) >>> 0,
       workerDeadlineMisses: Atomics.load(ctrl, SAB_CTRL.WORKER_DEADLINE_MISSES) >>> 0,
-      nativeWaitAvailable,
+      nativeWaitAvailable: nativeWakeAvailable,
       nativeWaitError,
     };
   }
@@ -840,7 +839,7 @@ function schedulePump(): void {
   }
 
   if (running && !shuttingDown) {
-    if (!nativeWaitAvailable) {
+    if (!nativeWakeAvailable) {
       backoffTimer = setTimeout(schedulePump, FALLBACK_POLL_INTERVAL_MS);
     } else if (nativeWaitForCapture && (fastTimeoutReturn || (drained === 0 && consecutiveEmptyWakes >= 3))) {
       // Anti-spin guard: if native wait returned false immediately or repeated wakeups occur
@@ -990,4 +989,4 @@ if (nativeWaitError) {
   // ran hundreds of unnecessary blocks before the device became ready.
 }
 
-postEvent({ type: 'ready', nativeWaitAvailable, nativeWaitError });
+postEvent({ type: 'ready', nativeWaitAvailable: nativeWakeAvailable, nativeWaitError });
