@@ -21040,6 +21040,7 @@ export class AudioEngine {
     });
 
     if (res.ok) {
+      let teacBounceRegion: { startMeters: number; endMeters: number } | null = null;
       if (this.hardwareConfig.identity.machineId === 'teac-144') {
         const targetRegions = this.session.tracks[targetTrackIndex]?.recordings ?? [];
         const latestRegion = targetRegions.reduce<typeof targetRegions[number] | null>(
@@ -21054,6 +21055,10 @@ export class AudioEngine {
             latestRegion.nrMode === 'dolby-b' ? 'dolby-b' : 'off'
           );
           if (printed) latestRegion.printVersion = 1;
+          teacBounceRegion = {
+            startMeters: latestRegion.startPosition,
+            endMeters: latestRegion.endPosition,
+          };
         }
       }
       if (isYamaha) {
@@ -21070,7 +21075,11 @@ export class AudioEngine {
         afterRegions: this.cloneRecordingRegions(targetTrackIndex),
         label: `Bounce magnético · Pista ${targetTrackIndex + 1}`,
       });
-      this.syncSessionToKernel(true, 'tracks', [targetTrackIndex]);
+      if (teacBounceRegion) {
+        this.pushTeac144RegionToWorklet(targetTrackIndex, teacBounceRegion.startMeters, teacBounceRegion.endMeters);
+      } else {
+        this.syncSessionToKernel(true, 'tracks', [targetTrackIndex]);
+      }
       this.recomputeTrackSignalActivity();
       this.onUpdate?.();
     }
