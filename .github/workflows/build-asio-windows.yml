@@ -401,7 +401,7 @@ jobs:
             Write-Host "OK: Electron executable encontrado en $electronExe"
           }
 
-      - name: Verify addon loading in Electron 45.8.2 and all 15 N-API exports
+      - name: Verify addon loading in Electron 45.8.2 and all 16 N-API exports
         run: |
           $electronExe = Join-Path $PWD 'node_modules\electron\dist\electron.exe'
           $verifyScript = Join-Path $PWD 'native\asio\scripts\verify-asio-runtime.mjs'
@@ -567,8 +567,8 @@ jobs:
             Write-Error "Versión N-API insuficiente: $($report.runtime.napiVersion) (< $env:EXPECTED_NAPI_MIN_VERSION)"
             exit 1
           }
-          if (-not $report.exports.ok -or [int]$report.exports.foundCount -ne 15 -or $report.exports.missing.Count -ne 0) {
-            Write-Error "Faltan exports requeridos: $($report.exports.foundCount)/15 (missing: $($report.exports.missing -join ', '))"
+          if (-not $report.exports.ok -or [int]$report.exports.foundCount -ne 16 -or $report.exports.missing.Count -ne 0) {
+            Write-Error "Faltan exports requeridos: $($report.exports.foundCount)/16 (missing: $($report.exports.missing -join ', '))"
             exit 1
           }
           if (-not $report.files.addonCopyMatches) {
