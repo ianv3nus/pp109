@@ -372,8 +372,8 @@ napi_value fnStart(napi_env env, napi_callback_info info) {
   AsioStartRequest req;
   if (argc >= 1 && args[0]) {
     req.deviceId = getStringProp(env, args[0], "deviceId");
-    req.sampleRateHz = getUint32Prop(env, args[0], "sampleRateHz", 48000);
-    req.preferredBufferFrames = getUint32Prop(env, args[0], "preferredBufferFrames", 128);
+    req.sampleRateHz = getUint32Prop(env, args[0], "sampleRateHz", 44100);
+    req.preferredBufferFrames = getUint32Prop(env, args[0], "preferredBufferFrames", 256);
     req.requestedInputChannels = getUint32Prop(env, args[0], "channelCount", 6);
     req.requestedOutputChannels = 2;
   }
@@ -450,7 +450,7 @@ napi_value fnArmLoopbackProbe(napi_env env, napi_callback_info info) {
   LoopbackProbeConfig cfg;
   cfg.inputChannelIndex = getUint32Prop(env, args[0], "inputChannelIndex", 0);
   cfg.outputChannelIndex = getUint32Prop(env, args[0], "outputChannelIndex", 0);
-  cfg.sampleRateHz = getUint32Prop(env, args[0], "sampleRateHz", 48000);
+  cfg.sampleRateHz = getUint32Prop(env, args[0], "sampleRateHz", 44100);
   cfg.preSilenceSamples = getUint32Prop(env, args[0], "preSilenceSamples", 0);
   cfg.totalCaptureSamples = getUint32Prop(env, args[0], "totalCaptureSamples", 0);
 
