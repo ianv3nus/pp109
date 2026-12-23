@@ -308,16 +308,34 @@ export class SparseTapeMedium {
     const end = Math.min(this.totalSamplesPerTrack, Math.ceil(endSample));
     if (end <= start) return;
     const ranges = this.unprintedOverrides[trackIndex];
-    if (ranges.length === 0) return;
-    const next: Array<{ start: number; end: number }> = [];
-    for (const range of ranges) {
-      if (range.end <= start || range.start >= end) next.push(range);
-      else {
-        if (range.start < start) next.push({ start: range.start, end: start });
-        if (range.end > end) next.push({ start: end, end: range.end });
+    let i = 0;
+    while (i < ranges.length) {
+      const range = ranges[i];
+      if (range.end <= start || range.start >= end) {
+        i++;
+        continue;
       }
+      if (start <= range.start && end >= range.end) {
+        ranges.splice(i, 1);
+        continue;
+      }
+      if (start <= range.start) {
+        range.start = end;
+        if (range.start >= range.end) ranges.splice(i, 1);
+        else i++;
+        continue;
+      }
+      if (end >= range.end) {
+        range.end = start;
+        if (range.end <= range.start) ranges.splice(i, 1);
+        else i++;
+        continue;
+      }
+      const right = { start: end, end: range.end };
+      range.end = start;
+      ranges.splice(i + 1, 0, right);
+      i += 2;
     }
-    ranges.splice(0, ranges.length, ...next);
   }
 
   public isSamplePrinted(trackIndex: number, sampleIndex: number): boolean {
@@ -391,17 +409,34 @@ export class SparseTapeMedium {
     const end = Math.min(this.totalSamplesPerTrack, Math.ceil(endSample));
     if (end <= start) return;
     const ranges = this.printedRanges[trackIndex];
-    if (ranges.length === 0) return;
-    const next: Array<{ start: number; end: number }> = [];
-    for (const range of ranges) {
+    let i = 0;
+    while (i < ranges.length) {
+      const range = ranges[i];
       if (range.end <= start || range.start >= end) {
-        next.push(range);
-      } else {
-        if (range.start < start) next.push({ start: range.start, end: start });
-        if (range.end > end) next.push({ start: end, end: range.end });
+        i++;
+        continue;
       }
+      if (start <= range.start && end >= range.end) {
+        ranges.splice(i, 1);
+        continue;
+      }
+      if (start <= range.start) {
+        range.start = end;
+        if (range.start >= range.end) ranges.splice(i, 1);
+        else i++;
+        continue;
+      }
+      if (end >= range.end) {
+        range.end = start;
+        if (range.end <= range.start) ranges.splice(i, 1);
+        else i++;
+        continue;
+      }
+      const right = { start: end, end: range.end };
+      range.end = start;
+      ranges.splice(i + 1, 0, right);
+      i += 2;
     }
-    ranges.splice(0, ranges.length, ...next);
   }
 
   public getTrackRevision(trackIndex: number): number {
