@@ -181,6 +181,7 @@ export interface DirtyTapeChunkRange {
  * pre-allocating unused memory or allocating during DSP audio loops.
  */
 export class SparseTapeMedium {
+  private readonly printedRanges: Array<Array<{ start: number; end: number }>>;
   private static nextTapeInstanceId = 1;
   public readonly tapeInstanceId: number;
   public readonly trackCount: number;
@@ -213,6 +214,7 @@ export class SparseTapeMedium {
     this.trackCount = Math.max(1, Math.min(MAX_SPARSE_TAPE_TRACKS, Math.floor(trackCount || 4)));
     this.sampleRate = Math.max(8000, Number.isFinite(sampleRate) ? sampleRate : 48000);
     this.chunks = Array.from({ length: this.trackCount }, () => new Map<number, Float32Array>());
+    this.printedRanges = Array.from({ length: this.trackCount }, () => []);
     this.lastReadChunkId = new Int32Array(this.trackCount);
     this.lastReadChunkId.fill(-1);
     this.lastReadChunkRef = new Array<Float32Array | null>(this.trackCount).fill(null);
@@ -234,6 +236,85 @@ export class SparseTapeMedium {
 
     const totalSeconds = totalLengthMeters / Math.max(1e-6, nominalSpeedMetersPerSec);
     this.totalSamplesPerTrack = Math.floor(totalSeconds * this.sampleRate);
+  }
+
+  /** True when at least one sample range has already had the TEAC 144 playback chain printed. */
+  public hasPrintedRanges(): boolean {
+    for (let track = 0; track < this.printedRanges.length; track++) {
+      if (this.printedRanges[track].length > 0) return true;
+    }
+    return false;
+  }
+
+  public isSamplePrinted(trackIndex: number, sampleIndex: number): boolean {
+    if (trackIndex < 0 || trackIndex >= this.printedRanges.length || sampleIndex < 0) return false;
+    const ranges = this.printedRanges[trackIndex];
+    let low = 0;
+    let high = ranges.length - 1;
+    while (low <= high) {
+      const mid = (low + high) >>> 1;
+      const range = ranges[mid];
+      if (sampleIndex < range.start) high = mid - 1;
+      else if (sampleIndex >= range.end) low = mid + 1;
+      else return true;
+    }
+    return false;
+  }
+
+  public markPrintedRange(trackIndex: number, startSample: number, endSample: number): void {
+    if (trackIndex < 0 || trackIndex >= this.printedRanges.length) return;
+    const start = Math.max(0, Math.floor(startSample));
+    const end = Math.min(this.totalSamplesPerTrack, Math.ceil(endSample));
+    if (end <= start) return;
+    const ranges = this.printedRanges[trackIndex];
+    let nextStart = start;
+    let nextEnd = end;
+    let first = 0;
+    while (first < ranges.length && ranges[first].end < nextStart) first++;
+    let last = first;
+    while (last < ranges.length && ranges[last].start <= nextEnd) {
+      nextStart = Math.min(nextStart, ranges[last].start);
+      nextEnd = Math.max(nextEnd, ranges[last].end);
+      last++;
+    }
+    ranges.splice(first, last - first, { start: nextStart, end: nextEnd });
+  }
+
+  public replacePrintedRanges(
+    rangesByTrack: ReadonlyArray<ReadonlyArray<{ start: number; end: number }>>
+  ): void {
+    for (let track = 0; track < this.printedRanges.length; track++) {
+      const target = this.printedRanges[track];
+      target.length = 0;
+      const source = rangesByTrack[track] ?? [];
+      for (let i = 0; i < source.length; i++) {
+        const range = source[i];
+        this.markPrintedRange(track, range.start, range.end);
+      }
+    }
+  }
+
+  public clearPrintedRanges(): void {
+    for (const ranges of this.printedRanges) ranges.length = 0;
+  }
+
+  private clearPrintedRangeOverlap(trackIndex: number, startSample: number, endSample: number): void {
+    if (trackIndex < 0 || trackIndex >= this.printedRanges.length) return;
+    const start = Math.max(0, Math.floor(startSample));
+    const end = Math.min(this.totalSamplesPerTrack, Math.ceil(endSample));
+    if (end <= start) return;
+    const ranges = this.printedRanges[trackIndex];
+    if (ranges.length === 0) return;
+    const next: Array<{ start: number; end: number }> = [];
+    for (const range of ranges) {
+      if (range.end <= start || range.start >= end) {
+        next.push(range);
+      } else {
+        if (range.start < start) next.push({ start: range.start, end: start });
+        if (range.end > end) next.push({ start: end, end: range.end });
+      }
+    }
+    ranges.splice(0, ranges.length, ...next);
   }
 
   public getTrackRevision(trackIndex: number): number {
@@ -589,6 +670,7 @@ export class SparseTapeMedium {
     }
     const map = this.chunks[trackIndex];
     const maxCount = Math.min(Math.floor(count), source.length);
+    this.clearPrintedRangeOverlap(trackIndex, Math.floor(startSample), Math.floor(startSample) + maxCount);
     if (maxCount <= 0) return;
 
     let srcPos = 0;
@@ -692,6 +774,7 @@ export class SparseTapeMedium {
     const s1 = Math.min(this.totalSamplesPerTrack, Math.floor(endSample));
     if (s1 <= s0) return;
 
+    this.clearPrintedRangeOverlap(trackIndex, s0, s1);
     const map = this.chunks[trackIndex];
     let cur = s0;
     let modified = false;
@@ -748,6 +831,7 @@ export class SparseTapeMedium {
   }
 
   public clear(): void {
+    this.clearPrintedRanges();
     for (let t = 0; t < this.trackCount; t++) {
       const hadChunks = this.chunks[t].size > 0;
       if (hadChunks) {
