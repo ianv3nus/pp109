@@ -21,6 +21,7 @@ import { WorkletProcessorCore } from '../../engine/WorkletProcessorCore';
 import { DEFAULT_MACHINE_ID, listRegisteredMachines, resolveMachineHardwareConfig } from '../../machines/MachineRegistry';
 import { TEAC_144_CONFIG, TEAC_144_HARDWARE_CONFIG } from '../../machines/teac144/Teac144Config';
 import { createDefaultUniversalRoutingConfig } from '../../routing/UniversalRoutingEngine';
+import { TEAC144_HEAD_SIMULATION_ENABLED, TEAC144_TAPE_SIMULATION_ENABLED } from '../../machines/MachineTapeContract';
 import { ChannelMixerState, createInitialSessionForMachine } from '../../session/Session';
 
 function makeTeacChannel(
@@ -296,7 +297,9 @@ describe('C.A.S.E. Etapa 2: Cabezal TEAC 144 (P/N 60574550) aislado e integrado'
     }
   });
 
-  it('4. Cadena completa Grabacion -> Cinta -> Reproduccion: sin doble EQ 70 us, nivel 1 kHz/0 VU, OfflineRenderer y Worklet invariantes por bloque', () => {
+  it('4. Simulaciones TEAC 144 en bypass: grabacion y reproduccion transparentes, OfflineRenderer y Worklet invariantes', () => {
+    expect(TEAC144_HEAD_SIMULATION_ENABLED).toBe(false);
+    expect(TEAC144_TAPE_SIMULATION_ENABLED).toBe(false);
     const len144 = getCassettePhysicalLengthMetersForFormat('C-60', TEAC_144_CASSETTE_FORMAT);
 
     // 4a. Check NO double 70 µs EQ across isolated PlaybackHead vs MagneticTapeStage vs Full Head+Tape
@@ -338,8 +341,8 @@ describe('C.A.S.E. Etapa 2: Cabezal TEAC 144 (P/N 60574550) aislado e integrado'
         hasZeroReturn: false,
       });
       const kernel = new Tascam244DspKernel(PROJECT_SAMPLE_RATE, tape, tr, TEAC_144_HARDWARE_CONFIG);
-      expect(kernel.getTeac144RecordHeadStage(0)).toBeInstanceOf(Teac144RecordHeadStage);
-      expect(kernel.getTeac144PlaybackHeadStage(0)).toBeInstanceOf(Teac144PlaybackHeadStage);
+      expect(kernel.getTeac144RecordHeadStage(0)).toBeNull();
+      expect(kernel.getTeac144PlaybackHeadStage(0)).toBeNull();
       kernel.setUniversalRoutingConfig(
         createDefaultUniversalRoutingConfig(TEAC_144_HARDWARE_CONFIG.capabilities),
         true
@@ -416,7 +419,7 @@ describe('C.A.S.E. Etapa 2: Cabezal TEAC 144 (P/N 60574550) aislado e integrado'
     }
     expect(maxBlockDiff).toBeLessThan(1e-4);
 
-    // 1 kHz / 0 VU round-trip RMS level preserved cleanly without clipping
+    // 1 kHz / 0 VU round-trip RMS remains audible and clean without head/tape coloration
     const rms = (buf: Float32Array, start: number) => {
       let acc = 0;
       let peak = 0;
@@ -453,7 +456,7 @@ describe('C.A.S.E. Etapa 2: Cabezal TEAC 144 (P/N 60574550) aislado e integrado'
     }
   }, 30000);
 
-  it('5. AudioEngine rutas de pre-impresion e importacion en TEAC 144 atraviesan Teac144RecordHeadStage', () => {
+  it('5. AudioEngine mantiene el bypass de cabezal y cinta al importar audio en TEAC 144', () => {
     const engine144 = new AudioEngine(undefined, { machineId: 'teac-144' });
     const sr = PROJECT_SAMPLE_RATE;
     const len = 16000;
@@ -468,25 +471,21 @@ describe('C.A.S.E. Etapa 2: Cabezal TEAC 144 (P/N 60574550) aislado e integrado'
     });
     const tape144 = engine144.getTapeMedium();
 
-    // Reference without Teac144RecordHeadStage (just DolbyB + MagneticTapeStage) to confirm head attenuation is present
-    const stgRef = new MagneticTapeStage(sr, TEAC_144_HARDWARE_CONFIG.tapeStage, 0);
+    // The TEAC 144 print path must write the post-NR signal unchanged while both
+    // physical coloration stages are bypassed (no record-head or magnetic-tape DSP).
     const encRef = engine144['createActiveRecordNrEncoder'](0)!;
-    let tapeOnlyEnergy = 0;
+    let expectedBypassEnergy = 0;
     let printedEnergy = 0;
     for (let i = 8000; i < len; i++) {
-      const enc = encRef.processSample(hfSine[i] * NOMINAL_0VU_INTERNAL);
-      const magNoHead = stgRef.processRecordSample(enc);
-      const magWithHead = tape144.readSample(0, i);
-      tapeOnlyEnergy += magNoHead * magNoHead;
-      printedEnergy += magWithHead * magWithHead;
+      const encoded = encRef.processSample(hfSine[i] * NOMINAL_0VU_INTERNAL);
+      const printed = tape144.readSample(0, i);
+      expectedBypassEnergy += encoded * encoded;
+      printedEnergy += printed * printed;
     }
 
     expect(printedEnergy).toBeGreaterThan(0);
-    // Conservative record head core loss attenuates 10 kHz slightly compared to tape stage alone
-    expect(printedEnergy).toBeLessThan(tapeOnlyEnergy);
-    const diffDb = 10 * Math.log10(printedEnergy / tapeOnlyEnergy);
-    expect(diffDb).toBeLessThan(-0.15);
-    expect(diffDb).toBeGreaterThan(-0.7);
+    const bypassDeltaDb = 10 * Math.log10(printedEnergy / expectedBypassEnergy);
+    expect(Math.abs(bypassDeltaDb)).toBeLessThan(0.02);
 
     // Permanent reference bundle for teac-144 builds cleanly
     const refBundle = engine144.createPermanentReferenceCassetteBundle('teac-144');
@@ -496,7 +495,7 @@ describe('C.A.S.E. Etapa 2: Cabezal TEAC 144 (P/N 60574550) aislado e integrado'
     engine144.dispose();
   }, 30000);
 
-  it('6. Aislamiento estricto autonomo: el registro contiene unicamente teac-144 y los 4 cabezales P/N 60574550 estan activos', () => {
+  it('6. Aislamiento estricto autonomo: TEAC 144 mantiene las simulaciones fisicas en bypass sin instanciar cabezales', () => {
     const registered = listRegisteredMachines().map((m) => m.machineId);
     expect(registered).toEqual(['teac-144']);
     expect(DEFAULT_MACHINE_ID).toBe('teac-144');
@@ -521,14 +520,14 @@ describe('C.A.S.E. Etapa 2: Cabezal TEAC 144 (P/N 60574550) aislado e integrado'
     kernel.setUniversalRoutingConfig(createDefaultUniversalRoutingConfig(cfg.capabilities), true);
 
     const alloc = kernel.getAllocatedDspResources();
-    expect(alloc.teac144HeadStages).toBe(12);
+    expect(alloc.teac144HeadStages).toBe(0);
     expect(alloc.tascam244HeadStages).toBe(0);
     expect(alloc.fostex250HeadStages).toBe(0);
     expect(alloc.ariaR504HeadStages).toBe(0);
     expect(alloc.dedicatedSystem).toBeNull();
     for (let ch = 0; ch < 4; ch++) {
-      expect(kernel.getTeac144RecordHeadStage(ch)).not.toBeNull();
-      expect(kernel.getTeac144PlaybackHeadStage(ch)).not.toBeNull();
+      expect(kernel.getTeac144RecordHeadStage(ch)).toBeNull();
+      expect(kernel.getTeac144PlaybackHeadStage(ch)).toBeNull();
       expect(kernel.getTascam244RecordHeadStage(ch)).toBeNull();
       expect(kernel.getTascam244PlaybackHeadStage(ch)).toBeNull();
       expect(kernel.getFostex250RecordHeadStage(ch)).toBeNull();
