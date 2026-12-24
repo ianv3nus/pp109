@@ -297,7 +297,7 @@ export interface ForensicScenarioDefinition {
   readonly index: number;
   readonly label: string;
   readonly mode: 'PLAY' | 'RECORD' | 'OVERDUB';
-  readonly trackCount: 0 | 1 | 2 | 4;
+  readonly trackCount: 0 | 1 | 2 | 3 | 4;
   readonly dolbyB: boolean;
   readonly pitchSemitones: number;
   readonly fullChain: boolean;
@@ -306,10 +306,11 @@ export interface ForensicScenarioDefinition {
 }
 
 export const FORENSIC_REFERENCE_CONSTANTS = {
-  sampleRateHz: 48000,
+  // TEAC 144 delivery target: native ASIO, 44.1 kHz, 256 frames.
+  sampleRateHz: 44100,
   backend: 'ASIO',
-  bufferFrames: 128,
-  budgetUs: (128 * 1e6) / 48000, // 2666.666... us (2.667 ms)
+  bufferFrames: 256,
+  budgetUs: (256 * 1e6) / 44100, // 5804.989 us (5.805 ms)
   ecoUiEnabled: true,
   warmupSec: 10,
   captureSec: 60,
@@ -363,6 +364,30 @@ export const FORENSIC_SCENARIOS: readonly ForensicScenarioDefinition[] = [
     fullChain: false,
     requiresUserAction: true,
     notes: 'Requiere sesión con 2 pistas grabadas previamente.',
+  },
+  {
+    id: 's05-overdub-track3',
+    index: 5,
+    label: 'Overdub de tercera pista mientras reproduce dos pistas',
+    mode: 'OVERDUB',
+    trackCount: 3,
+    dolbyB: true,
+    pitchSemitones: 0,
+    fullChain: false,
+    requiresUserAction: true,
+    notes: 'Dos pistas grabadas en reproducción y tercera pista armada; comparar DSP, cola SAB, writeBlock y deadline misses.',
+  },
+  {
+    id: 's06-overdub-track4',
+    index: 6,
+    label: 'Overdub de cuarta pista mientras reproduce tres pistas',
+    mode: 'OVERDUB',
+    trackCount: 4,
+    dolbyB: true,
+    pitchSemitones: 0,
+    fullChain: false,
+    requiresUserAction: true,
+    notes: 'Tres pistas grabadas en reproducción y cuarta pista armada; comparar con el escenario de tercera pista.',
   },
   {
     id: 's05-play-4-tracks',
@@ -474,6 +499,16 @@ export const FORENSIC_WINDOWS_SCENARIOS: readonly ForensicWindowsScenarioDefinit
     id: 'win06-overdub-second-track',
     label: 'Overdub pista 2',
     instructions: 'Reproduciendo pista 1, grabar manualmente pista 2 en una sesión de prueba dedicada.',
+  },
+  {
+    id: 'win07-overdub-third-track',
+    label: 'Overdub pista 3',
+    instructions: 'Dos pistas grabadas en reproducción, pista 3 armada. Capturar 60 s con ASIO nativo a 44.1 kHz / 256 muestras.',
+  },
+  {
+    id: 'win08-overdub-fourth-track',
+    label: 'Overdub pista 4',
+    instructions: 'Tres pistas grabadas en reproducción, pista 4 armada. Capturar 60 s con ASIO nativo a 44.1 kHz / 256 muestras.',
   },
   {
     id: 'win07-overdub-pitch-minus15',
