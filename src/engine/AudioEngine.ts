@@ -11581,7 +11581,8 @@ export class AudioEngine {
       ...prev,
       // Selecting an active automation mode (READ / WRITE / TOUCH / LATCH)
       // must arm the global automation engine. Otherwise READ appears selected
-      // in the UI while the DSP evaluator remains globally disabled.
+      // in the UI while the DSP evaluator remains globally disabled. Channel and
+      // lane-level active mode selections follow the same rule below.
       enabled: mode === 'off' ? false : true,
       globalMode: mode,
     };
