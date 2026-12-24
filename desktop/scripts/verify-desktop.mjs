@@ -71,18 +71,18 @@ assert.ok(
 // 4. Browser build retains its WebAudio worklets; Desktop must not package them.
 const desktopAssetFiles = fs.readdirSync(distAssetsDir);
 assert.ok(
-  !desktopAssetFiles.some((f) => /(?:tascam244|loopbackProbe).*Worklet.*\\.js$/i.test(f)),
+  !desktopAssetFiles.some((f) => /(?:tascam244|loopbackProbe).*Worklet.*\.js$/i.test(f)),
   'Desktop renderer must not contain browser AudioWorklet assets'
 );
 assert.ok(fs.existsSync(webAssetsDir), 'Missing browser dist/assets/');
 const webAssetFiles = fs.readdirSync(webAssetsDir);
-const teacWorklet = webAssetFiles.find((f) => /^tascam244Worklet-.*\\.js$/.test(f));
-const loopbackWorklet = webAssetFiles.find((f) => /^loopbackProbeWorklet-.*\\.js$/.test(f));
+const teacWorklet = webAssetFiles.find((f) => /^tascam244Worklet-.*\.js$/.test(f));
+const loopbackWorklet = webAssetFiles.find((f) => /^loopbackProbeWorklet-.*\.js$/.test(f));
 assert.ok(teacWorklet, 'Browser build lost tascam244Worklet-*.js');
 assert.ok(loopbackWorklet, 'Browser build lost loopbackProbeWorklet-*.js');
 for (const wf of [teacWorklet, loopbackWorklet]) {
   const wfCode = fs.readFileSync(path.join(webAssetsDir, wf), 'utf8');
-  assert.ok(!/\\b(import|export)\\s*[^;]{0,80}\\bfrom\\s*["']/.test(wfCode), `${wf} must be self-contained without external imports`);
+  assert.ok(!/\b(import|export)\s*[^;]{0,80}\bfrom\s*["']/.test(wfCode), `${wf} must be self-contained without external imports`);
 }
 
 // 5. Required docs copied
