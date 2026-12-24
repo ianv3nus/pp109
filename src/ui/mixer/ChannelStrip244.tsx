@@ -901,7 +901,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
               state.inputSelect === 'line-b' ||
               (isFostex250 && state.inputSelect !== 'mic-line')
                 ? 0
-                : Math.min(trimMaxDb, state.trimDb)
+                : Math.min(trimMaxDb, automationDisplayValue('trimDb', state.trimDb))
             }
             min={0}
             max={trimMaxDb}
