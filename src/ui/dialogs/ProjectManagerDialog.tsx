@@ -96,7 +96,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
     hardwareConfig.cassette.defaultLengthCode
   );
   const [seedDemo, setSeedDemo] = useState(false);
-  const [pickDirectoryOnCreate, setPickDirectoryOnCreate] = useState(isFileSystemDirectoryPickerSupported());
+  const pickDirectoryOnCreate = isFileSystemDirectoryPickerSupported();
   const [copyName, setCopyName] = useState(`${activeProject.name} (Copia)`);
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -389,15 +389,14 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                   />
                   Incluir pistas demo de ejemplo
                 </label>
-                {fsaSupported && (
-                  <label className="flex items-center gap-2 font-mono text-[11px] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={pickDirectoryOnCreate}
-                      onChange={(e) => setPickDirectoryOnCreate(e.target.checked)}
-                    />
-                    Elegir carpeta en disco al crear
-                  </label>
+                {fsaSupported ? (
+                  <p className="font-mono text-[11px]" style={{ color: 'var(--case-ink-muted)' }}>
+                    Se abrirá el selector de Windows para elegir la carpeta del proyecto.
+                  </p>
+                ) : (
+                  <p className="font-mono text-[11px]" style={{ color: 'var(--case-ink-muted)' }}>
+                    Este entorno no permite elegir carpetas; se usará almacenamiento local.
+                  </p>
                 )}
               </div>
             </div>
