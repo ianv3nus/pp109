@@ -96,7 +96,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
     hardwareConfig.cassette.defaultLengthCode
   );
   const [seedDemo, setSeedDemo] = useState(false);
-  const [pickDirectoryOnCreate, setPickDirectoryOnCreate] = useState(true);
+  const [pickDirectoryOnCreate, setPickDirectoryOnCreate] = useState(isFileSystemDirectoryPickerSupported());
   const [copyName, setCopyName] = useState(`${activeProject.name} (Copia)`);
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
