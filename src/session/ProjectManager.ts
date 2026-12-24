@@ -1390,7 +1390,7 @@ export async function saveProjectCopyToDirectory(
     name: payload.newName,
     createdAtIso: nowIso,
     session: clonedSession,
-    createBackup: false,
+    createBackup: payload.machineId !== 'teac-144',
   });
 }
 
