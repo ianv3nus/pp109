@@ -9,25 +9,13 @@ on:
       - "src/engine/AudioEngineAutomationBridge.ts"
       - "src/dsp/tape/TapeCoreKernel.ts"
       - "src/ui/mixer/ChannelStrip244.tsx"
+      - "src/ui/mixer/MasterCuePanel244.tsx"
       - "src/app/App.tsx"
       - "src/tests/engine/AutomationReadActivation.test.ts"
       - "package.json"
       - "bun.lock"
       - ".github/workflows/teac144-automation-tests.yml"
-  push:
-    branches: [main]
-    paths:
-      - "src/session/CaseAutomation.ts"
-      - "src/session/AutomationContract.ts"
-      - "src/engine/AudioEngine.ts"
-      - "src/engine/AudioEngineAutomationBridge.ts"
-      - "src/dsp/tape/TapeCoreKernel.ts"
-      - "src/ui/mixer/ChannelStrip244.tsx"
-      - "src/app/App.tsx"
-      - "src/tests/engine/AutomationReadActivation.test.ts"
-      - "package.json"
-      - "bun.lock"
-      - ".github/workflows/teac144-automation-tests.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
