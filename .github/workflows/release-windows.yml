@@ -38,6 +38,30 @@ jobs:
       - name: Verify desktop build and configuration
         run: npm run check:desktop
 
+      - name: Build native audio backend (MIT cwASIO)
+        env:
+          ASIO_BACKEND: cwasio
+          ASIO_TARGET_ELECTRON: "1"
+          ASIO_REQUIRE_SDK: "1"
+        run: npm run build:asio
+
+      - name: Stage native audio backend for packaging
+        shell: pwsh
+        run: |
+          $source = "native/asio/build/Release/teac144_asio.node"
+          if (-not (Test-Path -Path $source -PathType Leaf)) {
+            Write-Error "Native audio addon was not produced: $source"
+            exit 1
+          }
+          New-Item -ItemType Directory -Force -Path "resources/asio" | Out-Null
+          Copy-Item -Path $source -Destination "resources/asio/teac144_asio.node" -Force
+          $size = (Get-Item "resources/asio/teac144_asio.node").Length
+          if ($size -le 0) {
+            Write-Error "Native audio addon is empty."
+            exit 1
+          }
+          Write-Host "OK: staged cwASIO native addon ($size bytes)"
+
       - name: Build Windows NSIS installer (x64)
         run: npm run dist:win:nsis
 
