@@ -4624,7 +4624,7 @@ export class AudioEngine {
       deviceId: config.deviceId,
       backendPreference: selection,
       sampleRateHz: targetRate,
-      preferredBufferFrames: config.preferredBufferFrames ?? 64,
+      preferredBufferFrames: config.preferredBufferFrames ?? 256,
       channelCount: config.channelCount ?? Math.max(2, this.availablePhysicalInputs),
     });
     this.nativeAudioStatus = result.status;
