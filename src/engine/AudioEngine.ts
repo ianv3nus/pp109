@@ -4650,6 +4650,7 @@ export class AudioEngine {
     ) {
       this.nativeAudioEngaged = true;
       this.audioEngineError = null;
+      this.audioInputError = null;
       this.lastAudioErrorCategory = 'none';
       // Isolate Web Audio destination output and suspend browser AudioContext
       // while Desktop native exclusive/ASIO audio owns the DAC to prevent double monitoring or duplicate DSP execution.
