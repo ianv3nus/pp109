@@ -21,7 +21,12 @@ import {
 } from '../../machines/Machine';
 import type { PortastudioHardwareConfig } from '../../machines/MachineHardwareConfig';
 import { TEAC_144_HARDWARE_CONFIG } from '../../machines/teac144/Teac144Config';
-import { buildGenericPermalloyHeadStageParams, buildTeac144HeadStageParams } from '../../machines/MachineTapeContract';
+import {
+  buildGenericPermalloyHeadStageParams,
+  buildTeac144HeadStageParams,
+  TEAC144_HEAD_SIMULATION_ENABLED,
+  TEAC144_TAPE_SIMULATION_ENABLED,
+} from '../../machines/MachineTapeContract';
 import type { MixerBaySessionState } from '../../machines/modular/MixerBaySession';
 import { resolveConnectionProfile } from '../../machines/modular/MixerConnectionProfiles';
 import { AuxSystem } from '../../mixer/AuxBus';
@@ -1388,25 +1393,28 @@ export class Tascam244DspKernel {
       ];
 
       if (this.isTeac144) {
-        const teac144HeadParams: Teac144HeadStageParams = buildTeac144HeadStageParams(hardwareConfig);
-        this.teac144RecordHeads = [
-          new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
-          new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
-          new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
-          new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
-        ];
-        this.previewTeac144RecordHeads = [
-          new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
-          new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
-          new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
-          new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
-        ];
-        this.teac144PlaybackHeads = [
-          new Teac144PlaybackHeadStage(sampleRate, teac144HeadParams),
-          new Teac144PlaybackHeadStage(sampleRate, teac144HeadParams),
-          new Teac144PlaybackHeadStage(sampleRate, teac144HeadParams),
-          new Teac144PlaybackHeadStage(sampleRate, teac144HeadParams),
-        ];
+        // TEAC 144 head DSP is retained in source but not instantiated while bypassed.
+        if (TEAC144_HEAD_SIMULATION_ENABLED) {
+          const teac144HeadParams: Teac144HeadStageParams = buildTeac144HeadStageParams(hardwareConfig);
+          this.teac144RecordHeads = [
+            new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
+            new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
+            new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
+            new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
+          ];
+          this.previewTeac144RecordHeads = [
+            new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
+            new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
+            new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
+            new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
+          ];
+          this.teac144PlaybackHeads = [
+            new Teac144PlaybackHeadStage(sampleRate, teac144HeadParams),
+            new Teac144PlaybackHeadStage(sampleRate, teac144HeadParams),
+            new Teac144PlaybackHeadStage(sampleRate, teac144HeadParams),
+            new Teac144PlaybackHeadStage(sampleRate, teac144HeadParams),
+          ];
+        }
       } else if (false) {
         // Other portastudio head models excluded in standalone TEAC 144 extraction
       } else {
@@ -3749,7 +3757,7 @@ export class Tascam244DspKernel {
       !isFostex && isRemixMode && this.anyChannelMonitorActive && hasMasterOrPdcInserts;
     this.routingEngine.setRemixMonitorMasterMirrorActive(useRemixMonitorShadow);
 
-    const useCoupler = this.headCoupler.isActive();
+    const useCoupler = this.isTeac144 ? false : this.headCoupler.isActive();
     const effectiveReadSpeed = useCoupler
       ? this.headCoupler.getEffectiveReadSpeedMps()
       : nominalSpeed;
@@ -4440,7 +4448,9 @@ export class Tascam244DspKernel {
             ? this.fostexTrackRecActive[ch]
             : isRecording && this.effectiveRecActive[ch];
           if (headMoving && !trackRecActive && tapeReadEnabled) {
-            const headOut = teac144PlaybackHeads
+            const headOut = this.isTeac144 && !TEAC144_HEAD_SIMULATION_ENABLED
+              ? this.crosstalkBuf[ch]
+              : teac144PlaybackHeads
               ? teac144PlaybackHeads[ch].processPlaybackSample(this.crosstalkBuf[ch])
               : tascam244PlaybackHeads
               ? tascam244PlaybackHeads[ch].processPlaybackSample(this.crosstalkBuf[ch])
@@ -4449,8 +4459,10 @@ export class Tascam244DspKernel {
               : headStages
               ? headStages[ch].processPlaybackSample(this.crosstalkBuf[ch])
               : this.crosstalkBuf[ch];
-            if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
-            const tapeAmpOut = tapeStages[ch].processPlaybackSample(headOut, true);
+            const tapeAmpOut =
+              this.isTeac144 && !TEAC144_TAPE_SIMULATION_ENABLED
+                ? headOut
+                : tapeStages[ch].processPlaybackSample(headOut, true);
             const dbxActiveTrack =
               ch === 0
                 ? useDbxTrack0
@@ -5438,26 +5450,29 @@ export class Tascam244DspKernel {
             }
           }
           let magnetized: number;
-          if (teac144RecordHeads && previewTeac144RecordHeads) {
-            // TEAC 144: encoder -> physical R/P record head -> magnetic tape medium.
-            // The head is the electrical-to-magnetic transducer; the tape stage then imprints
-            // hysteresis/remanence, MOL/SOL saturation, bias response and coercivity aging.
-            const recHead = trackRecActive
-              ? teac144RecordHeads[ch]
-              : previewTeac144RecordHeads[ch];
-            const couplerSpacingLoss =
-              trackRecActive && useCoupler ? this.headCoupler.getSpacingLossSeverity(ch) : 0;
-            const recHeadVel =
-              trackRecActive && snap.linearVelocityMetersPerSec > 0.02
-                ? snap.linearVelocityMetersPerSec
-                : nominalSpeed;
-            const recHeadEng =
-              trackRecActive && snap.headEngagement > 0.04 ? snap.headEngagement : 1.0;
-            if (fOnFallback) dspForensicCounters.dynamicHeadCalls += 1;
-            recHead.updateDynamicHeadGeometry(recHeadEng, recHeadVel, couplerSpacingLoss, false);
-            const headDrive = recHead.processRecordSample(encoded);
-            if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
-            magnetized = tapeStg.processRecordSample(headDrive);
+          if (this.isTeac144) {
+            // TEAC 144: the physical head and magnetic tape DSP are independently bypassable.
+            let headDrive = encoded;
+            if (TEAC144_HEAD_SIMULATION_ENABLED && teac144RecordHeads && previewTeac144RecordHeads) {
+              const recHead = trackRecActive
+                ? teac144RecordHeads[ch]
+                : previewTeac144RecordHeads[ch];
+              const recHeadVel =
+                trackRecActive && snap.linearVelocityMetersPerSec > 0.02
+                  ? snap.linearVelocityMetersPerSec
+                  : nominalSpeed;
+              const recHeadEng =
+                trackRecActive && snap.headEngagement > 0.04 ? snap.headEngagement : 1.0;
+              if (fOnFallback) dspForensicCounters.dynamicHeadCalls += 1;
+              recHead.updateDynamicHeadGeometry(recHeadEng, recHeadVel, 0, false);
+              headDrive = recHead.processRecordSample(encoded);
+            }
+            if (TEAC144_TAPE_SIMULATION_ENABLED) {
+              if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
+              magnetized = tapeStg.processRecordSample(headDrive);
+            } else {
+              magnetized = headDrive;
+            }
           } else {
             // Preserve the existing recording order for the other machine profiles.
             if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
@@ -5497,7 +5512,9 @@ export class Tascam244DspKernel {
           // Etapa B (RECORD LEVEL): señal efectiva inmediatamente antes de escritura en cinta (`magnetized`),
           // reflejando preamp, inserts, EQ, fader, routing, bus L/R + master (en SYNC), codificación NR (DBX/Dolby B/Dolby C), MagneticTapeStage y cabezal de grabación TEAC 144 si aplica.
           this.recordMeterSampleBuf[ch] = magnetized;
-          const molCeil = tapeStg.getMolCeiling();
+          const molCeil = this.isTeac144 && !TEAC144_TAPE_SIMULATION_ENABLED
+            ? Infinity
+            : tapeStg.getMolCeiling();
           this.recordMeterClipBuf[ch] =
             Math.abs(magnetized) >= molCeil ||
             Math.abs(encoded) >= METER_CALIBRATION.digital0DbfsInternal ||
