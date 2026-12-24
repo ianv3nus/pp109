@@ -8,15 +8,12 @@ import {
   buildProjectSaveArtifactsAsync,
   deleteLocalProjectRecord,
   getLocalProjectRecord,
-  listLocalProjectRecords,
   openProjectFromDirectory,
   parsePortableProjectBundle,
   pickProjectDirectoryWithBrowserUi,
   ProjectAutosaveCoordinator,
   type ProjectDirectoryAdapter,
   type ProjectOpenInspection,
-  ProjectSaveIncrementalCache,
-  saveLocalProjectRecord,
   saveProjectCopyToDirectory,
   saveProjectToDirectory,
   serializePortableProjectBundleAsync,
@@ -766,7 +763,7 @@ export const App: React.FC = () => {
   );
 
   const handleSaveProjectCopy = useCallback(
-    async (newName: string, useDirectory: boolean) => {
+    async (newName: string, _useDirectory: boolean) => {
       const snap = engine.getSnapshot();
       const pcm = await engine.getTrackPcmBuffers();
       const basePayload = {
