@@ -17,6 +17,24 @@ export default defineConfig(({ mode }) => {
       if (desktopBuild && id === '\0teac144-desktop-disabled-worklet-url') return 'export default "";';
       return null;
     },
+    transform(code: string, id: string) {
+      if (!desktopBuild) return null;
+      if (/[\\/]src[\\/]engine[\\/]AudioEngine\\.ts$/.test(id)) {
+        // Fold the runtime boundary at build time so Chromium capture and
+        // AudioContext initialization branches become unreachable in Desktop.
+        return { code: code.replaceAll('this.isDesktopNativeRuntime()', 'true'), map: null };
+      }
+      if (/[\\/]src[\\/]audio[\\/]PhysicalLoopbackLatencyTester\\.ts$/.test(id)) {
+        return {
+          code: code.replace(
+            /const desktopRuntime =\\s*typeof window !== 'undefined'\\s*&&\\s*Boolean\\([\\s\\S]*?\\);/,
+            'const desktopRuntime = true;'
+          ),
+          map: null,
+        };
+      }
+      return null;
+    },
   };
   return {
     base: './',
