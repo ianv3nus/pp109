@@ -1,4 +1,4 @@
-name: Release Windows x64
+name: Release Windows x64 (native ASIO smoke-tested)
 
 on:
   workflow_dispatch:
