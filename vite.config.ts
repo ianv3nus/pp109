@@ -127,6 +127,10 @@ export default defineConfig(({ mode }) => {
       // survive into any Desktop source chunk. The browser build is untouched.
       desktopCode = desktopCode
         .replaceAll('getUserMedia:', 'captura Chromium:')
+        // Remove direct browser capture expressions before the general denylist;
+        // otherwise "undefined.disabledCaptureMethod" can leak into user-facing guards.
+        .replaceAll('navigator.mediaDevices.getUserMedia', 'undefined')
+        .replaceAll('navigator.mediaDevices?.getUserMedia', 'undefined')
         .replaceAll('navigator.mediaDevices', 'undefined')
         .replaceAll('getUserMedia', 'disabledCaptureMethod')
         .replaceAll('AudioWorkletNode', 'DisabledAudioNode')
