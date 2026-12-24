@@ -57,9 +57,9 @@ assert.ok(!/(src|href)=["']\/(assets|docs)\//.test(html), 'dist/index.html must 
 assert.ok(/src=["']\.\/assets\/index-.*\.js["']/.test(html), 'dist/index.html must reference relative ./assets/index-*.js');
 
 // 3b. Desktop renderer must contain the hard runtime boundary that disables
-// browser capture and AudioContext even though the shared web build retains WebAudio.
+// browser capture and AudioContext even though the browser build retains WebAudio.
 const rendererBundleFiles = fs.readdirSync(distAssetsDir).filter((f) => /^index-.*\.js$/.test(f));
-assert.ok(rendererBundleFiles.length > 0, 'Missing renderer JS bundle in dist/assets/');
+assert.ok(rendererBundleFiles.length > 0, 'Missing renderer JS bundle in dist-desktop/assets/');
 const rendererBundleCode = rendererBundleFiles
   .map((f) => fs.readFileSync(path.join(distAssetsDir, f), 'utf8'))
   .join('\n');
@@ -68,21 +68,26 @@ assert.ok(
   'Desktop renderer is missing the hard WebAudio-disabled runtime guard'
 );
 
-// 4. AudioWorklets exist, are self-contained, and use import.meta.url relative resolution
-const assetFiles = fs.readdirSync(distAssetsDir);
-const teacWorklet = assetFiles.find((f) => /^tascam244Worklet-.*\.js$/.test(f));
-const loopbackWorklet = assetFiles.find((f) => /^loopbackProbeWorklet-.*\.js$/.test(f));
-assert.ok(teacWorklet, 'Missing bundled tascam244Worklet-*.js in dist/assets/');
-assert.ok(loopbackWorklet, 'Missing bundled loopbackProbeWorklet-*.js in dist/assets/');
-
+// 4. Browser build retains its WebAudio worklets; Desktop must not package them.
+const desktopAssetFiles = fs.readdirSync(distAssetsDir);
+assert.ok(
+  !desktopAssetFiles.some((f) => /(?:tascam244|loopbackProbe).*Worklet.*\\.js$/i.test(f)),
+  'Desktop renderer must not contain browser AudioWorklet assets'
+);
+assert.ok(fs.existsSync(webAssetsDir), 'Missing browser dist/assets/');
+const webAssetFiles = fs.readdirSync(webAssetsDir);
+const teacWorklet = webAssetFiles.find((f) => /^tascam244Worklet-.*\\.js$/.test(f));
+const loopbackWorklet = webAssetFiles.find((f) => /^loopbackProbeWorklet-.*\\.js$/.test(f));
+assert.ok(teacWorklet, 'Browser build lost tascam244Worklet-*.js');
+assert.ok(loopbackWorklet, 'Browser build lost loopbackProbeWorklet-*.js');
 for (const wf of [teacWorklet, loopbackWorklet]) {
-  const wfCode = fs.readFileSync(path.join(distAssetsDir, wf), 'utf8');
-  assert.ok(!/\b(import|export)\s*[^;]{0,80}\bfrom\s*["']/.test(wfCode), `${wf} must be self-contained without external imports`);
+  const wfCode = fs.readFileSync(path.join(webAssetsDir, wf), 'utf8');
+  assert.ok(!/\\b(import|export)\\s*[^;]{0,80}\\bfrom\\s*["']/.test(wfCode), `${wf} must be self-contained without external imports`);
 }
 
 // 5. Required docs copied
-assert.ok(fs.existsSync(path.join(distDir, 'docs', 'CASE_v1.0_DOCUMENTO_MAESTRO.pdf')), 'Missing dist/docs/CASE_v1.0_DOCUMENTO_MAESTRO.pdf');
-assert.ok(fs.existsSync(path.join(distDir, 'docs', 'CASE_v1.0_DOCUMENTO_MAESTRO.txt')), 'Missing dist/docs/CASE_v1.0_DOCUMENTO_MAESTRO.txt');
+assert.ok(fs.existsSync(path.join(distDir, 'docs', 'CASE_v1.0_DOCUMENTO_MAESTRO.pdf')), 'Missing Desktop docs/CASE_v1.0_DOCUMENTO_MAESTRO.pdf');
+assert.ok(fs.existsSync(path.join(distDir, 'docs', 'CASE_v1.0_DOCUMENTO_MAESTRO.txt')), 'Missing Desktop docs/CASE_v1.0_DOCUMENTO_MAESTRO.txt');
 
 // 6. Zero local dev paths or localhost refs in dist/
 function scanDir(dir) {
