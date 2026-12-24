@@ -784,19 +784,9 @@ export const App: React.FC = () => {
         detectedDevices: snap.audioInputDevices,
         createBackup: false,
       };
-      if (useDirectory) {
-        const targetDir = await pickProjectDirectoryWithBrowserUi();
-        if (!targetDir) throw new Error('Copia cancelada: no se seleccionó una carpeta de destino.');
-        await saveProjectCopyToDirectory(targetDir, { ...basePayload, createBackup: false, newName });
-      } else {
-        const copyId = `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        await saveLocalProjectRecord({
-          ...basePayload,
-          createBackup: false,
-          incrementalCache: new ProjectSaveIncrementalCache(),
-          projectId: copyId,
-        });
-      }
+      const targetDir = await pickProjectDirectoryWithBrowserUi();
+      if (!targetDir) throw new Error('Copia cancelada: no se seleccionó una carpeta de destino.');
+      await saveProjectCopyToDirectory(targetDir, { ...basePayload, createBackup: false, newName });
       await refreshLocalProjects();
     },
     [engine, refreshLocalProjects]
