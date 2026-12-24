@@ -177,6 +177,7 @@ export const MixdownDialog: React.FC<MixdownDialogProps> = ({
   onRegisterStopAbAudition,
   onReRecordExternalToTracks,
 }) => {
+  const isTeac144 = hardwareConfig.identity.machineId === 'teac-144';
   const [activeTab, setActiveTab] = useState<MixdownDialogTab>('capture');
   const [mode, setMode] = useState<'offline' | 'realtime'>('offline');
   const [minimizedLiveBar, setMinimizedLiveBar] = useState(false);
@@ -728,12 +729,16 @@ export const MixdownDialog: React.FC<MixdownDialogProps> = ({
     versionRecord?: MixdownVersionRecord;
     note: string;
   }) => {
-    await saveExternalMixdownToDb(params.support).catch(() => {});
-    const updatedSupports = await listExternalMixdownsFromDb().catch(() => savedSupports);
-    setSavedSupports(updatedSupports);
+    // TEAC 144 keeps mixdown audio only in memory until the user exports the single final file.
+    // Do not duplicate the full stereo render in IndexedDB as an external mix + version record.
+    if (!isTeac144) {
+      await saveExternalMixdownToDb(params.support).catch(() => {});
+      const updatedSupports = await listExternalMixdownsFromDb().catch(() => savedSupports);
+      setSavedSupports(updatedSupports);
+    }
 
     if (params.versionRecord) {
-      await saveMixdownVersionToDb(params.versionRecord).catch(() => {});
+      if (!isTeac144) await saveMixdownVersionToDb(params.versionRecord).catch(() => {});
       setVersions((prev) => {
         const filtered = prev.filter((v) => v.id !== params.versionRecord!.id);
         return [params.versionRecord!, ...filtered];
@@ -1021,7 +1026,7 @@ export const MixdownDialog: React.FC<MixdownDialogProps> = ({
           exportConfig: cfgWithDate,
           exports: [result.receipt, ...selectedMaster.exports],
         };
-        await saveMixdownVersionToDb(updatedVersion).catch(() => {});
+        if (!isTeac144) await saveMixdownVersionToDb(updatedVersion).catch(() => {});
         setVersions((prev) => prev.map((v) => (v.id === updatedVersion.id ? updatedVersion : v)));
         if (result.blob) {
           if (lastDownloadUrl) URL.revokeObjectURL(lastDownloadUrl);
@@ -1102,7 +1107,7 @@ export const MixdownDialog: React.FC<MixdownDialogProps> = ({
       }
       setStoragePrefs(workingPrefs);
       await saveMixdownStoragePrefsToDb(workingPrefs).catch(() => {});
-      await saveMixdownVersionToDb(workingVersion).catch(() => {});
+      if (!isTeac144) await saveMixdownVersionToDb(workingVersion).catch(() => {});
       setVersions((prev) => prev.map((v) => (v.id === workingVersion.id ? workingVersion : v)));
       setLastReceipt(receipts[receipts.length - 1] ?? null);
       if (!abortCtrl.signal.aborted) {
