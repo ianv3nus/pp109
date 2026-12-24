@@ -125,11 +125,20 @@ export default defineConfig(({ mode }) => {
         );
         return { code: desktopLoopbackGuard, map: null };
       }
-      if (/[\\/]src[\\/]audio[\\/]AudioBackendManager\.ts$/.test(id)) {
-        return { code: code.replaceAll('getUserMedia', 'disabledCaptureMethod'), map: null };
+      if (
+        /[\\/]src[\\/]audio[\\/]AudioBackendManager\.ts$/.test(id) ||
+        /[\\/]src[\\/]audio[\\/]HardwareStabilityValidator\.ts$/.test(id)
+      ) {
+        return {
+          code: code.replaceAll('getUserMedia', 'disabledCaptureMethod').replaceAll('AudioWorkletNode', 'DisabledAudioNode'),
+          map: null,
+        };
       }
       if (/[\\/]src[\\/]ui[\\/]dialogs[\\/]PhysicalLoopbackLatencyPanel\.tsx$/.test(id)) {
         return { code: code.replaceAll('navigator.mediaDevices', 'undefined'), map: null };
+      }
+      if (/[\\/]src[\\/]ui[\\/]dialogs[\\/]ConnectionDiagnosticDialog\.tsx$/.test(id)) {
+        return { code: code.replaceAll('getUserMedia', 'captura Chromium'), map: null };
       }
       return null;
     },
