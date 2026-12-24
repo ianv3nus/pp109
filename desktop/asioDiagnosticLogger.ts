@@ -17,9 +17,8 @@ const LOG_FILE_NAME = 'asio-diagnostic.log';
 const PREV_LOG_FILE_NAME = 'asio-diagnostic.prev.log';
 
 /**
- * Logger persistente de diagnóstico ASIO dentro de la carpeta de datos del usuario
- * (p. ej. %APPDATA%\TEAC 144 Autónomo\logs\asio-diagnostic.log).
- * Nunca lanza excepciones para no interferir con la aplicación ni el hilo principal.
+ * Logger ASIO en memoria. Solo materializa un archivo en AppData si el usuario
+ * solicita explícitamente abrir el log. Nunca interfiere con audio ni grabación.
  */
 export class AsioDiagnosticLogger {
   private readonly logsDir: string;
