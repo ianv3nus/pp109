@@ -257,7 +257,7 @@ function buildIdleNativeStatus(reason: string | null = null): Record<string, unk
     asioSdkCompiled: false,
     state: 'uninitialized',
     selectionMode: 'native-asio-bridge',
-    activeBackend: 'web-audioworklet',
+    activeBackend: 'native-asio-bridge',
     deviceId: null,
     deviceName: null,
     driverName: null,
