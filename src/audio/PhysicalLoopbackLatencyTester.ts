@@ -2478,6 +2478,22 @@ export class PhysicalLoopbackLatencyTester {
     this.active = true;
     this.aborted = false;
 
+    const desktopRuntime =
+      typeof window !== 'undefined' &&
+      Boolean((window as unknown as { teac144Desktop?: { isDesktop?: boolean } }).teac144Desktop?.isDesktop);
+    const nativeBridge = options.nativeBridge ?? readGlobalNativeAudioBridge();
+    if (desktopRuntime) {
+      const nativeCapabilities = nativeBridge?.getCapabilities?.();
+      if (
+        !nativeBridge?.isConnected() ||
+        typeof nativeBridge.runNativeLoopbackProbe !== 'function' ||
+        !nativeCapabilities?.synchronizedAdcDacCallback
+      ) {
+        this.active = false;
+        throw new Error('La medición física en Desktop requiere el backend ASIO nativo activo. No se permite abrir captura ni reproducción WebAudio.');
+      }
+    }
+
     const ctx = options.audioContext;
     const experimentMode = options.experimentMode ?? 'single';
     const stabilizationWindowMs = Math.max(
