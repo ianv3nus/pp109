@@ -190,9 +190,6 @@ function configurePermissions(devServerUrl: string | null): void {
     if (!ALLOWED_AUDIO_MIDI_PERMISSIONS.has(permission)) {
       return false;
     }
-    if (permission === 'media' && details.mediaType === 'video') {
-      return false;
-    }
     return true;
   });
 
@@ -215,12 +212,6 @@ function configurePermissions(devServerUrl: string | null): void {
     }
     if (!ALLOWED_AUDIO_MIDI_PERMISSIONS.has(permission)) {
       callback(false);
-      return;
-    }
-    if (permission === 'media' && 'mediaTypes' in details && Array.isArray(details.mediaTypes)) {
-      const onlyAudio =
-        details.mediaTypes.length === 0 || details.mediaTypes.every((t) => t === 'audio');
-      callback(onlyAudio);
       return;
     }
     callback(true);
