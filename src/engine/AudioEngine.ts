@@ -8747,6 +8747,23 @@ export class AudioEngine {
         channels: Math.max(2, this.availablePhysicalInputs),
       };
     }
+    // Desktop has no Chromium capture path. If ASIO is not running, report its
+    // actual native state instead of falling through to the browser getUserMedia guard.
+    if (this.isDesktopNativeRuntime()) {
+      const nativeStatus = this.getNativeAudioStatus();
+      const msg =
+        nativeStatus?.lastError ??
+        'El motor ASIO nativo todavía no está iniciado. Esperá la inicialización del driver ASIO y volvé a intentar.';
+      this.audioInputError = msg;
+      this.lastAudioErrorCategory = 'audio-engine-error';
+      this.onUpdate?.();
+      return {
+        ok: false,
+        deviceId: rawTargetId || 'default',
+        channels: this.availablePhysicalInputs,
+        error: msg,
+      };
+    }
     let targetId = rawTargetId;
     if (targetId !== 'default' && targetId !== 'test-synth') {
       const canonicalMatch = resolveDeviceInfoFromIdOrAlias(
@@ -8783,7 +8800,7 @@ export class AudioEngine {
     const md = this.getMediaDevicesApi();
     if (!md?.getUserMedia) {
       const msg =
-        'Este navegador o entorno no expone captura de dispositivos de audio (navigator.mediaDevices.getUserMedia no disponible).';
+        'La captura de audio del navegador no está disponible en este entorno.';
       this.audioInputError = msg;
       this.lastAudioErrorCategory = 'audio-engine-error';
       this.onUpdate?.();
