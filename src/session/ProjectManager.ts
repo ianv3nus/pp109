@@ -228,6 +228,7 @@ export interface ProjectDirectoryAdapter {
   readBinary(relativePath: string): Promise<ArrayBuffer | null>;
   writeText(relativePath: string, content: string): Promise<void>;
   writeBinary(relativePath: string, data: ArrayBuffer | Uint8Array): Promise<void>;
+  deleteFile?(relativePath: string): Promise<void> | void;
   listFiles(dirRelativePath: string): Promise<string[]>;
   exists(relativePath: string): Promise<boolean>;
 }
@@ -252,6 +253,7 @@ export interface FileSystemDirectoryHandleLike {
     options?: { create?: boolean }
   ): Promise<FileSystemDirectoryHandleLike>;
   getFileHandle(name: string, options?: { create?: boolean }): Promise<FileSystemFileHandleLike>;
+  removeEntry?(name: string): Promise<void>;
   entries?: () => AsyncIterable<[string, { kind: 'file' | 'directory'; name: string }]>;
 }
 
@@ -353,6 +355,16 @@ export function createBrowserDirectoryAdapter(
       const bytes = data instanceof Uint8Array ? new Uint8Array(data) : new Uint8Array(data);
       await writable.write(bytes);
       await writable.close();
+    },
+    async deleteFile(relativePath: string): Promise<void> {
+      const { dirs, fileName } = splitRelativePath(relativePath);
+      const dir = await navigateDir(dirs, false);
+      if (!dir?.removeEntry) return;
+      try {
+        await dir.removeEntry(fileName);
+      } catch {
+        // Missing files are already in the desired state.
+      }
     },
     async listFiles(dirRelativePath: string): Promise<string[]> {
       const cleanDirs = dirRelativePath
@@ -797,6 +809,8 @@ export function buildProjectSaveArtifacts(payload: SaveProjectPayload): {
     const trackNumber = i + 1;
     const relativePath = formatTrackWavRelativePath(trackNumber);
     const pcm = payload.trackBuffers[i] ?? emptyFallback;
+    // Empty tracks have no audio asset yet; do not create placeholder WAV files.
+    if (pcm.length === 0) continue;
     const trackRevision =
       payload.trackRevisions && i < payload.trackRevisions.length
         ? payload.trackRevisions[i]
@@ -939,6 +953,8 @@ export async function buildProjectSaveArtifactsAsync(
     const trackNumber = i + 1;
     const relativePath = formatTrackWavRelativePath(trackNumber);
     const pcm = payload.trackBuffers[i] ?? emptyFallback;
+    // Empty tracks have no audio asset yet; do not create placeholder WAV files.
+    if (pcm.length === 0) continue;
     const trackRevision =
       payload.trackRevisions && i < payload.trackRevisions.length
         ? payload.trackRevisions[i]
@@ -1208,7 +1224,8 @@ export async function saveProjectToDirectory(
     { shouldCancel: payload.shouldAbort }
   );
 
-  const shouldCreateBackup = Boolean(payload.createBackup);
+  // TEAC 144 stores only the current project state; it never creates embedded-audio backup bundles.
+  const shouldCreateBackup = payload.machineId !== 'teac-144' && Boolean(payload.createBackup);
   let latestExistingHash =
     payload.lastBackupContentHash ?? payload.incrementalCache?.lastBackupContentHash;
   if (shouldCreateBackup && !latestExistingHash) {
@@ -1273,6 +1290,15 @@ export async function saveProjectToDirectory(
     await adapter.writeBinary(wf.relativePath, wf.arrayBuffer);
     payload.incrementalCache?.markWrittenChecksum(adapter, wf.relativePath, wf.checksum);
     writtenWavPaths.push(wf.relativePath);
+  }
+  // Remove stale TEAC track files after destructive erasure; retain only the current audio assets.
+  if (payload.machineId === 'teac-144' && adapter.deleteFile) {
+    const expected = new Set(wavFiles.map((file) => file.relativePath));
+    for (const name of await adapter.listFiles('Audio')) {
+      if (/^Track_\d{2}\.wav$/i.test(name) && !expected.has(`Audio/${name}`)) {
+        await adapter.deleteFile(`Audio/${name}`);
+      }
+    }
   }
   await adapter.writeText('Session/Proyecto.case', JSON.stringify(manifest, null, 2));
 
@@ -1627,7 +1653,7 @@ export async function saveLocalProjectRecord(
 
   let backupCreated = false;
   let skippedDuplicateBackup = false;
-  if (payload.createBackup) {
+  if (payload.createBackup && payload.machineId !== 'teac-144') {
     if (lastBackupHash && lastBackupHash === manifest.contentHash) {
       skippedDuplicateBackup = true;
       if (lastBackupHash) {
