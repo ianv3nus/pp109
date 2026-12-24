@@ -4140,6 +4140,8 @@ export const App: React.FC = () => {
                       masterMeters={telemetry.masterMeters}
                       masterPreFaderMeters={telemetry.masterPreFaderMeters}
                       subscribeLiveTelemetry={subscribeLiveTelemetry}
+                      automation={snapshot.automation}
+                      automationPositionMeters={session.transport.positionMeters}
                       masterFxA={masterFxA}
                       masterFxB={masterFxB}
                       masterFxASlots={masterFxAInfo.slots}
