@@ -135,7 +135,8 @@ export default defineConfig(({ mode }) => {
         .replaceAll('webkitAudioContext', 'disabledWebAudioConstructor')
         .replaceAll('.audioWorklet.addModule', '.disabledAudioWorklet.addModule')
         .replaceAll('.createScriptProcessor', '.__disabledBrowserProcessor')
-        .replaceAll('.createMediaStreamSource', '.__disabledMediaStreamSource');
+        .replaceAll('.createMediaStreamSource', '.__disabledMediaStreamSource')
+        .replaceAll('createMediaStreamSource', 'disabledMediaStreamSource');
       return { code: desktopCode, map: null };
     }
   };
