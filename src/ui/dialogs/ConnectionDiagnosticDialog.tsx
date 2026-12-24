@@ -234,9 +234,15 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
   const [latencyReportCopied, setLatencyReportCopied] = React.useState(false);
   const [reinitInProgress, setReinitInProgress] = React.useState(false);
   const [nativeDevices, setNativeDevices] = React.useState<NativeAudioDeviceDescriptor[]>([]);
-  const [nativeBackendPref, setNativeBackendPref] = React.useState<NativeBackendSelectionMode>('auto');
+  const [nativeBackendPref, setNativeBackendPref] = React.useState<NativeBackendSelectionMode>(
+    diagnostics.audioEngine.backendArchitecture?.distributionMode === 'desktop-native-host'
+      ? 'native-asio-bridge'
+      : 'auto'
+  );
   const [nativeDeviceId, setNativeDeviceId] = React.useState<string>('');
-  const [nativeBufferFrames, setNativeBufferFrames] = React.useState<NativeBufferFramesOption>(64);
+  const [nativeBufferFrames, setNativeBufferFrames] = React.useState<NativeBufferFramesOption>(
+    diagnostics.audioEngine.backendArchitecture?.distributionMode === 'desktop-native-host' ? 256 : 64
+  );
   const [nativeBusy, setNativeBusy] = React.useState(false);
   const [nativeEnumerating, setNativeEnumerating] = React.useState(false);
   const [nativeActionMsg, setNativeActionMsg] = React.useState<string | null>(null);
@@ -949,11 +955,17 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
                     }
                     className="px-2 py-1 rounded-[2px] border border-[var(--case-border-muted)] bg-[var(--case-panel)] text-[11px] font-mono"
                   >
-                    <option value="auto">Auto (ASIO → WASAPI Exclusive → Shared)</option>
-                    <option value="native-asio-bridge">ASIO Directo (Prioridad 1)</option>
-                    <option value="native-wasapi-exclusive">WASAPI Exclusive (Prioridad 2)</option>
-                    <option value="native-wasapi-shared">WASAPI Shared (Prioridad 3)</option>
-                    <option value="web-audioworklet">Web Audio / AudioWorklet (Preview)</option>
+                    {isDesktopNativeDistribution ? (
+                    <option value="native-asio-bridge">ASIO nativo exclusivo</option>
+                  ) : (
+                    <>
+                      <option value="auto">Auto (ASIO → WASAPI Exclusive → Shared)</option>
+                      <option value="native-asio-bridge">ASIO Directo (Prioridad 1)</option>
+                      <option value="native-wasapi-exclusive">WASAPI Exclusive (Prioridad 2)</option>
+                      <option value="native-wasapi-shared">WASAPI Shared (Prioridad 3)</option>
+                      <option value="web-audioworklet">Web Audio / AudioWorklet (Preview)</option>
+                    </>
+                  )}
                   </select>
                 </label>
 
@@ -1018,7 +1030,9 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
                   style={{ color: 'var(--case-ink-muted)', borderColor: 'var(--case-border-muted)' }}
                   className="px-2 py-1.5 rounded-[2px] border bg-[var(--case-panel-2)] font-mono text-[10px]"
                 >
-                  ASIO no se carga ni sondea drivers automáticamente al abrir esta ventana para evitar bloqueos o diálogos modales del driver. Web Audio / AudioWorklet sigue activo; pulsá &ldquo;Enumerar Dispositivos ASIO&rdquo; cuando quieras detectar drivers instalados.
+                  {isDesktopNativeDistribution
+                    ? 'El escritorio utiliza exclusivamente ASIO nativo. No existe ruta alternativa de audio; pulsá “Enumerar Dispositivos ASIO” para detectar drivers instalados.'
+                    : 'ASIO no se carga ni sondea drivers automáticamente al abrir esta ventana para evitar bloqueos o diálogos modales del driver. Web Audio / AudioWorklet sigue activo en la versión de navegador.'}
                 </div>
               )}
 
@@ -1057,7 +1071,7 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
                             prevStatus.activeBackend === 'native-wasapi-exclusive' ||
                             prevStatus.activeBackend === 'native-wasapi-shared')
                             ? prevStatus.activeBackend
-                            : 'web-audioworklet';
+                            : isDesktopNativeDistribution ? 'native-asio-bridge' : 'web-audioworklet';
                         const prevSnapshot = {
                           backendPreference: prevBackendMode,
                           deviceId: prevStatus?.state === 'running' ? (prevStatus.deviceId ?? '') : '',
@@ -1315,9 +1329,11 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
                       ))}
                     </div>
                   )}
-                  <div style={{ color: 'var(--case-ink-muted)' }}>
-                    <strong>Web Audio / AudioWorklet sigue activo como alternativa (fallback explícito).</strong>
-                  </div>
+                  {!isDesktopNativeDistribution && (
+                    <div style={{ color: 'var(--case-ink-muted)' }}>
+                      <strong>Web Audio / AudioWorklet sigue activo en la versión de navegador.</strong>
+                    </div>
+                  )}
                   {previousNativeConfig && (onConfigureNativeBackend || onStopNativeBackend) && (
                     <div className="flex flex-wrap items-center gap-2 pt-0.5">
                       <button
@@ -1329,6 +1345,7 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
                           setNativeActionMsg(null);
                           try {
                             if (
+                              !isDesktopNativeDistribution &&
                               previousNativeConfig.backendPreference === 'web-audioworklet' &&
                               onStopNativeBackend
                             ) {
