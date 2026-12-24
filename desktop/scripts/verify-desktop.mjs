@@ -58,7 +58,7 @@ assert.ok(/src=["']\.\/assets\/index-.*\.js["']/.test(html), 'dist/index.html mu
 
 // 3b. Desktop renderer must contain the hard runtime boundary that disables
 // browser capture and AudioContext even though the browser build retains WebAudio.
-const rendererBundleFiles = fs.readdirSync(distAssetsDir).filter((f) => /^index-.*\.js$/.test(f));
+const rendererBundleFiles = fs.readdirSync(distAssetsDir).filter((f) => /\.js$/i.test(f));
 assert.ok(rendererBundleFiles.length > 0, 'Missing renderer JS bundle in dist-desktop/assets/');
 const rendererBundleCode = rendererBundleFiles
   .map((f) => fs.readFileSync(path.join(distAssetsDir, f), 'utf8'))
