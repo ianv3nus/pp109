@@ -10,7 +10,7 @@ on:
       - "src/dsp/tape/TapeCoreKernel.ts"
       - "src/ui/mixer/ChannelStrip244.tsx"
       - "src/app/App.tsx"
-      - "src/tests/session/CaseAutomation.test.ts"
+      - "src/tests/engine/AutomationReadActivation.test.ts"
       - "package.json"
       - "bun.lock"
       - ".github/workflows/teac144-automation-tests.yml"
@@ -24,7 +24,7 @@ on:
       - "src/dsp/tape/TapeCoreKernel.ts"
       - "src/ui/mixer/ChannelStrip244.tsx"
       - "src/app/App.tsx"
-      - "src/tests/session/CaseAutomation.test.ts"
+      - "src/tests/engine/AutomationReadActivation.test.ts"
       - "package.json"
       - "bun.lock"
       - ".github/workflows/teac144-automation-tests.yml"
@@ -49,4 +49,4 @@ jobs:
       - name: TypeScript renderer validation
         run: bun run lint
       - name: Automation regression tests
-        run: bunx vitest run src/tests/session/CaseAutomation.test.ts
+        run: bunx vitest run src/tests/engine/AutomationReadActivation.test.ts
