@@ -813,7 +813,7 @@ export const App: React.FC = () => {
 
   const handleOpenProjectFromDirectory = useCallback(async () => {
     const adapter = await pickProjectDirectoryWithBrowserUi();
-    if (!adapter) return;
+    if (!adapter) throw new Error('Apertura cancelada: no se seleccionó una carpeta de proyecto.');
     await engine.ensureAudioInputDevices().catch(() => {});
     const { inspection, trackBuffers } = await openProjectFromDirectory(
       adapter,
