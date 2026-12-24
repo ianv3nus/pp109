@@ -52,6 +52,18 @@ const html = fs.readFileSync(distIndexPath, 'utf8');
 assert.ok(!/(src|href)=["']\/(assets|docs)\//.test(html), 'dist/index.html must not contain root-absolute /assets/ or /docs/ URLs');
 assert.ok(/src=["']\.\/assets\/index-.*\.js["']/.test(html), 'dist/index.html must reference relative ./assets/index-*.js');
 
+// 3b. Desktop renderer must contain the hard runtime boundary that disables
+// browser capture and AudioContext even though the shared web build retains WebAudio.
+const rendererBundleFiles = fs.readdirSync(distAssetsDir).filter((f) => /^index-.*\\.js$/.test(f));
+assert.ok(rendererBundleFiles.length > 0, 'Missing renderer JS bundle in dist/assets/');
+const rendererBundleCode = rendererBundleFiles
+  .map((f) => fs.readFileSync(path.join(distAssetsDir, f), 'utf8'))
+  .join('\\n');
+assert.ok(
+  rendererBundleCode.includes('WebAudio está deshabilitado en TEAC 144 Desktop'),
+  'Desktop renderer is missing the hard WebAudio-disabled runtime guard'
+);
+
 // 4. AudioWorklets exist, are self-contained, and use import.meta.url relative resolution
 const assetFiles = fs.readdirSync(distAssetsDir);
 const teacWorklet = assetFiles.find((f) => /^tascam244Worklet-.*\.js$/.test(f));
