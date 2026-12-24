@@ -8,9 +8,11 @@ const pkgPath = path.join(rootDir, 'package.json');
 const builderConfigPath = path.join(rootDir, 'electron-builder.yml');
 const mainBundlePath = path.join(rootDir, 'desktop', 'dist', 'main.cjs');
 const preloadBundlePath = path.join(rootDir, 'desktop', 'dist', 'preload.cjs');
-const distDir = path.join(rootDir, 'dist');
+const distDir = path.join(rootDir, 'dist-desktop');
 const distIndexPath = path.join(distDir, 'index.html');
 const distAssetsDir = path.join(distDir, 'assets');
+const webDistDir = path.join(rootDir, 'dist');
+const webAssetsDir = path.join(webDistDir, 'assets');
 
 // 1. package.json checks
 const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
@@ -29,9 +31,10 @@ assert.ok(/nodeIntegration:\s*false/.test(mainCode), 'main.cjs must set nodeInte
 assert.ok(/sandbox:\s*true/.test(mainCode), 'main.cjs must set sandbox: true');
 assert.ok(/webSecurity:\s*true/.test(mainCode), 'main.cjs must set webSecurity: true');
 assert.ok(/registerSchemesAsPrivileged/.test(mainCode), 'main.cjs must register privileged app:// scheme');
-assert.ok(/protocol\.handle\(/.test(mainCode), 'main.cjs must serve dist/ via protocol.handle');
+assert.ok(/protocol\.handle\(/.test(mainCode), 'main.cjs must serve the isolated Desktop renderer via protocol.handle');
 assert.ok(/relative\(/.test(mainCode), 'main.cjs must guard against path traversal in protocol handler');
-assert.ok(/index\.html/.test(mainCode), 'main.cjs must resolve dist/index.html');
+assert.ok(/dist-desktop/.test(mainCode), 'main.cjs must resolve the isolated dist-desktop renderer');
+assert.ok(/index\.html/.test(mainCode), 'main.cjs must resolve the Desktop index.html');
 assert.ok(/\.protocol\s*===/.test(mainCode) && /\.host\s*===/.test(mainCode), 'main.cjs must validate app:// origin using protocol and host (not Node URL.origin which returns "null")');
 assert.ok(/speaker-selection/.test(mainCode), 'main.cjs must allow speaker-selection permission for output routing');
 assert.ok(!/new URL\([^)]+\)\.origin/.test(mainCode), 'main.cjs must not use new URL(...).origin for custom app:// scheme');
@@ -47,7 +50,8 @@ assert.ok(!/permission\s*===\s*['"]audioCapture['"]/.test(mainCode), 'Desktop ma
 assert.ok(!/autoplay-policy/.test(mainCode), 'Desktop must not enable autoplay for WebAudio initialization');
 
 // 3. dist/index.html uses relative URLs only
-assert.ok(fs.existsSync(distIndexPath), 'Missing dist/index.html (run build:web first)');
+assert.ok(fs.existsSync(distIndexPath), 'Missing dist-desktop/index.html (run build:desktop:renderer first)');
+assert.ok(fs.existsSync(path.join(webDistDir, 'index.html')), 'Missing browser dist/index.html (run build:web first)');
 const html = fs.readFileSync(distIndexPath, 'utf8');
 assert.ok(!/(src|href)=["']\/(assets|docs)\//.test(html), 'dist/index.html must not contain root-absolute /assets/ or /docs/ URLs');
 assert.ok(/src=["']\.\/assets\/index-.*\.js["']/.test(html), 'dist/index.html must reference relative ./assets/index-*.js');
@@ -104,7 +108,8 @@ assert.ok(/target:\s*nsis/.test(builderCfg), 'electron-builder.yml missing nsis 
 assert.ok(/target:\s*portable/.test(builderCfg), 'electron-builder.yml missing portable target');
 assert.ok(/artifactName:\s*TEAC144_SETUP\.exe/.test(builderCfg), 'electron-builder.yml missing TEAC144_SETUP.exe');
 assert.ok(/artifactName:\s*TEAC144_PORTABLE\.exe/.test(builderCfg), 'electron-builder.yml missing TEAC144_PORTABLE.exe');
-assert.ok(/- dist\/\*\*\/\*/.test(builderCfg), 'electron-builder.yml must include dist/**/*');
+assert.ok(/- dist-desktop\/\*\*\/\*/.test(builderCfg), 'electron-builder.yml must include only dist-desktop/**/*');
+assert.ok(!/- dist\/\*\*\/\*/.test(builderCfg), 'electron-builder.yml must not package the browser renderer');
 assert.ok(/- desktop\/dist\/\*\*\/\*/.test(builderCfg), 'electron-builder.yml must include desktop/dist/**/*');
 assert.ok(/asarUnpack:[\s\S]*desktop\/dist\/asioDspWorker\.cjs/.test(builderCfg), 'electron-builder.yml must unpack desktop/dist/asioDspWorker.cjs');
 const x64Matches = builderCfg.match(/- x64/g) || [];
@@ -113,8 +118,8 @@ assert.ok(x64Matches.length >= 2, 'Both nsis and portable targets must explicitl
 console.log('[verify-desktop] OK:', JSON.stringify({
   version: pkg.version,
   main: pkg.main,
-  teacWorklet,
-  loopbackWorklet,
+  browserWorklets: [teacWorklet, loopbackWorklet],
+  desktopWorklets: 0,
   targets: ['nsis:x64 (TEAC144_SETUP.exe)', 'portable:x64 (TEAC144_PORTABLE.exe)'],
   security: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   devPathsInDist: 0,
