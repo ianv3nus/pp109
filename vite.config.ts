@@ -3,6 +3,50 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import ts from 'typescript';
+
+function stripDesktopBrowserAudioMethods(code: string, id: string): string {
+  const sourceFile = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const edits: Array<{ start: number; end: number; replacement: string }> = [];
+  const disabledMethods = new Set([
+    'createWebAudioContext',
+    'ensureAudioWorkletModuleLoaded',
+    'attachAudioWorkletProcessor',
+  ]);
+  const browserAudioApi = /(?:navigator\\.mediaDevices|\\.getUserMedia\\b|new AudioWorkletNode|\\.audioWorklet\\.addModule|\\.createScriptProcessor\\b|\\.createMediaStreamSource\\b)/;
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isMethodDeclaration(node) && node.body) {
+      const name = node.name.getText(sourceFile);
+      const body = node.body.getText(sourceFile);
+      if (name === 'ensureAudioInputDevices') {
+        ts.forEachChild(node, visit);
+        return;
+      }
+      if (name === 'getMediaDevicesApi') {
+        edits.push({
+          start: node.body.getStart(sourceFile),
+          end: node.body.getEnd(),
+          replacement: '{ return undefined; }',
+        });
+      } else if (disabledMethods.has(name) || browserAudioApi.test(body)) {
+        edits.push({
+          start: node.body.getStart(sourceFile),
+          end: node.body.getEnd(),
+          replacement: "{ throw new Error('WebAudio está deshabilitado en TEAC 144 Desktop; se requiere ASIO nativo.'); }",
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  for (const edit of edits.sort((a, b) => b.start - a.start)) {
+    code = code.slice(0, edit.start) + edit.replacement + code.slice(edit.end);
+  }
+  return code.replaceAll('this.isDesktopNativeRuntime()', 'true')
+    .replaceAll('this.getMediaDevicesApi()', 'undefined')
+    .replaceAll('getUserMedia', 'disabledCaptureMethod');
+}
 
 export default defineConfig(({ mode }) => {
   const desktopBuild = mode === 'desktop';
@@ -19,19 +63,18 @@ export default defineConfig(({ mode }) => {
     },
     transform(code: string, id: string) {
       if (!desktopBuild) return null;
-      if (/[\\/]src[\\/]engine[\\/]AudioEngine\.ts$/.test(id)) {
-        // Fold the runtime boundary at build time so Chromium capture and
-        // AudioContext initialization branches become unreachable in Desktop.
-        return { code: code.replaceAll('this.isDesktopNativeRuntime()', 'true'), map: null };
-      }
-      if (/[\\/]src[\\/]audio[\\/]PhysicalLoopbackLatencyTester\.ts$/.test(id)) {
-        return {
-          code: code.replace(
-            /const desktopRuntime =\s*typeof window !== 'undefined'\s*&&\s*Boolean\([\s\S]*?\);/,
-            'const desktopRuntime = true;'
-          ),
-          map: null,
-        };
+      if (
+        /[\\/]src[\\/]engine[\\/]AudioEngine\.ts$/.test(id) ||
+        /[\\/]src[\\/]audio[\\/]PhysicalLoopbackLatencyTester\.ts$/.test(id)
+      ) {
+        // Strip browser capture, AudioWorklet and ScriptProcessor method bodies
+        // from the packaged Desktop renderer. Native DSP remains in the ASIO worker.
+        const stripped = stripDesktopBrowserAudioMethods(code, id);
+        const desktopLoopbackGuard = stripped.replace(
+          /const desktopRuntime =\s*typeof window !== 'undefined'\s*&&\s*Boolean\([\s\S]*?\);/,
+          'const desktopRuntime = true;'
+        );
+        return { code: desktopLoopbackGuard, map: null };
       }
       return null;
     },
