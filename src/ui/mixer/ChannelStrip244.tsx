@@ -66,6 +66,7 @@ interface ChannelStrip244Props {
   inputMeter?: StageMeterTelemetry;
   subscribeLiveTelemetry?: (cb: (live: EngineLiveTelemetry) => void) => () => void;
   automation?: CaseAutomationState;
+  automationPositionMeters?: number;
   masterFaderZero?: boolean;
   accessInsert: UniversalProcessorType;
   inputInsertSlot?: ProcessorRackSlotConfig | null;
@@ -142,6 +143,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
   inputMeter,
   subscribeLiveTelemetry,
   automation,
+  automationPositionMeters: initialAutomationPositionMeters = 0,
   masterFaderZero = false,
   accessInsert,
   inputInsertSlot = null,
@@ -171,7 +173,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
   onImportAudioFile,
   onAutomationTouch,
 }) => {
-  const [automationPositionMeters, setAutomationPositionMeters] = useState(0);
+  const [automationPositionMeters, setAutomationPositionMeters] = useState(initialAutomationPositionMeters);
 
   useEffect(() => {
     if (!subscribeLiveTelemetry) return;
@@ -1162,7 +1164,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
           <div className="grid grid-cols-2 gap-0.5 place-items-center py-0">
             <RotaryKnob
               label="HIGH 4k"
-              value={Math.max(-eqGainLimit, Math.min(eqGainLimit, state.eqMidHighGainDb))}
+              value={Math.max(-eqGainLimit, Math.min(eqGainLimit, automationDisplayValue('eqMidHighGainDb', state.eqMidHighGainDb)))}
               min={-eqGainLimit}
               max={eqGainLimit}
               defaultValue={0}
@@ -1197,7 +1199,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
           <div className="grid grid-cols-2 gap-0.5 place-items-center py-0">
             <RotaryKnob
               label="TREBLE 10k"
-              value={Math.max(-eqGainLimit, Math.min(eqGainLimit, state.eqMidHighGainDb))}
+              value={Math.max(-eqGainLimit, Math.min(eqGainLimit, automationDisplayValue('eqMidHighGainDb', state.eqMidHighGainDb)))}
               min={-eqGainLimit}
               max={eqGainLimit}
               defaultValue={0}
@@ -1213,7 +1215,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
             />
             <RotaryKnob
               label="BASS 100"
-              value={Math.max(-eqGainLimit, Math.min(eqGainLimit, state.eqLowMidGainDb))}
+              value={Math.max(-eqGainLimit, Math.min(eqGainLimit, automationDisplayValue('eqLowMidGainDb', state.eqLowMidGainDb)))}
               min={-eqGainLimit}
               max={eqGainLimit}
               defaultValue={0}
@@ -1232,7 +1234,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
           <div className="grid grid-cols-2 gap-x-0.5 gap-y-0 place-items-center">
             <RotaryKnob
               label="HI FREQ"
-              value={Math.max(midHighMinHz, Math.min(midHighMaxHz, state.eqMidHighFreqHz))}
+              value={Math.max(midHighMinHz, Math.min(midHighMaxHz, automationDisplayValue('eqMidHighFreqHz', state.eqMidHighFreqHz)))}
               min={midHighMinHz}
               max={midHighMaxHz}
               defaultValue={Math.round((midHighMinHz + midHighMaxHz) / 2)}
@@ -1247,7 +1249,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
             />
             <RotaryKnob
               label={`HI ±${eqGainLimit}`}
-              value={Math.max(-eqGainLimit, Math.min(eqGainLimit, state.eqMidHighGainDb))}
+              value={Math.max(-eqGainLimit, Math.min(eqGainLimit, automationDisplayValue('eqMidHighGainDb', state.eqMidHighGainDb)))}
               min={-eqGainLimit}
               max={eqGainLimit}
               defaultValue={0}
@@ -1263,7 +1265,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
             />
             <RotaryKnob
               label="LO FREQ"
-              value={Math.max(lowMidMinHz, Math.min(lowMidMaxHz, state.eqLowMidFreqHz))}
+              value={Math.max(lowMidMinHz, Math.min(lowMidMaxHz, automationDisplayValue('eqLowMidFreqHz', state.eqLowMidFreqHz)))}
               min={lowMidMinHz}
               max={lowMidMaxHz}
               defaultValue={Math.round((lowMidMinHz + lowMidMaxHz) / 2)}
@@ -1278,7 +1280,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
             />
             <RotaryKnob
               label={`LO ±${eqGainLimit}`}
-              value={Math.max(-eqGainLimit, Math.min(eqGainLimit, state.eqLowMidGainDb))}
+              value={Math.max(-eqGainLimit, Math.min(eqGainLimit, automationDisplayValue('eqLowMidGainDb', state.eqLowMidGainDb)))}
               min={-eqGainLimit}
               max={eqGainLimit}
               defaultValue={0}
@@ -1412,7 +1414,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
             >
               <RotaryKnob
                 label="AUX 1 (EFF1)"
-                value={state.auxGain}
+                value={automationDisplayValue('auxGain', state.auxGain)}
                 min={0}
                 max={1}
                 defaultValue={0}
@@ -1429,7 +1431,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
               {!isMonoAux && (
                 <RotaryKnob
                   label="AUX 1 PAN"
-                  value={state.auxPan}
+                  value={automationDisplayValue('auxPan', state.auxPan)}
                   min={-1}
                   max={1}
                   defaultValue={0}
@@ -1464,7 +1466,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
               {!isMonoAux && (
                 <RotaryKnob
                   label="AUX 2 PAN"
-                  value={state.aux2Pan ?? 0}
+                  value={automationDisplayValue('aux2Pan', state.aux2Pan ?? 0)}
                   min={-1}
                   max={1}
                   defaultValue={0}
@@ -1518,7 +1520,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
             >
               <RotaryKnob
                 label={isMonoAux ? 'AUX (MONO)' : 'AUX LVL'}
-                value={state.auxGain}
+                value={automationDisplayValue('auxGain', state.auxGain)}
                 min={0}
                 max={1}
                 defaultValue={0}
@@ -1535,7 +1537,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
               {!isMonoAux && (
                 <RotaryKnob
                   label="AUX PAN"
-                  value={state.auxPan}
+                  value={automationDisplayValue('auxPan', state.auxPan)}
                   min={-1}
                   max={1}
                   defaultValue={0}
@@ -1867,7 +1869,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
           <div className="flex justify-center">
             <RotaryKnob
               label="PAN"
-              value={state.pan}
+              value={automationDisplayValue('pan', state.pan)}
               min={-1}
               max={1}
               defaultValue={0}
