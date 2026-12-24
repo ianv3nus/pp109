@@ -1,0 +1,44 @@
+name: TEAC 144 bypass regression tests
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/dsp/tape/TapeCoreKernel.ts"
+      - "src/machines/MachineTapeContract.ts"
+      - "src/tests/dsp/Teac144Head60574550.test.ts"
+      - "src/engine/**"
+      - "src/audio/**"
+      - "src/cassette/**"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/teac144-bypass-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  teac144-bypass:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Type-check application
+        run: npm run lint
+
+      - name: Verify TEAC 144 head and tape bypass integration
+        run: bunx vitest run src/tests/dsp/Teac144Head60574550.test.ts src/tests/routing/DirectTapePlayback.test.ts
