@@ -1515,12 +1515,12 @@ export function parsePortableProjectBundle(
 
   const missingAudioTracks: MissingProjectAudioTrack[] = [];
   const warnings: string[] = [];
-  const trackBuffers: Array<Float32Array | null> = [];
+  const trackBuffers: Array<Float32Array | null> = Array.from({ length: 4 }, () => null);
 
   for (const tf of manifest.trackFiles ?? []) {
     const b64 = parsed.audioWavBase64?.[tf.relativePath];
     if (!b64) {
-      trackBuffers.push(null);
+      trackBuffers[Math.max(0, tf.trackNumber - 1)] = null;
       if (tf.hasSignal || tf.sampleCount > 0) {
         missingAudioTracks.push({
           trackNumber: tf.trackNumber,
@@ -1533,9 +1533,9 @@ export function parsePortableProjectBundle(
     }
     try {
       const decoded = decodePcmWav(base64ToArrayBuffer(b64));
-      trackBuffers.push(decoded.channels[0] ?? new Float32Array(0));
+      trackBuffers[Math.max(0, tf.trackNumber - 1)] = decoded.channels[0] ?? new Float32Array(0);
     } catch (err) {
-      trackBuffers.push(null);
+      trackBuffers[Math.max(0, tf.trackNumber - 1)] = null;
       const reason = err instanceof Error ? err.message : 'WAV corrupto';
       missingAudioTracks.push({
         trackNumber: tf.trackNumber,
