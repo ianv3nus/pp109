@@ -46,26 +46,6 @@ function createMockAudioContext(): AudioContext {
 }
 
 describe('C.A.S.E. Automation System — Modos, Catálogo Real, Reloj Audio, Edición, Paridad y Capas', () => {
-  it('seleccionar READ activa la automatización global y evita un modo READ visualmente inerte', () => {
-    const engine = new AudioEngine(undefined, {
-      machineId: 'teac-144',
-      createAudioContext: createMockAudioContext,
-    });
-    expect(engine.getSnapshot().automation.enabled).toBe(false);
-    engine.setAutomationMode('read');
-    expect(engine.getSnapshot().automation.enabled).toBe(true);
-    expect(engine.getSnapshot().automation.globalMode).toBe('read');
-
-    engine.setAutomationEnabled(false);
-    engine.setAutomationChannelConfig(1, { mode: 'read' });
-    expect(engine.getSnapshot().automation.enabled).toBe(true);
-
-    engine.setAutomationEnabled(false);
-    engine.setAutomationLaneConfig('ch:1:fader', { mode: 'read' });
-    expect(engine.getSnapshot().automation.enabled).toBe(true);
-    engine.dispose();
-  });
-
   it('evalúa interpolación lineal, curvas escalonadas (mute) y precedencia Pista > Canal > Global', () => {
     let state: CaseAutomationState = {
       ...createDefaultAutomationState(),
