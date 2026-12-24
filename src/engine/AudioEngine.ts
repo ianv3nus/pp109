@@ -11579,6 +11579,11 @@ export class AudioEngine {
     const prev = this.getAutomationState();
     const next: CaseAutomationState = {
       ...prev,
+      // Selecting an active automation mode (READ / WRITE / TOUCH / LATCH)
+      // must arm the global automation engine. Otherwise READ appears selected
+      // in the UI while the DSP evaluator remains globally disabled. Channel and
+      // lane-level active mode selections follow the same rule below.
+      enabled: mode === 'off' ? false : true,
       globalMode: mode,
     };
     const finalState = this.applyAutomationTransitionAndPush(prev, next, posMeters);
@@ -11632,6 +11637,10 @@ export class AudioEngine {
     const prev = this.getAutomationState();
     const next: CaseAutomationState = {
       ...prev,
+      enabled:
+        patch.mode !== undefined && patch.mode !== 'inherit' && patch.mode !== 'off'
+          ? true
+          : prev.enabled,
       channelConfigs: {
         ...(prev.channelConfigs ?? ({} as any)),
         [key]: nextCfg,
@@ -11842,6 +11851,10 @@ export class AudioEngine {
     const prev = this.getAutomationState();
     const next: CaseAutomationState = {
       ...prev,
+      enabled:
+        patch.mode !== undefined && patch.mode !== 'inherit' && patch.mode !== 'off'
+          ? true
+          : prev.enabled,
       lanes: buildLanes(prev),
     };
     const finalState = this.applyAutomationTransitionAndPush(prev, next, posMeters);

@@ -772,7 +772,7 @@ export const App: React.FC = () => {
         name: newName,
         machineId: snap.machineProfile.machineId,
         sampleRate: resolveSessionSampleRate(snap.session.sampleRate),
-        storageMode: useDirectory ? ('directory' as const) : ('indexeddb' as const),
+        storageMode: _useDirectory ? ('directory' as const) : ('indexeddb' as const),
         autosaveEnabled: activeProjectRef.current.autosaveEnabled,
         session: snap.session,
         cassette: snap.cassette,
@@ -3856,6 +3856,8 @@ export const App: React.FC = () => {
                       subscribeChannelInputSignal={subscribeChannelInputSignal}
                       inputMeter={telemetry.channelMeters[idx]?.input}
                       subscribeLiveTelemetry={subscribeLiveTelemetry}
+                      automation={snapshot.automation}
+                      automationPositionMeters={session.transport.positionMeters}
                       masterFaderZero={session.mixer.masterFader <= 0.01}
                       accessInsert={snapshot.accessInserts[idx] ?? 'bypass'}
                       inputInsertSlot={channelInputInsertSlots[idx]}
@@ -4138,6 +4140,8 @@ export const App: React.FC = () => {
                       masterMeters={telemetry.masterMeters}
                       masterPreFaderMeters={telemetry.masterPreFaderMeters}
                       subscribeLiveTelemetry={subscribeLiveTelemetry}
+                      automation={snapshot.automation}
+                      automationPositionMeters={session.transport.positionMeters}
                       masterFxA={masterFxA}
                       masterFxB={masterFxB}
                       masterFxASlots={masterFxAInfo.slots}
