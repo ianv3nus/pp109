@@ -111,37 +111,33 @@ export default defineConfig(({ mode }) => {
       return null;
     },
     transform(code: string, id: string) {
-      if (!desktopBuild) return null;
+      if (!desktopBuild || !/[\\/]src[\\/]/.test(id)) return null;
+      let desktopCode = code;
       if (
-        /[\\/]src[\\/]engine[\\/]AudioEngine\.ts$/.test(id) ||
-        /[\\/]src[\\/]audio[\\/]PhysicalLoopbackLatencyTester\.ts$/.test(id)
+        /[\\/]src[\\/]engine[\\/]AudioEngine\\.ts$/.test(id) ||
+        /[\\/]src[\\/]audio[\\/]PhysicalLoopbackLatencyTester\\.ts$/.test(id)
       ) {
-        // Strip browser capture, AudioWorklet and ScriptProcessor method bodies
-        // from the packaged Desktop renderer. Native DSP remains in the ASIO worker.
-        const stripped = stripDesktopBrowserAudioMethods(code, id);
-        const desktopLoopbackGuard = stripped.replace(
-          /const desktopRuntime =\s*typeof window !== 'undefined'\s*&&\s*Boolean\([\s\S]*?\);/,
+        // Strip browser capture, AudioWorklet and ScriptProcessor method bodies.
+        desktopCode = stripDesktopBrowserAudioMethods(desktopCode, id).replace(
+          /const desktopRuntime =\\s*typeof window !== 'undefined'\\s*&&\\s*Boolean\\([\\s\\S]*?\\);/,
           'const desktopRuntime = true;'
         );
-        return { code: desktopLoopbackGuard, map: null };
       }
-      if (
-        /[\\/]src[\\/]audio[\\/]AudioBackendManager\.ts$/.test(id) ||
-        /[\\/]src[\\/]audio[\\/]HardwareStabilityValidator\.ts$/.test(id)
-      ) {
-        return {
-          code: code.replaceAll('getUserMedia', 'disabledCaptureMethod').replaceAll('AudioWorkletNode', 'DisabledAudioNode'),
-          map: null,
-        };
-      }
-      if (/[\\/]src[\\/]ui[\\/]dialogs[\\/]PhysicalLoopbackLatencyPanel\.tsx$/.test(id)) {
-        return { code: code.replaceAll('navigator.mediaDevices', 'undefined'), map: null };
-      }
-      if (/[\\/]src[\\/]ui[\\/]dialogs[\\/]ConnectionDiagnosticDialog\.tsx$/.test(id)) {
-        return { code: code.replaceAll('getUserMedia', 'captura Chromium'), map: null };
-      }
-      return null;
-    },
+      // Final renderer-wide denylist: browser-only APIs and their names cannot
+      // survive into any Desktop source chunk. The browser build is untouched.
+      desktopCode = desktopCode
+        .replaceAll('getUserMedia:', 'captura Chromium:')
+        .replaceAll('navigator.mediaDevices', 'undefined')
+        .replaceAll('getUserMedia', 'disabledCaptureMethod')
+        .replaceAll('AudioWorkletNode', 'DisabledAudioNode')
+        .replaceAll('new AudioContext(', 'new DisabledAudioContext(')
+        .replaceAll('window.AudioContext', 'undefined')
+        .replaceAll('webkitAudioContext', 'disabledWebAudioConstructor')
+        .replaceAll('.audioWorklet.addModule', '.disabledAudioWorklet.addModule')
+        .replaceAll('.createScriptProcessor', '.__disabledBrowserProcessor')
+        .replaceAll('.createMediaStreamSource', '.__disabledMediaStreamSource');
+      return { code: desktopCode, map: null };
+    }
   };
   return {
     base: './',
