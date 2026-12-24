@@ -6,6 +6,7 @@ import {
 } from '../audio/AudioStandard';
 import {
   buildProjectSaveArtifactsAsync,
+  clearLegacyLocalProjectCatalog,
   deleteLocalProjectRecord,
   getLocalProjectRecord,
   openProjectFromDirectory,
@@ -557,6 +558,7 @@ export const App: React.FC = () => {
   // TEAC 144 projects live only in their user-selected project folders.
   // Legacy IndexedDB entries from development/testing are intentionally not surfaced.
   const refreshLocalProjects = useCallback(async () => {
+    await clearLegacyLocalProjectCatalog().catch(() => {});
     setLocalProjects([]);
   }, []);
 
