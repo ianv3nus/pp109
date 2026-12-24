@@ -13,7 +13,7 @@ function stripDesktopBrowserAudioMethods(code: string, id: string): string {
     'ensureAudioWorkletModuleLoaded',
     'attachAudioWorkletProcessor',
   ]);
-  const browserAudioApi = /(?:navigator\\.mediaDevices|\\.getUserMedia\\b|new AudioWorkletNode|\\.audioWorklet\\.addModule|\\.createScriptProcessor\\b|\\.createMediaStreamSource\\b)/;
+  const browserAudioApi = /(?:navigator\.mediaDevices|\.getUserMedia\b|new AudioWorkletNode|\.audioWorklet\.addModule|\.createScriptProcessor\b|\.createMediaStreamSource\b)/;
 
   const visit = (node: ts.Node): void => {
     if (ts.isMethodDeclaration(node) && node.body) {
