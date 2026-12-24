@@ -12,6 +12,7 @@ export interface AsioDiagnosticLogInfo {
 }
 
 const MAX_LOG_BYTES = 2 * 1024 * 1024;
+const MAX_MEMORY_LOG_LINES = 5000;
 const LOG_FILE_NAME = 'asio-diagnostic.log';
 const PREV_LOG_FILE_NAME = 'asio-diagnostic.prev.log';
 
@@ -24,12 +25,12 @@ export class AsioDiagnosticLogger {
   private readonly logsDir: string;
   private readonly logFilePath: string;
   private readonly prevLogFilePath: string;
+  private readonly memoryLines: string[] = [];
 
   constructor(userDataPath: string) {
     this.logsDir = path.join(userDataPath, 'logs');
     this.logFilePath = path.join(this.logsDir, LOG_FILE_NAME);
     this.prevLogFilePath = path.join(this.logsDir, PREV_LOG_FILE_NAME);
-    this.ensureDir();
   }
 
   public getLogsDir(): string {
@@ -88,24 +89,33 @@ export class AsioDiagnosticLogger {
   }
 
   public appendRawLine(rawLine: string): void {
-    this.ensureDir();
-    this.rotateIfNeeded();
-    try {
-      fs.appendFileSync(this.logFilePath, `${rawLine}\n`, { encoding: 'utf8' });
-    } catch {
-      // Never crash Electron main process on logging failure
+    this.memoryLines.push(String(rawLine));
+    if (this.memoryLines.length > MAX_MEMORY_LOG_LINES) {
+      this.memoryLines.splice(0, this.memoryLines.length - MAX_MEMORY_LOG_LINES);
     }
   }
 
   public readRecentLines(maxLines = 150): string[] {
+    return this.memoryLines.slice(-Math.max(1, maxLines));
+  }
+
+  /**
+   * Persist diagnostics only after an explicit user request (Open log file).
+   * Normal startup, recording, autosave and playback remain file-free.
+   */
+  public materializeLogFile(): string {
+    this.ensureDir();
+    this.rotateIfNeeded();
     try {
-      if (!fs.existsSync(this.logFilePath)) return [];
-      const content = fs.readFileSync(this.logFilePath, { encoding: 'utf8' });
-      const lines = content.split(/\r?\n/).filter((l) => l.length > 0);
-      return lines.slice(-Math.max(1, maxLines));
+      fs.writeFileSync(
+        this.logFilePath,
+        this.memoryLines.length > 0 ? `${this.memoryLines.join("\n")}\n` : '',
+        { encoding: 'utf8' }
+      );
     } catch {
-      return [];
+      // Never crash Electron main process on logging failure.
     }
+    return this.logFilePath;
   }
 
   public getInfo(maxLines = 120): AsioDiagnosticLogInfo {
