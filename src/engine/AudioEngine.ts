@@ -4593,13 +4593,15 @@ export class AudioEngine {
   }): Promise<NativeAudioStartResult> {
     const bridge = this.bindNativeBridgeListenersIfAvailable();
     if (!bridge || typeof bridge.configureAndStart !== 'function') {
-      const msg =
-        'Motor nativo disponible solo en C.A.S.E. Desktop (la versión Web opera exclusivamente sobre Web Audio / AudioWorklet).';
-      return {
-        ok: false,
-        status: this.createFallbackNativeStatus('web-audioworklet', msg),
-        error: msg,
-      };
+      const desktopRuntime = this.isDesktopNativeRuntime();
+      const msg = desktopRuntime
+        ? 'Puente ASIO nativo no disponible. TEAC 144 Desktop no inicia ningún motor de audio alternativo.'
+        : 'Motor nativo disponible solo en C.A.S.E. Desktop (la versión Web opera exclusivamente sobre Web Audio / AudioWorklet).';
+      const fallbackStatus = this.createFallbackNativeStatus('web-audioworklet', msg);
+      const status = desktopRuntime
+        ? { ...fallbackStatus, selectionMode: 'native-asio-bridge' as const, activeBackend: 'native-asio-bridge' as const }
+        : fallbackStatus;
+      return { ok: false, status, error: msg };
     }
 
     // Desktop is ASIO-only. Never allow the renderer to select WebAudio,
