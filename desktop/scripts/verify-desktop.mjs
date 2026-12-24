@@ -67,6 +67,19 @@ assert.ok(
   rendererBundleCode.includes('WebAudio está deshabilitado en TEAC 144 Desktop'),
   'Desktop renderer is missing the hard WebAudio-disabled runtime guard'
 );
+for (const forbidden of [
+  'navigator.mediaDevices',
+  'getUserMedia',
+  'AudioWorkletNode',
+  'audioWorklet.addModule',
+  'createScriptProcessor',
+  'createMediaStreamSource',
+]) {
+  assert.ok(
+    !rendererBundleCode.includes(forbidden),
+    `Desktop renderer still contains forbidden browser audio API: ${forbidden}`
+  );
+}
 
 // 4. Browser build retains its WebAudio worklets; Desktop must not package them.
 const desktopAssetFiles = fs.readdirSync(distAssetsDir);
