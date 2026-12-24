@@ -373,7 +373,7 @@ napi_value fnStart(napi_env env, napi_callback_info info) {
   if (argc >= 1 && args[0]) {
     req.deviceId = getStringProp(env, args[0], "deviceId");
     req.sampleRateHz = getUint32Prop(env, args[0], "sampleRateHz", 48000);
-    req.preferredBufferFrames = getUint32Prop(env, args[0], "preferredBufferFrames", 128);
+    req.preferredBufferFrames = getUint32Prop(env, args[0], "preferredBufferFrames", 256);
     req.requestedInputChannels = getUint32Prop(env, args[0], "channelCount", 6);
     req.requestedOutputChannels = 2;
   }
