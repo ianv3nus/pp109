@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   type UniversalProcessorType,
 } from '../../dsp/effects/UniversalProcessorCatalog';
@@ -17,6 +17,7 @@ import { defaultComponentRegistry } from '../../machines/components/Interchangea
 import { defaultRomRegistry } from '../../machines/rom/RomRegistry';
 import type { PortastudioHardwareConfig } from '../../machines/MachineHardwareConfig';
 import { TEAC_144_HARDWARE_CONFIG } from '../../machines/teac144/Teac144Config';
+import { evaluateAutomationLaneAt, isLaneReadingForMode, type CaseAutomationState } from '../../session/CaseAutomation';
 import {
   createIdleStageMeterTelemetry,
   type StageMeterTelemetry,
@@ -64,6 +65,7 @@ interface ChannelStrip244Props {
   ) => () => void;
   inputMeter?: StageMeterTelemetry;
   subscribeLiveTelemetry?: (cb: (live: EngineLiveTelemetry) => void) => () => void;
+  automation?: CaseAutomationState;
   masterFaderZero?: boolean;
   accessInsert: UniversalProcessorType;
   inputInsertSlot?: ProcessorRackSlotConfig | null;
@@ -139,6 +141,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
   subscribeChannelInputSignal,
   inputMeter,
   subscribeLiveTelemetry,
+  automation,
   masterFaderZero = false,
   accessInsert,
   inputInsertSlot = null,
@@ -168,6 +171,41 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
   onImportAudioFile,
   onAutomationTouch,
 }) => {
+  const [automationPositionMeters, setAutomationPositionMeters] = useState(0);
+
+  useEffect(() => {
+    if (!subscribeLiveTelemetry) return;
+    return subscribeLiveTelemetry((live) => {
+      setAutomationPositionMeters((current) =>
+        Math.abs(current - live.transport.positionMeters) < 0.00005
+          ? current
+          : live.transport.positionMeters
+      );
+    });
+  }, [subscribeLiveTelemetry]);
+
+  const automationDisplayValue = (param: string, baseValue: number): number => {
+    if (!automation?.enabled) return baseValue;
+    const target = `ch:${state.id}:${param}` as const;
+    const lane = automation.lanes.find((item) => item.target === target);
+    if (!lane) return baseValue;
+    const isReading = isLaneReadingForMode(
+      automation.enabled,
+      automation.globalMode,
+      lane,
+      Boolean(automation.touchedTargets?.[target]),
+      automation.channelConfigs,
+      Boolean(automation.latchedTargets?.[target])
+    );
+    if (!isReading) return baseValue;
+    const value = evaluateAutomationLaneAt(
+      lane,
+      automationPositionMeters,
+      automation.touchReleaseGlides?.[target]
+    );
+    return value !== null && Number.isFinite(value) ? value : baseValue;
+  };
+
   const resolvedInputSlot = useMemo<ProcessorRackSlotConfig | null>(
     () => inputInsertSlot ?? insertSlots.find((s) => s.id === `slot-ch${state.id}-access`) ?? insertSlots[0] ?? null,
     [inputInsertSlot, insertSlots, state.id]
@@ -1105,7 +1143,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
           <div className="flex items-center justify-center py-0">
             <RotaryKnob
               label="TONE 10k"
-              value={Math.max(-eqGainLimit, Math.min(eqGainLimit, state.eqMidHighGainDb))}
+              value={Math.max(-eqGainLimit, Math.min(eqGainLimit, automationDisplayValue('eqMidHighGainDb', state.eqMidHighGainDb)))}
               min={-eqGainLimit}
               max={eqGainLimit}
               defaultValue={0}
@@ -1140,7 +1178,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
             />
             <RotaryKnob
               label="LOW 300"
-              value={Math.max(-eqGainLimit, Math.min(eqGainLimit, state.eqLowMidGainDb))}
+              value={Math.max(-eqGainLimit, Math.min(eqGainLimit, automationDisplayValue('eqLowMidGainDb', state.eqLowMidGainDb)))}
               min={-eqGainLimit}
               max={eqGainLimit}
               defaultValue={0}
@@ -1269,7 +1307,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
           <div className="grid grid-cols-2 gap-0.5 place-items-center w-full">
             <RotaryKnob
               label="AUX BUSS"
-              value={state.auxGain}
+              value={automationDisplayValue('auxGain', state.auxGain)}
               min={0}
               max={1}
               defaultValue={0}
@@ -1409,7 +1447,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
               )}
               <RotaryKnob
                 label="AUX 2 (MON)"
-                value={state.aux2Gain ?? 0}
+                value={automationDisplayValue('aux2Gain', state.aux2Gain ?? 0)}
                 min={0}
                 max={1}
                 defaultValue={0}
@@ -1667,7 +1705,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
 
             <RotaryKnob
               label="PAN"
-              value={state.pan}
+              value={automationDisplayValue('pan', state.pan)}
               min={-1}
               max={1}
               defaultValue={0}
@@ -2055,7 +2093,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
         <div className={`flex-1 ${isTascam246 ? 'min-w-[56px]' : 'min-w-[60px]'}`}>
           <LinearFader
             label={`CH ${state.id}`}
-            value={state.fader}
+            value={automationDisplayValue('fader', state.fader)}
             defaultValue={0.7}
             compact
             onChange={(v) => patch({ fader: v })}
