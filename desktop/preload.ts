@@ -14,6 +14,16 @@ export interface Teac144DesktopBridge {
   readonly platform: NodeJS.Platform;
   readonly arch: string;
   readonly getRuntimeInfo: () => Promise<Teac144DesktopRuntimeInfo>;
+  readonly projectFiles: {
+    chooseDirectory: () => Promise<{ token: string; displayPath: string } | null>;
+    readText: (token: string, relativePath: string) => Promise<string | null>;
+    readBinary: (token: string, relativePath: string) => Promise<Uint8Array | null>;
+    writeText: (token: string, relativePath: string, content: string) => Promise<void>;
+    writeBinary: (token: string, relativePath: string, data: Uint8Array | ArrayBuffer) => Promise<void>;
+    listFiles: (token: string, relativePath: string) => Promise<string[]>;
+    exists: (token: string, relativePath: string) => Promise<boolean>;
+    deleteFile: (token: string, relativePath: string) => Promise<void>;
+  };
 }
 
 const desktopBridge: Teac144DesktopBridge = Object.freeze({
@@ -22,6 +32,16 @@ const desktopBridge: Teac144DesktopBridge = Object.freeze({
   arch: process.arch,
   getRuntimeInfo: (): Promise<Teac144DesktopRuntimeInfo> =>
     ipcRenderer.invoke('teac144:get-runtime-info') as Promise<Teac144DesktopRuntimeInfo>,
+  projectFiles: Object.freeze({
+    chooseDirectory: () => ipcRenderer.invoke('teac144:project:choose-directory') as Promise<{ token: string; displayPath: string } | null>,
+    readText: (token: string, relativePath: string) => ipcRenderer.invoke('teac144:project:read-text', { token, relativePath }) as Promise<string | null>,
+    readBinary: (token: string, relativePath: string) => ipcRenderer.invoke('teac144:project:read-binary', { token, relativePath }) as Promise<Uint8Array | null>,
+    writeText: (token: string, relativePath: string, content: string) => ipcRenderer.invoke('teac144:project:write-text', { token, relativePath, content }) as Promise<void>,
+    writeBinary: (token: string, relativePath: string, data: Uint8Array | ArrayBuffer) => ipcRenderer.invoke('teac144:project:write-binary', { token, relativePath, data }) as Promise<void>,
+    listFiles: (token: string, relativePath: string) => ipcRenderer.invoke('teac144:project:list-files', { token, relativePath }) as Promise<string[]>,
+    exists: (token: string, relativePath: string) => ipcRenderer.invoke('teac144:project:exists', { token, relativePath }) as Promise<boolean>,
+    deleteFile: (token: string, relativePath: string) => ipcRenderer.invoke('teac144:project:delete-file', { token, relativePath }) as Promise<void>,
+  }),
 });
 
 // Safe renderer mirror of __CASE_NATIVE_AUDIO_BRIDGE__ (zero Node/native modules exposed).
