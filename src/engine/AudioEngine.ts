@@ -15124,7 +15124,11 @@ export class AudioEngine {
     }
 
     let backupCassetteId: string | undefined;
-    if (options?.createBackupCassette !== false && typeof indexedDB !== 'undefined') {
+    if (
+      this.hardwareConfig.identity.machineId !== 'teac-144' &&
+      options?.createBackupCassette !== false &&
+      typeof indexedDB !== 'undefined'
+    ) {
       try {
         const curBundle = this.getCassetteBundle();
         const backupId = `${curBundle.state.id}-bak-${previousSampleRate}-${Date.now()}`;
