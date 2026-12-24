@@ -772,7 +772,7 @@ export const App: React.FC = () => {
         name: newName,
         machineId: snap.machineProfile.machineId,
         sampleRate: resolveSessionSampleRate(snap.session.sampleRate),
-        storageMode: useDirectory ? ('directory' as const) : ('indexeddb' as const),
+        storageMode: _useDirectory ? ('directory' as const) : ('indexeddb' as const),
         autosaveEnabled: activeProjectRef.current.autosaveEnabled,
         session: snap.session,
         cassette: snap.cassette,
