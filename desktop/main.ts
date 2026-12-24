@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PerformanceObserver } from 'node:perf_hooks';
+import { randomUUID } from 'node:crypto';
 import { DesktopAsioManager } from './asioManager';
 import { AsioDiagnosticLogger } from './asioDiagnosticLogger';
 import {
@@ -329,8 +330,29 @@ function ensureAsioManager(): DesktopAsioManager {
   return asioManager;
 }
 
+const projectDirectoryTokens = new Map<string, string>();
+
+function resolveProjectDirectoryPath(token: string, relativePath: string): string {
+  const root = projectDirectoryTokens.get(token);
+  if (!root) throw new Error('La carpeta del proyecto ya no está vinculada. Volvé a seleccionarla.');
+  const target = path.resolve(root, String(relativePath || '').replace(/[\\/]+/g, path.sep));
+  const relative = path.relative(root, target);
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+    throw new Error('Ruta de archivo de proyecto no permitida.');
+  }
+  return target;
+}
+
 function registerIpcHandlers(): void {
   ipcMain.removeHandler('teac144:get-runtime-info');
+  ipcMain.removeHandler('teac144:project:choose-directory');
+  ipcMain.removeHandler('teac144:project:read-text');
+  ipcMain.removeHandler('teac144:project:read-binary');
+  ipcMain.removeHandler('teac144:project:write-text');
+  ipcMain.removeHandler('teac144:project:write-binary');
+  ipcMain.removeHandler('teac144:project:list-files');
+  ipcMain.removeHandler('teac144:project:exists');
+  ipcMain.removeHandler('teac144:project:delete-file');
   ipcMain.handle('teac144:get-runtime-info', () => ({
     appName: APP_NAME,
     appVersion: app.getVersion(),
@@ -339,6 +361,52 @@ function registerIpcHandlers(): void {
     arch: process.arch,
     isPackaged: app.isPackaged,
   }));
+
+  ipcMain.handle('teac144:project:choose-directory', async () => {
+    const result = await dialog.showOpenDialog(mainWindow ?? undefined, {
+      title: 'Elegir carpeta del proyecto TEAC 144',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    const rootPath = path.resolve(result.filePaths[0]);
+    const token = randomUUID();
+    projectDirectoryTokens.set(token, rootPath);
+    return { token, displayPath: rootPath };
+  });
+  ipcMain.handle('teac144:project:read-text', async (_event, args: { token: string; relativePath: string }) => {
+    try { return await fs.promises.readFile(resolveProjectDirectoryPath(args.token, args.relativePath), 'utf8'); }
+    catch (err) { if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null; throw err; }
+  });
+  ipcMain.handle('teac144:project:read-binary', async (_event, args: { token: string; relativePath: string }) => {
+    try {
+      const data = await fs.promises.readFile(resolveProjectDirectoryPath(args.token, args.relativePath));
+      return new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+    } catch (err) { if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null; throw err; }
+  });
+  ipcMain.handle('teac144:project:write-text', async (_event, args: { token: string; relativePath: string; content: string }) => {
+    const target = resolveProjectDirectoryPath(args.token, args.relativePath);
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    await fs.promises.writeFile(target, String(args.content ?? ''), 'utf8');
+  });
+  ipcMain.handle('teac144:project:write-binary', async (_event, args: { token: string; relativePath: string; data: Uint8Array | ArrayBuffer }) => {
+    const target = resolveProjectDirectoryPath(args.token, args.relativePath);
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    await fs.promises.writeFile(target, Buffer.from(args.data as Uint8Array));
+  });
+  ipcMain.handle('teac144:project:list-files', async (_event, args: { token: string; relativePath: string }) => {
+    const target = resolveProjectDirectoryPath(args.token, args.relativePath);
+    try {
+      const entries = await fs.promises.readdir(target, { withFileTypes: true });
+      return entries.filter((entry) => entry.isFile()).map((entry) => entry.name).sort();
+    } catch (err) { if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return []; throw err; }
+  });
+  ipcMain.handle('teac144:project:exists', async (_event, args: { token: string; relativePath: string }) => {
+    try { await fs.promises.access(resolveProjectDirectoryPath(args.token, args.relativePath)); return true; }
+    catch { return false; }
+  });
+  ipcMain.handle('teac144:project:delete-file', async (_event, args: { token: string; relativePath: string }) => {
+    await fs.promises.rm(resolveProjectDirectoryPath(args.token, args.relativePath), { force: true });
+  });
 
   const channels = [
     'teac144:asio:host-info',
