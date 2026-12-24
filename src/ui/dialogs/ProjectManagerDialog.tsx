@@ -96,7 +96,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
     hardwareConfig.cassette.defaultLengthCode
   );
   const [seedDemo, setSeedDemo] = useState(false);
-  const [pickDirectoryOnCreate, setPickDirectoryOnCreate] = useState(false);
+  const [pickDirectoryOnCreate, setPickDirectoryOnCreate] = useState(true);
   const [copyName, setCopyName] = useState(`${activeProject.name} (Copia)`);
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -153,7 +153,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
               Gestión de Proyectos C.A.S.E.
             </h2>
             <p style={{ color: 'var(--case-ink-muted)' }} className="text-[11px] font-mono">
-              Estructura en disco: Audio/Track_01..04.wav (PCM 24-bit) · Session/Proyecto.case · Backups/
+              Estructura del proyecto: Session/Proyecto.case + WAV de las pistas que contienen audio (PCM 24-bit). Sin respaldos ni WAV vacíos.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -474,7 +474,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                   disabled={busy}
                   onClick={() =>
                     void runAction(
-                      () => onSaveCurrentProject({ createBackup: true, pickDirectoryIfUnlinked: false }),
+                      () => onSaveCurrentProject({ createBackup: false, pickDirectoryIfUnlinked: false }),
                       'Proyecto y pistas WAV 24-bit guardados.'
                     )
                   }
@@ -489,8 +489,8 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                     disabled={busy}
                     onClick={() =>
                       void runAction(
-                        () => onSaveCurrentProject({ createBackup: true, pickDirectoryIfUnlinked: true }),
-                        'Proyecto guardado en carpeta del sistema (Audio/Session/Backups).'
+                        () => onSaveCurrentProject({ createBackup: false, pickDirectoryIfUnlinked: true }),
+                        'Proyecto guardado en la carpeta elegida (Session/Proyecto.case y pistas WAV activas).'
                       )
                     }
                     className="case-drawn-btn px-2.5 py-1 text-xs font-mono font-bold cursor-pointer disabled:opacity-50"
