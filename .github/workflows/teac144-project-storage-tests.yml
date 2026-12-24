@@ -6,6 +6,7 @@ on:
     paths:
       - 'src/session/ProjectManager.ts'
       - 'src/app/App.tsx'
+      - 'src/engine/AudioEngine.ts'
       - 'src/ui/dialogs/ProjectManagerDialog.tsx'
       - 'src/ui/dialogs/MixdownDialog.tsx'
       - 'desktop/main.ts'
