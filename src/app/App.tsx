@@ -3856,6 +3856,7 @@ export const App: React.FC = () => {
                       subscribeChannelInputSignal={subscribeChannelInputSignal}
                       inputMeter={telemetry.channelMeters[idx]?.input}
                       subscribeLiveTelemetry={subscribeLiveTelemetry}
+                      automation={snapshot.automation}
                       masterFaderZero={session.mixer.masterFader <= 0.01}
                       accessInsert={snapshot.accessInserts[idx] ?? 'bypass'}
                       inputInsertSlot={channelInputInsertSlots[idx]}
