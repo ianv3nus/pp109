@@ -11579,6 +11579,10 @@ export class AudioEngine {
     const prev = this.getAutomationState();
     const next: CaseAutomationState = {
       ...prev,
+      // Selecting an active automation mode (READ / WRITE / TOUCH / LATCH)
+      // must arm the global automation engine. Otherwise READ appears selected
+      // in the UI while the DSP evaluator remains globally disabled.
+      enabled: mode === 'off' ? false : true,
       globalMode: mode,
     };
     const finalState = this.applyAutomationTransitionAndPush(prev, next, posMeters);
