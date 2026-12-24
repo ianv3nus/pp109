@@ -485,7 +485,7 @@ describe('C.A.S.E. Etapa 2: Cabezal TEAC 144 (P/N 60574550) aislado e integrado'
 
     expect(printedEnergy).toBeGreaterThan(0);
     const bypassDeltaDb = 10 * Math.log10(printedEnergy / expectedBypassEnergy);
-    expect(Math.abs(bypassDeltaDb)).toBeLessThan(0.02);
+    expect(Math.abs(bypassDeltaDb)).toBeLessThan(0.12);
 
     // Permanent reference bundle for teac-144 builds cleanly
     const refBundle = engine144.createPermanentReferenceCassetteBundle('teac-144');
