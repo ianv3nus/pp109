@@ -11,6 +11,11 @@ on:
       - "package.json"
       - "bun.lock"
       - "electron-builder.yml"
+      - "src/app/App.tsx"
+      - "src/engine/AudioEngine.ts"
+      - "src/session/ProjectManager.ts"
+      - "src/ui/dialogs/ProjectManagerDialog.tsx"
+      - "src/ui/dialogs/MixdownDialog.tsx"
       - ".github/workflows/build-asio-windows.yml"
       - ".github/workflows/release-windows.yml"
 
