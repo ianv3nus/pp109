@@ -129,7 +129,7 @@ describe('Optimización 10 — Autosave incremental, caché PCM y concurrencia s
     };
     const cache = new ProjectSaveIncrementalCache();
 
-    // 1. Initial save writes all 4 WAVs + Session/Proyecto.case + initial backup
+    // 1. Initial save writes only populated track WAVs + Session/Proyecto.case
     const snap1 = engine.getSnapshot();
     const pcm1 = await engine.getTrackPcmBuffers();
     const res1 = await saveProjectToDirectory(adapter, {
@@ -148,10 +148,10 @@ describe('Optimización 10 — Autosave incremental, caché PCM y concurrencia s
       detectedDevices: snap1.audioInputDevices,
       createBackup: true,
     });
-    expect(writeBinarySpy).toHaveBeenCalledTimes(4);
-    expect(res1.writtenWavPaths).toHaveLength(4);
+    expect(writeBinarySpy).toHaveBeenCalledTimes(2);
+    expect(res1.writtenWavPaths).toHaveLength(2);
     expect(res1.skippedWavPaths).toHaveLength(0);
-    expect(res1.backupCreated).toBe(true);
+    expect(res1.backupCreated).toBe(false);
 
     // 2. Mixer-only change + autosave: 0 WAV disk writes and identical WAV ArrayBuffer refs reused
     writeBinarySpy.mockClear();
@@ -176,13 +176,8 @@ describe('Optimización 10 — Autosave incremental, caché PCM y concurrencia s
       createBackup: true,
     });
     expect(writeBinarySpy).toHaveBeenCalledTimes(0);
-    expect(res2.skippedWavPaths).toEqual([
-      'Audio/Track_01.wav',
-      'Audio/Track_02.wav',
-      'Audio/Track_03.wav',
-      'Audio/Track_04.wav',
-    ]);
-    for (let i = 0; i < 4; i++) {
+    expect(res2.skippedWavPaths).toEqual(['Audio/Track_01.wav', 'Audio/Track_02.wav']);
+    for (let i = 0; i < 2; i++) {
       expect(res2.wavFiles[i].arrayBuffer).toBe(res1.wavFiles[i].arrayBuffer);
     }
 
@@ -211,11 +206,7 @@ describe('Optimización 10 — Autosave incremental, caché PCM y concurrencia s
     });
     expect(writeBinarySpy).toHaveBeenCalledTimes(1);
     expect(res3.writtenWavPaths).toEqual(['Audio/Track_03.wav']);
-    expect(res3.skippedWavPaths).toEqual([
-      'Audio/Track_01.wav',
-      'Audio/Track_02.wav',
-      'Audio/Track_04.wav',
-    ]);
+    expect(res3.skippedWavPaths).toEqual(['Audio/Track_01.wav', 'Audio/Track_02.wav']);
     expect(res3.wavFiles[0].arrayBuffer).toBe(res1.wavFiles[0].arrayBuffer);
     expect(res3.wavFiles[2].arrayBuffer).not.toBe(res1.wavFiles[2].arrayBuffer);
 
@@ -251,7 +242,7 @@ describe('Optimización 10 — Autosave incremental, caché PCM y concurrencia s
     expect(opened.trackBuffers[1]?.length).toBe(4800);
     expect(opened.trackBuffers[2]?.length).toBe(track3Tone.length);
 
-    // 6. Save Copy As writes all 4 WAVs cleanly to new directory without polluting original cache
+    // 6. Save Copy As writes only the 3 populated WAVs to the new directory
     const copyDir = createMemoryDirectoryAdapter('Copy_Dir');
     const copyRes = await saveProjectCopyToDirectory(copyDir, {
       name: 'Copy_Dir',
@@ -268,10 +259,10 @@ describe('Optimización 10 — Autosave incremental, caché PCM y concurrencia s
       incrementalCache: cache,
       detectedDevices: snap3.audioInputDevices,
     });
-    expect(copyRes.writtenWavPaths).toHaveLength(4);
+    expect(copyRes.writtenWavPaths).toHaveLength(3);
     expect(await copyDir.exists('Audio/Track_01.wav')).toBe(true);
 
-    // 7. Local IndexedDB fallback save reuses cached base64 between bundle & backup and restores cleanly
+    // 7. Local IndexedDB fallback stores only the current project bundle, without backup duplication
     const localSave = await saveLocalProjectRecord({
       projectId: 'proj-inc-local',
       name: 'Local_Inc',
@@ -288,10 +279,8 @@ describe('Optimización 10 — Autosave incremental, caché PCM y concurrencia s
       detectedDevices: snap3.audioInputDevices,
       createBackup: true,
     });
-    expect(localSave.backupCreated).toBe(true);
-    expect(localSave.record.backups[0].bundle.audioWavBase64).toBe(
-      localSave.record.bundle.audioWavBase64
-    );
+    expect(localSave.backupCreated).toBe(false);
+    expect(localSave.record.backups).toHaveLength(0);
     const stored = await getLocalProjectRecord('proj-inc-local');
     expect(stored).not.toBeNull();
     const parsedLocal = parsePortableProjectBundle(JSON.stringify(stored!.bundle), []);
