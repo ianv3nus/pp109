@@ -557,13 +557,10 @@ export const App: React.FC = () => {
     });
   }, [refreshSnapshot]);
 
+  // TEAC 144 projects live only in their user-selected project folders.
+  // Legacy IndexedDB entries from development/testing are intentionally not surfaced.
   const refreshLocalProjects = useCallback(async () => {
-    try {
-      const list = await listLocalProjectRecords();
-      setLocalProjects(list);
-    } catch {
-      // ignore if IndexedDB unavailable
-    }
+    setLocalProjects([]);
   }, []);
 
   const handleSaveCurrentProject = useCallback(
@@ -624,11 +621,7 @@ export const App: React.FC = () => {
           }
 
           if (!dirAdapter) {
-            // IndexedDB is the fallback only when no project folder was selected.
-            // Never mirror a folder-backed project into a second hidden audio bundle.
-            const localRes = await saveLocalProjectRecord(payload);
-            if (!isCurrentEpoch()) return;
-            savedAtIso = localRes.record.updatedAtIso;
+            throw new Error('La sesión no tiene una carpeta de proyecto vinculada. Elegí una carpeta para guardar; TEAC 144 no guarda sesiones automáticamente en almacenamiento local.');
           }
 
           const dirtyAfterWrite =
@@ -732,10 +725,8 @@ export const App: React.FC = () => {
       pickDirectory: boolean;
     }) => {
       let chosenDir: ProjectDirectoryAdapter | null = null;
-      if (params.pickDirectory) {
-        chosenDir = await pickProjectDirectoryWithBrowserUi();
-        if (!chosenDir) throw new Error('Creación cancelada: no se seleccionó una carpeta de proyecto.');
-      }
+      chosenDir = await pickProjectDirectoryWithBrowserUi();
+      if (!chosenDir) throw new Error('Creación cancelada: no se seleccionó una carpeta de proyecto. No se creó ni guardó la sesión.');
       projectDirectoryAdapterRef.current = chosenDir;
 
       await engine.createNewProjectSession({
