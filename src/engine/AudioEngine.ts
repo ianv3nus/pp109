@@ -11636,6 +11636,10 @@ export class AudioEngine {
     const prev = this.getAutomationState();
     const next: CaseAutomationState = {
       ...prev,
+      enabled:
+        patch.mode !== undefined && patch.mode !== 'inherit' && patch.mode !== 'off'
+          ? true
+          : prev.enabled,
       channelConfigs: {
         ...(prev.channelConfigs ?? ({} as any)),
         [key]: nextCfg,
@@ -11846,6 +11850,10 @@ export class AudioEngine {
     const prev = this.getAutomationState();
     const next: CaseAutomationState = {
       ...prev,
+      enabled:
+        patch.mode !== undefined && patch.mode !== 'inherit' && patch.mode !== 'off'
+          ? true
+          : prev.enabled,
       lanes: buildLanes(prev),
     };
     const finalState = this.applyAutomationTransitionAndPush(prev, next, posMeters);
