@@ -4602,8 +4602,19 @@ export class AudioEngine {
       };
     }
 
-    const selection = config.backendPreference ?? 'auto';
-    if (selection === 'web-audioworklet') {
+    // Desktop is ASIO-only. Never allow the renderer to select WebAudio,
+    // WASAPI, or an automatic backend that could silently choose a fallback.
+    const desktopRuntime = this.isDesktopNativeRuntime();
+    const selection = desktopRuntime
+      ? 'native-asio-bridge'
+      : (config.backendPreference ?? 'auto');
+    if (desktopRuntime && config.backendPreference &&
+        config.backendPreference !== 'native-asio-bridge') {
+      const msg = 'TEAC 144 Desktop admite exclusivamente el backend ASIO nativo.';
+      const status = bridge.getStatus?.() ?? this.createFallbackNativeStatus('web-audioworklet', msg);
+      return { ok: false, status: { ...status, state: 'error', lastError: msg }, error: msg };
+    }
+    if (!desktopRuntime && selection === 'web-audioworklet') {
       await this.stopNativeAudioBackend();
       return {
         ok: true,
