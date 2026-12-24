@@ -7,8 +7,12 @@ on:
       - main
     paths:
       - "native/asio/**"
+      - "desktop/**"
+      - "package.json"
+      - "bun.lock"
       - "electron-builder.yml"
       - ".github/workflows/build-asio-windows.yml"
+      - ".github/workflows/release-windows.yml"
 
 permissions:
   contents: read
