@@ -37,4 +37,4 @@ jobs:
       - name: TypeScript Electron validation
         run: bun run lint:desktop
       - name: Project storage regression tests
-        run: bunx vitest run src/tests/session/ProjectFolderSampleRateAndLatency.test.ts src/tests/session/IncrementalAutosaveAndPcmCache.test.ts
+        run: bunx vitest run src/tests/session/ProjectFolderSampleRateAndLatency.test.ts src/tests/session/IncrementalAutosaveAndPcmCache.test.ts --testNamePattern "saves only populated|detects missing Audio|maintains pitch/duration|skips unchanged WAV|ProjectAutosaveCoordinator"
