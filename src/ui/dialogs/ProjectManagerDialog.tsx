@@ -395,7 +395,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                   </p>
                 ) : (
                   <p className="font-mono text-[11px]" style={{ color: 'var(--case-ink-muted)' }}>
-                    Este entorno no permite elegir carpetas; se usará almacenamiento local.
+                    Elegí la carpeta donde se guardará esta sesión. TEAC 144 no utilizará almacenamiento local automático.
                   </p>
                 )}
               </div>
@@ -604,7 +604,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
 
               {localProjects.length === 0 ? (
                 <p style={{ color: 'var(--case-ink-muted)' }} className="font-mono text-[11px]">
-                  No hay proyectos guardados aún en el almacenamiento local del navegador. Guardá el proyecto actual o abrí una carpeta.
+                  TEAC 144 no mantiene un catálogo de sesiones en el programa. Abrí una sesión desde su carpeta de proyecto; las sesiones nuevas se guardan únicamente en la ubicación que elijas.
                 </p>
               ) : (
                 <div className="flex flex-col gap-1.5">
