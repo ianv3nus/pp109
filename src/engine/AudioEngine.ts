@@ -5206,7 +5206,14 @@ export class AudioEngine {
     this.recomputeAndPushLatencyCompensation();
   }
 
+  private isDesktopNativeRuntime(): boolean {
+    if (typeof window === 'undefined') return false;
+    return Boolean((window as unknown as { teac144Desktop?: { isDesktop?: boolean } }).teac144Desktop?.isDesktop);
+  }
+
   private getMediaDevicesApi(): MediaDevicesLike | undefined {
+    // The packaged desktop app must never open Chromium capture streams.
+    if (this.isDesktopNativeRuntime()) return undefined;
     if (this.options.mediaDevices) return this.options.mediaDevices;
     if (typeof navigator !== 'undefined' && navigator.mediaDevices) {
       return navigator.mediaDevices as unknown as MediaDevicesLike;
@@ -7402,6 +7409,9 @@ export class AudioEngine {
     if (this.disposed) {
       throw new Error('AudioEngine disposed during audio initialization.');
     }
+    if (this.isDesktopNativeRuntime()) {
+      throw new Error('WebAudio está deshabilitado en TEAC 144 Desktop. Iniciá y utilizá el motor ASIO nativo.');
+    }
     while (
       this.audioContextTransitionPromise ||
       this.contextLatencyRebuildPromise ||
@@ -8199,6 +8209,7 @@ export class AudioEngine {
   }
 
   private canCreateAudioContextInEnv(): boolean {
+    if (this.isDesktopNativeRuntime()) return false;
     if (this.options.createAudioContext) return true;
     if (typeof window === 'undefined') return false;
     const w = window as unknown as { AudioContext?: unknown; webkitAudioContext?: unknown };
