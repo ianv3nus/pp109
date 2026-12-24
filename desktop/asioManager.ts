@@ -745,7 +745,7 @@ export class DesktopAsioManager {
       const addon = this.ensureAddonLoaded();
       if (!addon) {
         const error = this.addonLoadError ?? 'Addon nativo ASIO no disponible.';
-        this.logger.log('ERROR', 'start', `Native addon unavailable; Web Audio fallback remains active: ${error}`);
+        this.logger.log('ERROR', 'start', `Native ASIO unavailable; Desktop audio startup is aborted (no browser fallback): ${error}`);
         const status = this.buildUnavailableStatus(error);
         this.callbacks.onStatusChange(status);
         return { ok: false, status, error };
