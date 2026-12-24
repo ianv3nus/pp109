@@ -4,10 +4,24 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
+  const desktopBuild = mode === 'desktop';
+  const desktopWorkletStub = {
+    name: 'teac144-desktop-disable-browser-worklets',
+    enforce: 'pre' as const,
+    resolveId(source: string) {
+      if (desktopBuild && source.includes('?worker&url')) return '\0teac144-desktop-disabled-worklet-url';
+      return null;
+    },
+    load(id: string) {
+      if (desktopBuild && id === '\0teac144-desktop-disabled-worklet-url') return 'export default "";';
+      return null;
+    },
+  };
   return {
     base: './',
     plugins: [
+      desktopWorkletStub,
       react(),
       tailwindcss(),
       // Copies src/assets into dist/ so root-relative URLs like
@@ -20,7 +34,7 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const distDir = path.resolve(import.meta.dirname, desktopBuild ? 'dist-desktop' : 'dist');
           const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
@@ -40,7 +54,12 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    define: {
+      __TEAC144_DESKTOP_BUILD__: JSON.stringify(desktopBuild),
+    },
     build: {
+      outDir: desktopBuild ? 'dist-desktop' : 'dist',
+      emptyOutDir: true,
       rollupOptions: {
         output: {
           manualChunks(id) {
