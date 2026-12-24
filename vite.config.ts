@@ -3,49 +3,98 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
-import ts from 'typescript/lib/typescript.js';
+
+function findMethodBodyEnd(source: string, openBrace: number): number {
+  let depth = 0;
+  let quote: "'" | '"' | "`" | null = null;
+  let escaped = false;
+  let lineComment = false;
+  let blockComment = false;
+  for (let i = openBrace; i < source.length; i++) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (lineComment) {
+      if (ch === '\n') lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (ch === '*' && next === '/') {
+        blockComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      lineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      blockComment = true;
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) return i + 1;
+  }
+  throw new Error('Unbalanced Desktop audio method body while stripping browser audio.');
+}
+
+function replaceDesktopMethodBody(source: string, name: string, body: string): string {
+  const pattern = new RegExp('(?:^|\\n)\\s*(?:private|public|protected)\\s+(?:async\\s+)?' + name + '\\s*\\(', 'm');
+  const match = pattern.exec(source);
+  if (!match) return source;
+  const openParen = source.indexOf('(', match.index + match[0].length - 1);
+  let parenDepth = 0;
+  let closeParen = -1;
+  for (let i = openParen; i < source.length; i++) {
+    if (source[i] === '(') parenDepth++;
+    else if (source[i] === ')' && --parenDepth === 0) {
+      closeParen = i;
+      break;
+    }
+  }
+  if (closeParen < 0) throw new Error('Unclosed signature for Desktop method ' + name);
+  const openBrace = source.indexOf('{', closeParen + 1);
+  if (openBrace < 0) throw new Error('Missing body for Desktop method ' + name);
+  const bodyEnd = findMethodBodyEnd(source, openBrace);
+  return source.slice(0, openBrace) + body + source.slice(bodyEnd);
+}
 
 function stripDesktopBrowserAudioMethods(code: string, id: string): string {
-  const sourceFile = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const edits: Array<{ start: number; end: number; replacement: string }> = [];
-  const disabledMethods = new Set([
+  for (const name of [
+    'getMediaDevicesApi',
     'createWebAudioContext',
     'ensureAudioWorkletModuleLoaded',
     'attachAudioWorkletProcessor',
-  ]);
-  const browserAudioApi = /(?:navigator\.mediaDevices|\.getUserMedia\b|new AudioWorkletNode|\.audioWorklet\.addModule|\.createScriptProcessor\b|\.createMediaStreamSource\b)/;
-
-  const visit = (node: ts.Node): void => {
-    if (ts.isMethodDeclaration(node) && node.body) {
-      const name = node.name.getText(sourceFile);
-      const body = node.body.getText(sourceFile);
-      if (name === 'ensureAudioInputDevices') {
-        ts.forEachChild(node, visit);
-        return;
-      }
-      if (name === 'getMediaDevicesApi') {
-        edits.push({
-          start: node.body.getStart(sourceFile),
-          end: node.body.getEnd(),
-          replacement: '{ return undefined; }',
-        });
-      } else if (disabledMethods.has(name) || browserAudioApi.test(body)) {
-        edits.push({
-          start: node.body.getStart(sourceFile),
-          end: node.body.getEnd(),
-          replacement: "{ throw new Error('WebAudio está deshabilitado en TEAC 144 Desktop; se requiere ASIO nativo.'); }",
-        });
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
-  for (const edit of edits.sort((a, b) => b.start - a.start)) {
-    code = code.slice(0, edit.start) + edit.replacement + code.slice(edit.end);
+    'openSafeDiagnosticStream',
+  ]) {
+    const replacement = name === 'getMediaDevicesApi'
+      ? '{ return undefined; }'
+      : "{ throw new Error('WebAudio está deshabilitado en TEAC 144 Desktop; se requiere ASIO nativo.'); }";
+    code = replaceDesktopMethodBody(code, name, replacement);
   }
-  return code.replaceAll('this.isDesktopNativeRuntime()', 'true')
+  return code
+    .replaceAll('this.isDesktopNativeRuntime()', 'true')
     .replaceAll('this.getMediaDevicesApi()', 'undefined')
-    .replaceAll('getUserMedia', 'disabledCaptureMethod');
+    .replaceAll('navigator.mediaDevices', 'undefined')
+    .replaceAll('getUserMedia', 'disabledCaptureMethod')
+    .replaceAll('new AudioWorkletNode', 'new DisabledAudioNode')
+    .replaceAll('.audioWorklet.addModule', '.disabledAudioWorklet.addModule')
+    .replaceAll('.createScriptProcessor', '.__disabledBrowserProcessor')
+    .replaceAll('.createMediaStreamSource', '.__disabledMediaStreamSource')
+    .replaceAll('window.AudioContext', 'undefined')
+    .replaceAll('webkitAudioContext', 'disabledWebAudioConstructor');
 }
 
 export default defineConfig(({ mode }) => {
