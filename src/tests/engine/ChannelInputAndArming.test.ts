@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AudioEngine, MediaDevicesLike } from '../../engine/AudioEngine';
+import type { CaseNativeAudioBridgeGlobal, NativeAudioEngineStatus } from '../../audio/AudioBackendManager';
 import { resolveRecordingRouting } from '../../machines/tascam244/Tascam244Routing';
 import { resolveTeac144RecordingRouting } from '../../machines/teac144/Teac144Routing';
 import { WorkletOutboundMessage, WorkletProcessorCore } from '../../engine/WorkletProcessorCore';
@@ -1073,5 +1074,117 @@ describe('Per-Channel Audio Interface, Physical Input Selection & Independent Re
       });
     }
   });
+  it('no abre ni reanuda Web Audio al asignar y armar dos pistas con ASIO nativo activo', async () => {
+    const harness = createAudioRoutingMockHarness();
+    const status: NativeAudioEngineStatus = {
+      connected: true,
+      hostProcessRunning: true,
+      platform: 'windows',
+      buildPlatformSupported: true,
+      asioSdkCompiled: true,
+      state: 'running',
+      selectionMode: 'native-asio-bridge',
+      activeBackend: 'native-asio-bridge',
+      deviceId: 'asio:audiobox-go',
+      deviceName: 'PreSonus AudioBox GO',
+      driverName: 'PreSonus AudioBox ASIO',
+      sampleRateHz: 44100,
+      bufferFrames: 256,
+      exclusiveMode: true,
+      synchronizedAdcDacCallback: true,
+      reportedInputLatencyMs: 5.8,
+      reportedOutputLatencyMs: 5.8,
+      callbackAvgUs: 120,
+      callbackMaxUs: 250,
+      cpuLoadPercent: 8,
+      underruns: 0,
+      overruns: 0,
+      xrunRecoveryCount: 0,
+      deviceDisconnectCount: 0,
+      dspSynced: true,
+      lastError: null,
+    };
+    const bridge = {
+      isConnected: () => true,
+      getStatus: () => ({ ...status }),
+      getCapabilities: () => ({
+        backend: 'native-asio-bridge' as const,
+        driverName: 'PreSonus AudioBox ASIO',
+        deviceName: 'PreSonus AudioBox GO',
+        deviceId: 'asio:audiobox-go',
+        sampleRateHz: 44100,
+        bufferFrames: 256 as const,
+        exclusiveMode: true,
+        synchronizedAdcDacCallback: true,
+        reportedInputLatencyMs: 5.8,
+        reportedOutputLatencyMs: 5.8,
+      }),
+      configureAndStart: vi.fn(async (params: {
+        sampleRateHz: number;
+        preferredBufferFrames: 256;
+      }) => ({
+        ok: true,
+        status: {
+          ...status,
+          sampleRateHz: params.sampleRateHz,
+          bufferFrames: params.preferredBufferFrames,
+        },
+      })),
+      sendDspMessage: vi.fn(),
+      onDspOutbound: () => () => {},
+      onStatusChange: () => () => {},
+    } as unknown as CaseNativeAudioBridgeGlobal;
+    (globalThis as { __CASE_NATIVE_AUDIO_BRIDGE__?: CaseNativeAudioBridgeGlobal }).__CASE_NATIVE_AUDIO_BRIDGE__ =
+      bridge;
+
+    const engine = new AudioEngine(undefined, {
+      machineId: 'teac-144',
+      sampleRate: 44100,
+      createAudioContext: harness.createAudioContext,
+      createWorkletNode: harness.createWorkletNode,
+      workletModuleUrl: '/mock/teac144NativeAsioIsolation.js',
+      mediaDevices: harness.mediaDevices,
+    });
+
+    try {
+      await engine.ensureAudioContext();
+      await engine.refreshAudioInputDevices();
+      const started = await engine.configureNativeAudioBackend({
+        backendPreference: 'native-asio-bridge',
+        sampleRateHz: 44100,
+        preferredBufferFrames: 256,
+        channelCount: 2,
+      });
+      expect(started.ok).toBe(true);
+      expect(engine.isNativeAudioEngaged()).toBe(true);
+
+      const ch1 = engine.getSnapshot().session.mixer.channels[0];
+      engine.updateChannel(0, {
+        ...ch1,
+        inputSelect: 'mic-line',
+        audioInputDeviceId: 'audiobox-go-usb',
+        audioInputChannel: 1,
+        recArmed: true,
+      });
+
+      const assigned = await engine.setChannelAudioInput(1, 'audiobox-go-usb', 2);
+      expect(assigned.ok).toBe(true);
+      const ch2 = engine.getSnapshot().session.mixer.channels[1];
+      engine.updateChannel(1, {
+        ...ch2,
+        inputSelect: 'mic-line',
+        recArmed: true,
+      });
+
+      expect(engine.getSnapshot().session.mixer.channels[0].recArmed).toBe(true);
+      expect(engine.getSnapshot().session.mixer.channels[1].recArmed).toBe(true);
+      expect(harness.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    } finally {
+      engine.dispose();
+      delete (globalThis as { __CASE_NATIVE_AUDIO_BRIDGE__?: CaseNativeAudioBridgeGlobal })
+        .__CASE_NATIVE_AUDIO_BRIDGE__;
+    }
+  });
+
 });
 
