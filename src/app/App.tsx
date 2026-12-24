@@ -703,7 +703,7 @@ export const App: React.FC = () => {
       if (engine.isTransportActiveOrRecording() || autosaveCoordinator.isSaving()) return;
       if (!autosaveCoordinator.hasDeferredAutosave() && !autosaveCoordinator.isDirty()) return;
       void handleSaveCurrentProject({
-        createBackup: true,
+        createBackup: false,
         pickDirectoryIfUnlinked: false,
         reason: 'autosave',
       }).catch(() => {});
@@ -792,7 +792,7 @@ export const App: React.FC = () => {
         tapeInstanceId: pcm.tapeInstanceId,
         trackRevisions: pcm.trackRevisions,
         detectedDevices: snap.audioInputDevices,
-        createBackup: true,
+        createBackup: false,
       };
       if (useDirectory) {
         const targetDir = await pickProjectDirectoryWithBrowserUi();
@@ -3284,7 +3284,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             data-testid="quick-save-project-btn"
-            onClick={() => void handleSaveCurrentProject({ createBackup: true })}
+            onClick={() => void handleSaveCurrentProject({ createBackup: false })}
             title={
               activeProject.dirty
                 ? 'Hay cambios sin guardar en el proyecto actual'
