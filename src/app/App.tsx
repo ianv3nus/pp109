@@ -516,13 +516,10 @@ export const App: React.FC = () => {
         .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))[0];
 
       if (selected) {
-        const sampleRateHz = selected.supportedSampleRatesHz.includes(44100)
-          ? 44100
-          : (selected.supportedSampleRatesHz[0] ?? 44100);
         await engine.configureNativeAudioBackend({
           deviceId: selected.id,
           backendPreference: 'native-asio-bridge',
-          sampleRateHz,
+          sampleRateHz: 44100,
           preferredBufferFrames: 256,
           channelCount: Math.max(2, Math.min(6, selected.maxInputChannels)),
         });
