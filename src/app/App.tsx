@@ -499,6 +499,40 @@ export const App: React.FC = () => {
   }, [autosaveCoordinator, clearContinuousRefreshTimer, engine]);
   refreshSnapshotRef.current = refreshSnapshot;
 
+  // Desktop owns audio exclusively through native ASIO. Initialize it on launch
+  // so channel routing never falls through to browser capture before the user opens Diagnostics.
+  const desktopAsioStartupRef = useRef(false);
+  useEffect(() => {
+    const desktopBridge = (window as unknown as {
+      teac144Desktop?: { isDesktop?: boolean };
+    }).teac144Desktop;
+    if (!desktopBridge?.isDesktop || desktopAsioStartupRef.current) return;
+    desktopAsioStartupRef.current = true;
+
+    void (async () => {
+      const devices = await engine.getNativeAudioDevices('native-asio-bridge');
+      const selected = devices
+        .filter((device) => device.available && device.maxInputChannels > 0 && device.maxOutputChannels > 0)
+        .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))[0];
+
+      if (selected) {
+        const sampleRateHz = selected.supportedSampleRatesHz.includes(44100)
+          ? 44100
+          : (selected.supportedSampleRatesHz[0] ?? 44100);
+        await engine.configureNativeAudioBackend({
+          deviceId: selected.id,
+          backendPreference: 'native-asio-bridge',
+          sampleRateHz,
+          preferredBufferFrames: 256,
+          channelCount: Math.max(2, Math.min(6, selected.maxInputChannels)),
+        });
+      }
+      setSnapshot((prev) => reconcileUiSnapshot(prev, engine.getSnapshot()));
+    })().catch(() => {
+      setSnapshot((prev) => reconcileUiSnapshot(prev, engine.getSnapshot()));
+    });
+  }, [engine]);
+
   const flushContinuousRefresh = useCallback(() => {
     clearContinuousRefreshTimer();
     if (!pendingContinuousRefreshRef.current) return;
