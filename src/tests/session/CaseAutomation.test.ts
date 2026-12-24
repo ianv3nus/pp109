@@ -55,6 +55,14 @@ describe('C.A.S.E. Automation System — Modos, Catálogo Real, Reloj Audio, Edi
     engine.setAutomationMode('read');
     expect(engine.getSnapshot().automation.enabled).toBe(true);
     expect(engine.getSnapshot().automation.globalMode).toBe('read');
+
+    engine.setAutomationEnabled(false);
+    engine.setAutomationChannelConfig(1, { mode: 'read' });
+    expect(engine.getSnapshot().automation.enabled).toBe(true);
+
+    engine.setAutomationEnabled(false);
+    engine.setAutomationLaneConfig('ch:1:fader', { mode: 'read' });
+    expect(engine.getSnapshot().automation.enabled).toBe(true);
     engine.dispose();
   });
 
