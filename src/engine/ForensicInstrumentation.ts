@@ -391,7 +391,7 @@ export const FORENSIC_SCENARIOS: readonly ForensicScenarioDefinition[] = [
   },
   {
     id: 's05-play-4-tracks',
-    index: 5,
+    index: 7,
     label: 'PLAY con cuatro pistas grabadas',
     mode: 'PLAY',
     trackCount: 4,
@@ -403,7 +403,7 @@ export const FORENSIC_SCENARIOS: readonly ForensicScenarioDefinition[] = [
   },
   {
     id: 's06-record-1-track',
-    index: 6,
+    index: 8,
     label: 'RECORD de una pista',
     mode: 'RECORD',
     trackCount: 1,
@@ -415,7 +415,7 @@ export const FORENSIC_SCENARIOS: readonly ForensicScenarioDefinition[] = [
   },
   {
     id: 's07-overdub-track2',
-    index: 7,
+    index: 9,
     label: 'Overdub de una segunda pista mientras reproduce la primera',
     mode: 'OVERDUB',
     trackCount: 2,
@@ -427,7 +427,7 @@ export const FORENSIC_SCENARIOS: readonly ForensicScenarioDefinition[] = [
   },
   {
     id: 's08-overdub-pitch-neg15',
-    index: 8,
+    index: 10,
     label: 'Overdub con pitch -15',
     mode: 'OVERDUB',
     trackCount: 2,
@@ -439,7 +439,7 @@ export const FORENSIC_SCENARIOS: readonly ForensicScenarioDefinition[] = [
   },
   {
     id: 's09-play-4-tape-dolby',
-    index: 9,
+    index: 11,
     label: 'Cuatro pistas con cinta y Dolby B',
     mode: 'PLAY',
     trackCount: 4,
@@ -451,7 +451,7 @@ export const FORENSIC_SCENARIOS: readonly ForensicScenarioDefinition[] = [
   },
   {
     id: 's10-play-4-full-chain',
-    index: 10,
+    index: 12,
     label: 'Cuatro pistas con cadena completa de procesamiento',
     mode: 'PLAY',
     trackCount: 4,
@@ -501,12 +501,12 @@ export const FORENSIC_WINDOWS_SCENARIOS: readonly ForensicWindowsScenarioDefinit
     instructions: 'Reproduciendo pista 1, grabar manualmente pista 2 en una sesión de prueba dedicada.',
   },
   {
-    id: 'win07-overdub-third-track',
+    id: 'win11-overdub-third-track',
     label: 'Overdub pista 3',
     instructions: 'Dos pistas grabadas en reproducción, pista 3 armada. Capturar 60 s con ASIO nativo a 44.1 kHz / 256 muestras.',
   },
   {
-    id: 'win08-overdub-fourth-track',
+    id: 'win12-overdub-fourth-track',
     label: 'Overdub pista 4',
     instructions: 'Tres pistas grabadas en reproducción, pista 4 armada. Capturar 60 s con ASIO nativo a 44.1 kHz / 256 muestras.',
   },
