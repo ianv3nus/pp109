@@ -1345,7 +1345,7 @@ export async function saveProjectCopyToDirectory(
     name: payload.newName,
     createdAtIso: nowIso,
     session: clonedSession,
-    createBackup: true,
+    createBackup: false,
   });
 }
 
@@ -1411,11 +1411,11 @@ export async function openProjectFromDirectory(
         checksum: '',
       }));
 
-  const trackBuffers: Array<Float32Array | null> = [];
+  const trackBuffers: Array<Float32Array | null> = Array.from({ length: 4 }, () => null);
   for (const tf of trackEntries) {
     const bin = await adapter.readBinary(tf.relativePath);
     if (!bin) {
-      trackBuffers.push(null);
+      trackBuffers[Math.max(0, tf.trackNumber - 1)] = null;
       if (tf.hasSignal || tf.sampleCount > 0 || tf.present) {
         missingAudioTracks.push({
           trackNumber: tf.trackNumber,
@@ -1428,9 +1428,9 @@ export async function openProjectFromDirectory(
     }
     try {
       const decoded = decodePcmWav(bin);
-      trackBuffers.push(decoded.channels[0] ?? new Float32Array(0));
+      trackBuffers[Math.max(0, tf.trackNumber - 1)] = decoded.channels[0] ?? new Float32Array(0);
     } catch (err) {
-      trackBuffers.push(null);
+      trackBuffers[Math.max(0, tf.trackNumber - 1)] = null;
       const reason = err instanceof Error ? err.message : 'WAV ilegible';
       missingAudioTracks.push({
         trackNumber: tf.trackNumber,
