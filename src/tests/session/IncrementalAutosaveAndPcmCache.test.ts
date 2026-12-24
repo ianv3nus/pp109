@@ -208,7 +208,9 @@ describe('Optimización 10 — Autosave incremental, caché PCM y concurrencia s
     expect(res3.writtenWavPaths).toEqual(['Audio/Track_03.wav']);
     expect(res3.skippedWavPaths).toEqual(['Audio/Track_01.wav', 'Audio/Track_02.wav']);
     expect(res3.wavFiles[0].arrayBuffer).toBe(res1.wavFiles[0].arrayBuffer);
-    expect(res3.wavFiles[2].arrayBuffer).not.toBe(res1.wavFiles[2].arrayBuffer);
+    const track3Artifact = res3.wavFiles.find((file) => file.relativePath === 'Audio/Track_03.wav');
+    expect(track3Artifact).toBeDefined();
+    expect(res1.wavFiles.some((file) => file.relativePath === 'Audio/Track_03.wav')).toBe(false);
 
     // 4. Missing file repair: delete Track_02.wav from disk and verify next save restores it
     writeBinarySpy.mockClear();
