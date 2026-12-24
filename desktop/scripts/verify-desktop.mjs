@@ -67,6 +67,14 @@ assert.ok(
   rendererBundleCode.includes('WebAudio está deshabilitado en TEAC 144 Desktop'),
   'Desktop renderer is missing the hard WebAudio-disabled runtime guard'
 );
+assert.ok(
+  !rendererBundleCode.includes('undefined.disabledCaptureMethod'),
+  'Desktop renderer contains an invalid undefined.disabledCaptureMethod capture guard'
+);
+assert.ok(
+  !rendererBundleCode.includes('Este navegador o entorno no expone captura de dispositivos de audio'),
+  'Desktop renderer still exposes the browser-only capture error to Desktop users'
+);
 for (const forbidden of [
   'navigator.mediaDevices',
   'getUserMedia',
