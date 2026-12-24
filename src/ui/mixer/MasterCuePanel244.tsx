@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   type UniversalProcessorType,
 } from '../../dsp/effects/UniversalProcessorCatalog';
@@ -7,6 +7,7 @@ import type { EngineLiveTelemetry } from '../../engine/AudioEngine';
 import { FostexPhonesSource, MonitoringMode } from '../../machines/Machine';
 import type { PortastudioHardwareConfig } from '../../machines/MachineHardwareConfig';
 import { TEAC_144_HARDWARE_CONFIG } from '../../machines/teac144/Teac144Config';
+import { evaluateAutomationLaneAt, isLaneReadingForMode, type CaseAutomationState } from '../../session/CaseAutomation';
 import {
   ProcessorRackSlotConfig,
   UniversalReturnChannelConfig,
@@ -33,6 +34,8 @@ interface MasterCuePanel244Props {
   masterMeters?: readonly [StageMeterTelemetry, StageMeterTelemetry];
   masterPreFaderMeters?: readonly [StageMeterTelemetry, StageMeterTelemetry];
   subscribeLiveTelemetry?: (cb: (live: EngineLiveTelemetry) => void) => () => void;
+  automation?: CaseAutomationState;
+  automationPositionMeters?: number;
   masterFxA?: ProcessorRackSlotConfig | null;
   masterFxB?: ProcessorRackSlotConfig | null;
   masterFxASlots?: readonly ProcessorRackSlotConfig[];
@@ -98,6 +101,8 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
   masterMeters,
   masterPreFaderMeters,
   subscribeLiveTelemetry,
+  automation,
+  automationPositionMeters: initialAutomationPositionMeters = 0,
   masterFxA = null,
   masterFxB = null,
   masterFxASlots,
@@ -125,6 +130,40 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
   onChangeFostexPhonesSource,
   onAutomationTouch,
 }) => {
+  const [automationPositionMeters, setAutomationPositionMeters] = useState(initialAutomationPositionMeters);
+
+  useEffect(() => {
+    if (!subscribeLiveTelemetry) return;
+    return subscribeLiveTelemetry((live) => {
+      setAutomationPositionMeters((current) =>
+        Math.abs(current - live.transport.positionMeters) < 0.00005
+          ? current
+          : live.transport.positionMeters
+      );
+    });
+  }, [subscribeLiveTelemetry]);
+
+  const automationDisplayValue = (target: string, baseValue: number): number => {
+    if (!automation?.enabled) return baseValue;
+    const lane = automation.lanes.find((item) => item.target === target);
+    if (!lane) return baseValue;
+    const isReading = isLaneReadingForMode(
+      automation.enabled,
+      automation.globalMode,
+      lane,
+      Boolean(automation.touchedTargets?.[target]),
+      automation.channelConfigs,
+      Boolean(automation.latchedTargets?.[target])
+    );
+    if (!isReading) return baseValue;
+    const value = evaluateAutomationLaneAt(
+      lane,
+      automationPositionMeters,
+      automation.touchReleaseGlides?.[target]
+    );
+    return value !== null && Number.isFinite(value) ? value : baseValue;
+  };
+
   const activeTouchTargetRef = useRef<string | null>(null);
   const rangeDragProps = useCoalescedRangeDragProps();
   const onAutomationTouchRef = useRef(onAutomationTouch);
@@ -378,7 +417,7 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
             <div className="flex items-center justify-between gap-1 flex-wrap">
               <RotaryKnob
                 label="AUX IN 1"
-                value={auxIn1Level}
+                value={automationDisplayValue('master:auxIn1Level', auxIn1Level)}
                 min={0}
                 max={1}
                 defaultValue={1}
@@ -394,7 +433,7 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
               />
               <RotaryKnob
                 label="AUX IN 2"
-                value={auxIn2Level}
+                value={automationDisplayValue('master:auxIn2Level', auxIn2Level)}
                 min={0}
                 max={1}
                 defaultValue={1}
@@ -410,7 +449,7 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
               />
               <RotaryKnob
                 label="RCV 1–2"
-                value={auxReturnGain}
+                value={automationDisplayValue('auxReturn:gain', auxReturnGain)}
                 min={0}
                 max={1}
                 defaultValue={0}
@@ -426,7 +465,7 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
               />
               <RotaryKnob
                 label="PHONES"
-                value={phonesLevel}
+                value={automationDisplayValue('master:phonesLevel', phonesLevel)}
                 min={0}
                 max={1}
                 defaultValue={0}
@@ -456,7 +495,7 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
               <div className="flex items-center gap-1 shrink-0">
                 <RotaryKnob
                   label={isMonoAux ? 'AUX RCV' : 'AUX RTN'}
-                  value={auxReturnGain}
+                  value={automationDisplayValue('auxReturn:gain', auxReturnGain)}
                   min={0}
                   max={1}
                   defaultValue={0}
@@ -472,7 +511,7 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
                 />
                 <RotaryKnob
                   label="PHONES"
-                  value={phonesLevel}
+                  value={automationDisplayValue('master:phonesLevel', phonesLevel)}
                   min={0}
                   max={1}
                   defaultValue={0}
@@ -500,7 +539,7 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
           <div className="flex-1 min-w-[60px] flex justify-center">
             <LinearFader
               label={isFostex250 ? 'MASTER 1-2' : 'MASTER L/R'}
-              value={masterFader}
+              value={automationDisplayValue('master:fader', masterFader)}
               defaultValue={0.7}
               variant="master"
               compact
