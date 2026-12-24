@@ -1,0 +1,52 @@
+name: TEAC 144 automation regression tests
+
+on:
+  pull_request:
+    paths:
+      - "src/session/CaseAutomation.ts"
+      - "src/session/AutomationContract.ts"
+      - "src/engine/AudioEngine.ts"
+      - "src/engine/AudioEngineAutomationBridge.ts"
+      - "src/dsp/tape/TapeCoreKernel.ts"
+      - "src/ui/mixer/ChannelStrip244.tsx"
+      - "src/app/App.tsx"
+      - "src/tests/session/CaseAutomation.test.ts"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/teac144-automation-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/session/CaseAutomation.ts"
+      - "src/session/AutomationContract.ts"
+      - "src/engine/AudioEngine.ts"
+      - "src/engine/AudioEngineAutomationBridge.ts"
+      - "src/dsp/tape/TapeCoreKernel.ts"
+      - "src/ui/mixer/ChannelStrip244.tsx"
+      - "src/app/App.tsx"
+      - "src/tests/session/CaseAutomation.test.ts"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/teac144-automation-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  automation:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: TypeScript renderer validation
+        run: bun run lint
+      - name: Automation regression tests
+        run: bunx vitest run src/tests/session/CaseAutomation.test.ts
