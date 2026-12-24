@@ -578,10 +578,8 @@ export const App: React.FC = () => {
           let dirAdapter = projectDirectoryAdapterRef.current;
           if (runOpts.pickDirectoryIfUnlinked && !dirAdapter) {
             dirAdapter = await pickProjectDirectoryWithBrowserUi();
-            if (!isCurrentEpoch()) return;
-            if (dirAdapter) {
-              projectDirectoryAdapterRef.current = dirAdapter;
-            }
+            if (!isCurrentEpoch() || !dirAdapter) return;
+            projectDirectoryAdapterRef.current = dirAdapter;
           }
 
           const snap = engine.getSnapshot();
