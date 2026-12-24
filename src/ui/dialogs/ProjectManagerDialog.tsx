@@ -441,7 +441,11 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                   <div className="font-display font-bold text-sm">
                     Proyecto activo: {activeProject.name}
                   </div>
-                  <div style={{ color: 'var(--case-ink-muted)' }} className="font-mono text-[10.5px]">
+                  <div
+                    title={activeProject.directoryName ?? undefined}
+                    style={{ color: 'var(--case-ink-muted)' }}
+                    className="font-mono text-[10.5px] break-all"
+                  >
                     Modo: {activeProject.storageMode === 'directory' ? `Carpeta (${activeProject.directoryName ?? 'vinculada'})` : 'Almacenamiento local (IndexedDB)'} ·{' '}
                     {getSessionSampleRateInfo(activeSampleRate).title} ·{' '}
                     {activeProject.dirty ? 'Cambios sin guardar' : 'Al día'}
