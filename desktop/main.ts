@@ -31,8 +31,8 @@ const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
 const APP_ENTRY_URL = `${APP_ORIGIN}/index.html`;
 
 const ALLOWED_AUDIO_MIDI_PERMISSIONS = new Set<string>([
-  'media',
-  'audioCapture',
+  // Desktop audio capture/playback is owned exclusively by the native audio host.
+  // Chromium media capture is intentionally not granted in the packaged application.
   'mediaKeySystem',
   'speaker-selection',
   'midi',
@@ -80,8 +80,6 @@ protocol.registerSchemesAsPrivileged([
 app.setName(APP_NAME);
 app.setAppUserModelId(APP_ID);
 
-// Permite inicializar Web Audio y AudioWorklet sin bloqueos de política de autoplay en escritorio.
-app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 function getDevServerUrl(): string | null {
   if (app.isPackaged) {
