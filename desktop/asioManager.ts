@@ -777,7 +777,7 @@ export class DesktopAsioManager {
         });
       } catch (err) {
         const error = `Excepción al iniciar ASIO: ${err instanceof Error ? err.message : String(err)}`;
-        this.logger.log('ERROR', 'start', `${error} (Web Audio fallback remains active)`);
+        this.logger.log('ERROR', 'start', `Native ASIO start threw an exception; Desktop audio remains stopped: ${error}`);
         const status = this.getStatus();
         status.state = 'error';
         status.lastError = error;
@@ -804,7 +804,7 @@ export class DesktopAsioManager {
         this.postWorker({ type: 'start' });
         this.startMonitorTimer();
       } else {
-        this.logger.log('ERROR', 'start', 'ASIO start failed; Web Audio fallback remains active', {
+        this.logger.log('ERROR', 'start', 'ASIO start failed; Desktop audio remains stopped (no browser fallback)', {
           error: res.error ?? null,
           errorStage: res.status.errorStage ?? null,
           errorCode: res.status.errorCode ?? null,
