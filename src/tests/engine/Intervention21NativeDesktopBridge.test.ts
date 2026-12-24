@@ -565,6 +565,77 @@ describe('C.A.S.E. Intervención 21 — Motor Nativo Desktop + Separación Web/D
     expect(mockAudio.workletNodes[0].connect).toHaveBeenCalledTimes(2);
   });
 
+  it('TEAC 144 no abre una segunda captura Web Audio al asignar y armar pistas con ASIO nativo activo', async () => {
+    const mockAudio = createMockWebAudioContext();
+    const harness = createInMemoryDesktopBridgeHarness({ asioAvailable: true });
+    const mediaDevices = {
+      enumerateDevices: vi.fn(async () => [
+        {
+          deviceId: 'default',
+          groupId: 'audiobox-go-group',
+          kind: 'audioinput' as const,
+          label: 'Predeterminada - PreSonus AudioBox GO',
+          toJSON: () => ({}),
+        },
+        {
+          deviceId: 'audiobox-go-usb',
+          groupId: 'audiobox-go-group',
+          kind: 'audioinput' as const,
+          label: 'PreSonus AudioBox GO (2-In / 2-Out)',
+          toJSON: () => ({}),
+        },
+      ]),
+      getUserMedia: vi.fn(async () => {
+        throw new Error('No debe abrirse Web Audio mientras ASIO nativo está activo.');
+      }),
+    };
+    (globalThis as { __CASE_NATIVE_AUDIO_BRIDGE__?: CaseNativeAudioBridgeGlobal }).__CASE_NATIVE_AUDIO_BRIDGE__ =
+      harness.bridge;
+
+    const engine = new AudioEngine(undefined, {
+      machineId: 'teac-144',
+      sampleRate: 44100,
+      createAudioContext: mockAudio.createAudioContext,
+      createWorkletNode: mockAudio.createWorkletNode,
+      workletModuleUrl: 'mock://teac144-native-stream-isolation.js',
+      mediaDevices,
+    });
+    engines.push(engine);
+
+    await engine.ensureAudioContext();
+    await engine.refreshAudioInputDevices();
+    const started = await engine.configureNativeAudioBackend({
+      backendPreference: 'native-asio-bridge',
+      sampleRateHz: 44100,
+      preferredBufferFrames: 256,
+      channelCount: 2,
+    });
+    expect(started.ok).toBe(true);
+    expect(engine.isNativeAudioEngaged()).toBe(true);
+
+    const ch1 = engine.getSnapshot().session.mixer.channels[0];
+    engine.updateChannel(0, {
+      ...ch1,
+      inputSelect: 'mic-line',
+      audioInputDeviceId: 'audiobox-go-usb',
+      audioInputChannel: 1,
+      recArmed: true,
+    });
+
+    const assigned = await engine.setChannelAudioInput(1, 'audiobox-go-usb', 2);
+    expect(assigned.ok).toBe(true);
+    const ch2 = engine.getSnapshot().session.mixer.channels[1];
+    engine.updateChannel(1, {
+      ...ch2,
+      inputSelect: 'mic-line',
+      recArmed: true,
+    });
+
+    expect(engine.getSnapshot().session.mixer.channels[0].recArmed).toBe(true);
+    expect(engine.getSnapshot().session.mixer.channels[1].recArmed).toBe(true);
+    expect(mediaDevices.getUserMedia).not.toHaveBeenCalled();
+  });
+
   it('selecciona WASAPI Exclusive automáticamente como Prioridad 2 cuando no hay driver ASIO disponible', async () => {
     const mockAudio = createMockWebAudioContext();
     const harness = createInMemoryDesktopBridgeHarness({ asioAvailable: false });
