@@ -532,20 +532,6 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                   onChange={(e) => setCopyName(e.target.value)}
                   className="case-input px-2 py-1 text-xs font-mono flex-1 min-w-[180px]"
                 />
-                <button
-                  type="button"
-                  data-testid="save-copy-btn"
-                  disabled={busy || !copyName.trim()}
-                  onClick={() =>
-                    void runAction(
-                      () => onSaveProjectCopy(copyName.trim(), false),
-                      `Copia independiente "${copyName.trim()}" guardada.`
-                    )
-                  }
-                  className="case-drawn-btn px-2.5 py-1 text-xs font-mono font-bold cursor-pointer disabled:opacity-50"
-                >
-                  Guardar copia local
-                </button>
                 {fsaSupported && (
                   <button
                     type="button"
