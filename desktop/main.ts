@@ -104,7 +104,7 @@ function getDevServerUrl(): string | null {
 }
 
 function resolveDistDir(): string {
-  return path.join(app.getAppPath(), 'dist');
+  return path.join(app.getAppPath(), 'dist-desktop');
 }
 
 function resolveSafeDistFile(distDir: string, requestUrl: string): string | null {
@@ -863,7 +863,7 @@ function createMainWindow(): BrowserWindow {
     if (!fs.existsSync(distIndexPath)) {
       dialog.showErrorBox(
         APP_NAME,
-        `No se encontró el archivo compilado dist/index.html en:\n${distIndexPath}`
+        `No se encontró el archivo compilado dist-desktop/index.html en:\n${distIndexPath}`
       );
       app.quit();
       return win;
@@ -896,7 +896,7 @@ if (!gotSingleInstanceLock) {
     }
     configurePermissions(devServerUrl);
     registerIpcHandlers();
-    getStartupDiagLogger().log('INFO', 'startup', 'TEAC 144 window startup (lazy ASIO mode; Web Audio ready)', {
+    getStartupDiagLogger().log('INFO', 'startup', 'TEAC 144 window startup (native ASIO only; Chromium audio disabled)', {
       platform: process.platform,
       arch: process.arch,
       electronVersion: process.versions.electron ?? null,
