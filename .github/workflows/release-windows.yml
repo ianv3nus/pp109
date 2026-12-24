@@ -42,10 +42,10 @@ jobs:
         run: npm run build:asio:windows
 
       - name: Build Windows NSIS installer (x64)
-        run: electron-builder --win nsis --x64 --config electron-builder.yml --publish never
+        run: npx electron-builder --win nsis --x64 --config electron-builder.yml --publish never
 
       - name: Build Windows Portable executable (x64)
-        run: electron-builder --win portable --x64 --config electron-builder.yml --publish never
+        run: npx electron-builder --win portable --x64 --config electron-builder.yml --publish never
 
       - name: Verify generated executables
         shell: pwsh
