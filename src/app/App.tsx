@@ -578,7 +578,8 @@ export const App: React.FC = () => {
           let dirAdapter = projectDirectoryAdapterRef.current;
           if (runOpts.pickDirectoryIfUnlinked && !dirAdapter) {
             dirAdapter = await pickProjectDirectoryWithBrowserUi();
-            if (!isCurrentEpoch() || !dirAdapter) return;
+            if (!isCurrentEpoch()) return;
+            if (!dirAdapter) throw new Error('Guardado cancelado: no se seleccionó una carpeta de proyecto.');
             projectDirectoryAdapterRef.current = dirAdapter;
           }
 
