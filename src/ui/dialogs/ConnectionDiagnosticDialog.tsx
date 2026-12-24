@@ -369,7 +369,9 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
         setNativeActionMsg(
           list.length > 0
             ? `Enumerados ${list.length} dispositivo(s) ASIO / nativos.`
-            : 'No se detectaron drivers ASIO disponibles. Web Audio / AudioWorklet sigue activo.'
+            : diagnostics.audioEngine.backendArchitecture?.distributionMode === 'desktop-native-host'
+        ? 'No se detectaron drivers ASIO disponibles. El audio permanece detenido; no hay alternativa WebAudio.'
+        : 'No se detectaron drivers ASIO disponibles. Web Audio / AudioWorklet sigue activo.'
         );
       }
     } catch (err) {
@@ -914,7 +916,7 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
               <div className="font-display font-bold">
                 Motor de Audio Activo ·{' '}
                 {isDesktopNativeDistribution
-                  ? 'C.A.S.E. Desktop (ASIO / WASAPI Integrado)'
+                  ? 'C.A.S.E. Desktop (ASIO nativo exclusivo)'
                   : 'C.A.S.E. Web / Preview (Web Audio / AudioWorklet)'}
               </div>
               <div style={{ color: 'var(--case-ink-muted)' }} className="font-mono text-[10px]">
@@ -1156,7 +1158,7 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
                           await onStopNativeBackend();
                           if (!mountedRef.current) return;
                           setNativeErrorDetails(null);
-                          setNativeActionMsg('Stream nativo detenido; Web Audio fallback restaurado.');
+                          setNativeActionMsg(isDesktopNativeDistribution ? 'Stream ASIO detenido; no hay backend alternativo.' : 'Stream nativo detenido; Web Audio fallback restaurado.');
                         } finally {
                           nativeActionInFlightRef.current = false;
                           if (mountedRef.current) {
