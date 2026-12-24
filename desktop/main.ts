@@ -363,10 +363,14 @@ function registerIpcHandlers(): void {
   }));
 
   ipcMain.handle('teac144:project:choose-directory', async () => {
-    const result = await dialog.showOpenDialog(mainWindow ?? undefined, {
+    const options = {
       title: 'Elegir carpeta del proyecto TEAC 144',
-      properties: ['openDirectory', 'createDirectory'],
-    });
+      properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>,
+    };
+    const result =
+      mainWindow && !mainWindow.isDestroyed()
+        ? await dialog.showOpenDialog(mainWindow, options)
+        : await dialog.showOpenDialog(options);
     if (result.canceled || !result.filePaths[0]) return null;
     const rootPath = path.resolve(result.filePaths[0]);
     const token = randomUUID();
