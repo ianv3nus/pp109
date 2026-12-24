@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getCassettePhysicalLengthMetersForFormat } from '../../cassette/CassetteFormat';
 import { DbxTypeIIEncoder } from '../../dsp/noise-reduction/DbxTypeII';
 import { DolbyBEncoder } from '../../dsp/noise-reduction/DolbyB';
-import { NOMINAL_0VU_INTERNAL } from '../../dsp/preamps/TascamPreamp';
+import { NOMINAL_0VU_INTERNAL } from '../../dsp/preamps/ChannelPreampFactory';
 import { MagneticTapeStage } from '../../dsp/tape/MagneticTapeStage';
 import { AudioEngine } from '../../engine/AudioEngine';
 import { WorkletProcessorCore, WorkletTapeChunk } from '../../engine/WorkletProcessorCore';
