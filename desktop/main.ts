@@ -561,7 +561,7 @@ function registerIpcHandlers(): void {
     }
   });
   ipcMain.handle('teac144:asio:open-log-file', async () => {
-    const file = getStartupDiagLogger().getLogFilePath();
+    const file = getStartupDiagLogger().materializeLogFile();
     try {
       const err = await shell.openPath(file);
       return { ok: err === '', path: file, error: err || null };
