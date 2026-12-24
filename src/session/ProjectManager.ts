@@ -1801,6 +1801,33 @@ export async function listLocalProjectRecords(): Promise<StoredLocalProjectRecor
   });
 }
 
+let legacyProjectCatalogCleanupPromise: Promise<void> | null = null;
+
+/**
+ * TEAC 144 now stores sessions exclusively in user-selected folders.
+ * Remove the obsolete local catalog created by earlier development builds.
+ */
+export async function clearLegacyLocalProjectCatalog(): Promise<void> {
+  if (legacyProjectCatalogCleanupPromise) return legacyProjectCatalogCleanupPromise;
+  legacyProjectCatalogCleanupPromise = (async () => {
+    if (typeof indexedDB === 'undefined') {
+      memoryProjectsFallback.clear();
+      return;
+    }
+    const db = await openProjectsDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_PROJECTS, 'readwrite');
+      tx.objectStore(STORE_PROJECTS).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  })().catch((error) => {
+    legacyProjectCatalogCleanupPromise = null;
+    throw error;
+  });
+  return legacyProjectCatalogCleanupPromise;
+}
+
 export async function deleteLocalProjectRecord(projectId: string): Promise<void> {
   if (typeof indexedDB === 'undefined') {
     memoryProjectsFallback.delete(projectId);
