@@ -734,7 +734,7 @@ export const App: React.FC = () => {
       let chosenDir: ProjectDirectoryAdapter | null = null;
       if (params.pickDirectory) {
         chosenDir = await pickProjectDirectoryWithBrowserUi();
-        if (!chosenDir) return;
+        if (!chosenDir) throw new Error('Creación cancelada: no se seleccionó una carpeta de proyecto.');
       }
       projectDirectoryAdapterRef.current = chosenDir;
 
@@ -795,7 +795,7 @@ export const App: React.FC = () => {
       };
       if (useDirectory) {
         const targetDir = await pickProjectDirectoryWithBrowserUi();
-        if (!targetDir) return;
+        if (!targetDir) throw new Error('Copia cancelada: no se seleccionó una carpeta de destino.');
         await saveProjectCopyToDirectory(targetDir, { ...basePayload, createBackup: false, newName });
       } else {
         const copyId = `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
