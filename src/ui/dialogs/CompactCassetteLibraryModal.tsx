@@ -76,11 +76,16 @@ export function CompactCassetteLibraryModal({
     () => defaultCompactCassetteLibrary.getDefaultSelectionForRom(machineId),
     [machineId]
   );
-  const defaultProfiles = useMemo(
-    () => defaultCompactCassetteLibrary.getDefaultProfilesForRom(machineId),
-    [machineId]
-  );
-  const allProfiles = useMemo(() => defaultCompactCassetteLibrary.listAll(), []);
+  const defaultProfiles = useMemo(() => {
+    const profiles = defaultCompactCassetteLibrary.getDefaultProfilesForRom(machineId);
+    if (machineId !== 'teac-144') return profiles;
+    return profiles.filter((profile) => profile.id === romDefaultSelection.primaryRecommendedProfileId);
+  }, [machineId, romDefaultSelection]);
+  const allProfiles = useMemo(() => {
+    if (machineId !== 'teac-144') return defaultCompactCassetteLibrary.listAll();
+    const recommended = defaultCompactCassetteLibrary.getById(romDefaultSelection.primaryRecommendedProfileId);
+    return recommended ? [recommended] : [];
+  }, [machineId, romDefaultSelection]);
   const manufacturers = useMemo(() => defaultCompactCassetteLibrary.listManufacturers(), []);
   const categories = useMemo(() => defaultCompactCassetteLibrary.listCategories(), []);
 
