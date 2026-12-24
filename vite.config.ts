@@ -114,12 +114,12 @@ export default defineConfig(({ mode }) => {
       if (!desktopBuild || !/[\\/]src[\\/]/.test(id)) return null;
       let desktopCode = code;
       if (
-        /[\\/]src[\\/]engine[\\/]AudioEngine\\.ts$/.test(id) ||
-        /[\\/]src[\\/]audio[\\/]PhysicalLoopbackLatencyTester\\.ts$/.test(id)
+        /[\\/]src[\\/]engine[\\/]AudioEngine\.ts$/.test(id) ||
+        /[\\/]src[\\/]audio[\\/]PhysicalLoopbackLatencyTester\.ts$/.test(id)
       ) {
         // Strip browser capture, AudioWorklet and ScriptProcessor method bodies.
         desktopCode = stripDesktopBrowserAudioMethods(desktopCode, id).replace(
-          /const desktopRuntime =\\s*typeof window !== 'undefined'\\s*&&\\s*Boolean\\([\\s\\S]*?\\);/,
+          /const desktopRuntime =\s*typeof window !== 'undefined'\s*&&\s*Boolean\([\s\S]*?\);/,
           'const desktopRuntime = true;'
         );
       }
