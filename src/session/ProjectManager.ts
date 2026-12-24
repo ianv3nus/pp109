@@ -222,7 +222,7 @@ export interface ProjectOpenInspection {
 }
 
 export interface ProjectDirectoryAdapter {
-  readonly kind: 'browser-fsa' | 'memory';
+  readonly kind: 'browser-fsa' | 'desktop-fs' | 'memory';
   readonly name: string;
   readText(relativePath: string): Promise<string | null>;
   readBinary(relativePath: string): Promise<ArrayBuffer | null>;
@@ -269,13 +269,58 @@ function splitRelativePath(relativePath: string): { dirs: string[]; fileName: st
   return { dirs: parts.slice(0, -1), fileName };
 }
 
+interface DesktopProjectFilesBridge {
+  chooseDirectory(): Promise<{ token: string; displayPath: string } | null>;
+  readText(token: string, relativePath: string): Promise<string | null>;
+  readBinary(token: string, relativePath: string): Promise<Uint8Array | null>;
+  writeText(token: string, relativePath: string, content: string): Promise<void>;
+  writeBinary(token: string, relativePath: string, data: Uint8Array | ArrayBuffer): Promise<void>;
+  listFiles(token: string, relativePath: string): Promise<string[]>;
+  exists(token: string, relativePath: string): Promise<boolean>;
+  deleteFile(token: string, relativePath: string): Promise<void>;
+}
+
+function getDesktopProjectFilesBridge(): DesktopProjectFilesBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { teac144Desktop?: { projectFiles?: DesktopProjectFilesBridge } }).teac144Desktop?.projectFiles;
+  return bridge ?? null;
+}
+
 export function isFileSystemDirectoryPickerSupported(): boolean {
+  if (getDesktopProjectFilesBridge()) return true;
   if (typeof window === 'undefined') return false;
   const win = window as unknown as { showDirectoryPicker?: unknown };
   return typeof win.showDirectoryPicker === 'function';
 }
 
+function createDesktopDirectoryAdapter(
+  bridge: DesktopProjectFilesBridge,
+  token: string,
+  displayPath: string
+): ProjectDirectoryAdapter {
+  return {
+    kind: 'desktop-fs',
+    name: displayPath,
+    readText: (relativePath) => bridge.readText(token, relativePath),
+    async readBinary(relativePath) {
+      const bytes = await bridge.readBinary(token, relativePath);
+      if (!bytes) return null;
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    },
+    writeText: (relativePath, content) => bridge.writeText(token, relativePath, content),
+    writeBinary: (relativePath, data) => bridge.writeBinary(token, relativePath, data),
+    deleteFile: (relativePath) => bridge.deleteFile(token, relativePath),
+    listFiles: (relativePath) => bridge.listFiles(token, relativePath),
+    exists: (relativePath) => bridge.exists(token, relativePath),
+  };
+}
+
 export async function pickProjectDirectoryWithBrowserUi(): Promise<ProjectDirectoryAdapter | null> {
+  const desktopBridge = getDesktopProjectFilesBridge();
+  if (desktopBridge) {
+    const selected = await desktopBridge.chooseDirectory();
+    return selected ? createDesktopDirectoryAdapter(desktopBridge, selected.token, selected.displayPath) : null;
+  }
   if (!isFileSystemDirectoryPickerSupported()) {
     throw new Error(
       'Este navegador no admite acceso directo a carpetas (File System Access API). Usá almacenamiento local o paquete portable .caseproj.json.'
