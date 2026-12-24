@@ -33,4 +33,4 @@ jobs:
       - name: Type-check application
         run: bun run lint
       - name: Native audio and ASIO isolation regression tests
-        run: bunx vitest run src/tests/engine/Intervention21NativeDesktopBridge.test.ts
+        run: bunx vitest run src/tests/engine/ChannelInputAndArming.test.ts
