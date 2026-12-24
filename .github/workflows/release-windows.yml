@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - fix/teac144-256-buffer-and-idle-monitor-latency
+      - fix/desktop-native-only-audio
   pull_request:
     branches:
       - main
