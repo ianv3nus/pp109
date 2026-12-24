@@ -54,11 +54,11 @@ assert.ok(/src=["']\.\/assets\/index-.*\.js["']/.test(html), 'dist/index.html mu
 
 // 3b. Desktop renderer must contain the hard runtime boundary that disables
 // browser capture and AudioContext even though the shared web build retains WebAudio.
-const rendererBundleFiles = fs.readdirSync(distAssetsDir).filter((f) => /^index-.*\\.js$/.test(f));
+const rendererBundleFiles = fs.readdirSync(distAssetsDir).filter((f) => /^index-.*\.js$/.test(f));
 assert.ok(rendererBundleFiles.length > 0, 'Missing renderer JS bundle in dist/assets/');
 const rendererBundleCode = rendererBundleFiles
   .map((f) => fs.readFileSync(path.join(distAssetsDir, f), 'utf8'))
-  .join('\\n');
+  .join('\n');
 assert.ok(
   rendererBundleCode.includes('WebAudio está deshabilitado en TEAC 144 Desktop'),
   'Desktop renderer is missing the hard WebAudio-disabled runtime guard'
