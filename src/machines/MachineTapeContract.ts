@@ -29,6 +29,14 @@ import {
   resolveSignalArchitecture,
 } from './MachineHardwareConfig';
 
+/**
+ * TEAC 144 standalone operating switches.
+ * The physical head and magnetic-tape simulations remain in the codebase,
+ * but are deliberately kept in hard bypass for the autonomous build.
+ */
+export const TEAC144_HEAD_SIMULATION_ENABLED = false;
+export const TEAC144_TAPE_SIMULATION_ENABLED = false;
+
 export type MachineHeadModelId =
   | 'teac-144'
   | 'tascam-244'
@@ -390,6 +398,37 @@ export function createMachineTapePrintChannel(
   profile: MachineTapePrintProfile
 ): MachineTapePrintChannel {
   const contract = resolveMachineTapeContract(cfg);
+
+  // TEAC 144: preserve the record/playback path and tape storage, but keep both
+  // optional physical coloration stages in true bypass. No head/tape DSP is run.
+  if (
+    cfg.identity.machineId === 'teac-144' &&
+    !TEAC144_HEAD_SIMULATION_ENABLED &&
+    !TEAC144_TAPE_SIMULATION_ENABLED
+  ) {
+    return {
+      contract,
+      processSample: (encodedSample: number) => encodedSample,
+      processBlockWithEncoder: (
+        src: Float32Array,
+        dst: Float32Array,
+        length: number,
+        encoder: RecordNrEncoderLike | null,
+        inputScale: number
+      ): void => {
+        if (encoder?.processBlock) {
+          encoder.processBlock(src, dst, length, inputScale);
+          return;
+        }
+        for (let i = 0; i < length; i++) {
+          dst[i] = encoder
+            ? encoder.processSample(src[i] * inputScale)
+            : src[i] * inputScale;
+        }
+      },
+    };
+  }
+
   const biasOffset = profile.biasOffset ?? 0.5;
   const coercivityRetention = profile.coercivityRetention ?? 1.0;
   const calTrimDb = profile.calibrationTrimDb;
