@@ -16,7 +16,7 @@ buildDependenciesFromSource: false
 compression: maximum
 
 files:
-  - dist/**/*
+  - dist-desktop/**/*
   - desktop/dist/**/*
   - package.json
   - "!src/**"
