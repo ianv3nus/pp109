@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - fix/teac144-256-buffer-and-idle-monitor-latency
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
