@@ -605,7 +605,7 @@ export const App: React.FC = () => {
             trackRevisions: pcm.trackRevisions,
             incrementalCache,
             detectedDevices: snap.audioInputDevices,
-            createBackup: runOpts.createBackup ?? true,
+            createBackup: false,
             shouldAbort:
               runOpts.reason === 'autosave'
                 ? () => engine.isTransportActiveOrRecording() || !isCurrentEpoch()
@@ -624,11 +624,11 @@ export const App: React.FC = () => {
             savedAtIso = res.manifest.updatedAtIso;
           }
 
-          const localRes = await saveLocalProjectRecord(payload);
-          if (!isCurrentEpoch()) return;
           if (!dirAdapter) {
-            backupCreated = localRes.backupCreated;
-            skippedDuplicateBackup = localRes.skippedDuplicateBackup;
+            // IndexedDB is the fallback only when no project folder was selected.
+            // Never mirror a folder-backed project into a second hidden audio bundle.
+            const localRes = await saveLocalProjectRecord(payload);
+            if (!isCurrentEpoch()) return;
             savedAtIso = localRes.record.updatedAtIso;
           }
 
@@ -668,7 +668,7 @@ export const App: React.FC = () => {
       if (engine.isTransportActiveOrRecording()) return;
       if (autosaveCoordinator.isSaving()) return;
       void handleSaveCurrentProject({
-        createBackup: true,
+        createBackup: false,
         pickDirectoryIfUnlinked: false,
         reason: 'autosave',
       }).catch(() => {});
@@ -735,6 +735,7 @@ export const App: React.FC = () => {
       let chosenDir: ProjectDirectoryAdapter | null = null;
       if (params.pickDirectory) {
         chosenDir = await pickProjectDirectoryWithBrowserUi();
+        if (!chosenDir) return;
       }
       projectDirectoryAdapterRef.current = chosenDir;
 
@@ -766,7 +767,7 @@ export const App: React.FC = () => {
       activeProjectRef.current = nextProjState;
       setSnapshot((prev) => reconcileUiSnapshot(prev, engine.getSnapshot()));
       await handleSaveCurrentProject({
-        createBackup: true,
+        createBackup: false,
         pickDirectoryIfUnlinked: false,
         reason: 'lifecycle',
       });
@@ -796,14 +797,16 @@ export const App: React.FC = () => {
       if (useDirectory) {
         const targetDir = await pickProjectDirectoryWithBrowserUi();
         if (!targetDir) return;
-        await saveProjectCopyToDirectory(targetDir, { ...basePayload, newName });
+        await saveProjectCopyToDirectory(targetDir, { ...basePayload, createBackup: false, newName });
+      } else {
+        const copyId = `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        await saveLocalProjectRecord({
+          ...basePayload,
+          createBackup: false,
+          incrementalCache: new ProjectSaveIncrementalCache(),
+          projectId: copyId,
+        });
       }
-      const copyId = `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      await saveLocalProjectRecord({
-        ...basePayload,
-        incrementalCache: new ProjectSaveIncrementalCache(),
-        projectId: copyId,
-      });
       await refreshLocalProjects();
     },
     [engine, refreshLocalProjects]
