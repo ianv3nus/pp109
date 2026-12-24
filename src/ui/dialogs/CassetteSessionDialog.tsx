@@ -162,6 +162,10 @@ export const CassetteSessionDialog: React.FC<CassetteSessionDialogProps> = ({
   const [sessions, setSessions] = useState<Tascam244Session[]>([]);
   const [newLabel, setNewLabel] = useState('Cinta Nueva');
   const [newFormulation, setNewFormulation] = useState<TapeFormulationId>('tdk-sa');
+  const isTeac144 = hardwareConfig.identity.machineId === 'teac-144';
+  const visibleCassettes = isTeac144
+    ? cassettes.filter((cassette) => cassette.state.formulationId === 'tdk-sa')
+    : cassettes;
   const [newLength, setNewLength] = useState<CassetteLengthCode>('C-60');
   const [sessionTitle, setSessionTitle] = useState(currentSession.productionMetadata.title);
   const [newSessionTitle, setNewSessionTitle] = useState('');
@@ -624,7 +628,7 @@ export const CassetteSessionDialog: React.FC<CassetteSessionDialogProps> = ({
             {/* Insert Blank Cassette */}
             <div className="case-panel p-3">
               <div className="text-xs font-display font-bold mb-2">
-                Insertar Cassette Virgen (Type II / Type I)
+                {isTeac144 ? 'Insertar Cassette Virgen · TDK SA (Type II / 70 µs)' : 'Insertar Cassette Virgen (Type II / Type I)'}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
                 <label
@@ -644,31 +648,37 @@ export const CassetteSessionDialog: React.FC<CassetteSessionDialogProps> = ({
                   className="text-[11px] font-mono"
                 >
                   Formulación
-                  <select
-                    data-testid="new-cassette-formulation-select"
-                    value={newFormulation}
-                    onChange={(e) => setNewFormulation(e.target.value as TapeFormulationId)}
-                    className="case-select mt-1 w-full px-2 py-1.5 text-xs"
-                  >
-                    <optgroup label="Type II High Bias (70 µs)">
-                      {SELECTABLE_TAPE_FORMULATIONS.filter(
-                        (id) => TAPE_PROFILES[id].tapeType === 'II'
-                      ).map((id) => (
-                        <option key={id} value={id}>
-                          {TAPE_PROFILES[id].shortName} (70 µs)
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="Type I Normal Bias (120 µs)">
-                      {SELECTABLE_TAPE_FORMULATIONS.filter(
-                        (id) => TAPE_PROFILES[id].tapeType === 'I'
-                      ).map((id) => (
-                        <option key={id} value={id}>
-                          {TAPE_PROFILES[id].shortName} (120 µs)
-                        </option>
-                      ))}
-                    </optgroup>
-                  </select>
+                  {isTeac144 ? (
+                    <div className="case-well mt-1 w-full px-2 py-1.5 text-xs" data-testid="teac144-fixed-cassette">
+                      TDK SA · Type II High Bias · 70 µs
+                    </div>
+                  ) : (
+                    <select
+                      data-testid="new-cassette-formulation-select"
+                      value={newFormulation}
+                      onChange={(e) => setNewFormulation(e.target.value as TapeFormulationId)}
+                      className="case-select mt-1 w-full px-2 py-1.5 text-xs"
+                    >
+                      <optgroup label="Type II High Bias (70 µs)">
+                        {SELECTABLE_TAPE_FORMULATIONS.filter(
+                          (id) => TAPE_PROFILES[id].tapeType === 'II'
+                        ).map((id) => (
+                          <option key={id} value={id}>
+                            {TAPE_PROFILES[id].shortName} (70 µs)
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Type I Normal Bias (120 µs)">
+                        {SELECTABLE_TAPE_FORMULATIONS.filter(
+                          (id) => TAPE_PROFILES[id].tapeType === 'I'
+                        ).map((id) => (
+                          <option key={id} value={id}>
+                            {TAPE_PROFILES[id].shortName} (120 µs)
+                          </option>
+                        ))}
+                      </optgroup>
+                    </select>
+                  )}
                 </label>
                 <label
                   style={{ color: 'var(--case-ink-muted)' }}
@@ -704,7 +714,7 @@ export const CassetteSessionDialog: React.FC<CassetteSessionDialogProps> = ({
                 onClick={() => {
                   onInsertNewBlankCassette({
                     label: newLabel.trim() || 'Cinta Virgen CrO₂',
-                    formulationId: newFormulation,
+                    formulationId: isTeac144 ? 'tdk-sa' : newFormulation,
                     lengthCode: newLength,
                   });
                   setStatusMsg(`Cassette virgen "${newLabel}" insertado.`);
@@ -718,15 +728,15 @@ export const CassetteSessionDialog: React.FC<CassetteSessionDialogProps> = ({
             {/* Saved Cassettes List */}
             <div>
               <div className="text-xs font-display font-bold mb-2">
-                Cassettes Guardados ({cassettes.length})
+                Cassettes Guardados ({visibleCassettes.length})
               </div>
-              {cassettes.length === 0 ? (
+              {visibleCassettes.length === 0 ? (
                 <p style={{ color: 'var(--case-ink-muted)' }} className="text-xs">
                   No hay cassettes guardados en IndexedDB aún.
                 </p>
               ) : (
                 <div className="flex flex-col gap-2">
-                  {cassettes.map((c) => (
+                  {visibleCassettes.map((c) => (
                     <div
                       key={c.state.id}
                       className="case-panel p-2.5 flex items-center justify-between gap-2"
