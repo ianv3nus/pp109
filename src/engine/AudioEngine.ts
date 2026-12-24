@@ -9380,6 +9380,68 @@ export class AudioEngine {
   }
 
   public async connectMicrophone(): Promise<{ ok: boolean; channels: number; error?: string }> {
+    // Desktop connection is an explicit ASIO operation. Do not enter the legacy
+    // browser device catalog/getUserMedia path in the packaged application.
+    if (this.isDesktopNativeRuntime()) {
+      const current = this.getNativeAudioStatus();
+      if (this.nativeAudioEngaged && current?.connected && current.state === 'running') {
+        this.externalSourceMode = 'microphone';
+        this.audioInputError = null;
+        this.audioEngineError = null;
+        this.lastAudioErrorCategory = 'none';
+        this.onUpdate?.();
+        return { ok: true, channels: Math.max(2, this.availablePhysicalInputs) };
+      }
+
+      this.audioInputError = null;
+      const devices = await this.getNativeAudioDevices('native-asio-bridge');
+      const candidates = devices
+        .filter((device) => device.available && device.maxInputChannels > 0)
+        .sort((left, right) => {
+          const leftPreferred = /presonus|audiobox/i.test(`${left.name} ${left.driverName}`) ? 1 : 0;
+          const rightPreferred = /presonus|audiobox/i.test(`${right.name} ${right.driverName}`) ? 1 : 0;
+          return rightPreferred - leftPreferred || Number(right.isDefault) - Number(left.isDefault);
+        });
+      const selected = candidates[0];
+      if (!selected) {
+        const status = this.getNativeAudioStatus();
+        const error = status?.lastError ??
+          'No se encontró un driver ASIO disponible con entradas. Verificá que el driver de PreSonus AudioBox GO esté instalado.';
+        this.audioInputError = error;
+        this.audioEngineError = error;
+        this.lastAudioErrorCategory = 'audio-engine-error';
+        this.onUpdate?.();
+        return { ok: false, channels: this.availablePhysicalInputs, error };
+      }
+
+      const result = await this.configureNativeAudioBackend({
+        deviceId: selected.id,
+        backendPreference: 'native-asio-bridge',
+        sampleRateHz: 44100,
+        preferredBufferFrames: 256,
+        channelCount: Math.max(2, Math.min(MAX_PHYSICAL_AUDIO_CHANNELS, selected.maxInputChannels)),
+      });
+      if (!result.ok || result.status.state !== 'running') {
+        const error = result.error ?? result.status.lastError ?? 'No se pudo iniciar el driver ASIO.';
+        this.audioInputError = error;
+        this.audioEngineError = error;
+        this.lastAudioErrorCategory = 'audio-engine-error';
+        this.onUpdate?.();
+        return { ok: false, channels: this.availablePhysicalInputs, error };
+      }
+
+      this.externalSourceMode = 'microphone';
+      this.applyAvailablePhysicalInputsCount(
+        Math.max(1, Math.min(MAX_PHYSICAL_AUDIO_CHANNELS, selected.maxInputChannels))
+      );
+      this.audioInputError = null;
+      this.audioEngineError = null;
+      this.lastAudioErrorCategory = 'none';
+      this.rebuildInputRoutingMatrix();
+      this.onUpdate?.();
+      return { ok: true, channels: this.availablePhysicalInputs };
+    }
+
     this.audioInputError = null;
     await this.ensureAudioInputDevices();
 
