@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
-import ts from 'typescript/compiler';
+import ts from 'typescript/lib/typescript.js';
 
 function stripDesktopBrowserAudioMethods(code: string, id: string): string {
   const sourceFile = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
