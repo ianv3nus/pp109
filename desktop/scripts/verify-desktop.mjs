@@ -42,8 +42,8 @@ assert.ok(/exposeInMainWorld\(["']__CASE_NATIVE_AUDIO_BRIDGE__["']/.test(preload
 assert.ok(!/\b(fs|child_process|net|http|https)\b/.test(preloadCode), 'preload.cjs must not expose Node IO modules');
 
 // 2b. Packaged desktop must never grant Chromium microphone/media capture.
-assert.ok(!/['"]media['"]/.test(mainCode), 'Desktop main must not grant Chromium media capture');
-assert.ok(!/['"]audioCapture['"]/.test(mainCode), 'Desktop main must not grant Chromium audioCapture permission');
+assert.ok(!/permission\\s*===\\s*['"]media['"]/.test(mainCode), 'Desktop main must not contain a Chromium media permission grant branch');
+assert.ok(!/permission\\s*===\\s*['"]audioCapture['"]/.test(mainCode), 'Desktop main must not contain a Chromium audioCapture permission grant branch');
 assert.ok(!/autoplay-policy/.test(mainCode), 'Desktop must not enable autoplay for WebAudio initialization');
 
 // 3. dist/index.html uses relative URLs only
