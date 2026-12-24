@@ -50,12 +50,12 @@ jobs:
         env:
           ASIO_BACKEND: cwasio
           ASIO_TARGET_ELECTRON: "1"
-        run: npm run build:asio
+        run: npm run build:asio:windows
 
       - name: Verify native addon loads and exports required API
         shell: pwsh
         run: |
-          $addon = "native/asio/build/Release/teac144_asio.node"
+          $addon = "resources/asio/teac144_asio.node"
           if (-not (Test-Path -Path $addon -PathType Leaf)) {
             throw "Native addon missing: $addon"
           }
