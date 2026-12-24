@@ -477,7 +477,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                   disabled={busy}
                   onClick={() =>
                     void runAction(
-                      () => onSaveCurrentProject({ createBackup: false, pickDirectoryIfUnlinked: false }),
+                      () => onSaveCurrentProject({ createBackup: false, pickDirectoryIfUnlinked: true }),
                       'Proyecto y pistas WAV 24-bit guardados.'
                     )
                   }
