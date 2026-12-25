@@ -4648,6 +4648,11 @@ export class AudioEngine {
       result.status.activeBackend !== 'web-audioworklet' &&
       result.status.activeBackend !== 'web-scriptprocessor-fallback'
     ) {
+      // Keep the TEAC mixer/DSP physical-input map aligned with the channel count
+      // actually opened by the selected native ASIO driver.
+      this.setAvailablePhysicalInputs(
+        config.channelCount ?? Math.max(2, this.availablePhysicalInputs)
+      );
       this.nativeAudioEngaged = true;
       this.audioEngineError = null;
       this.audioInputError = null;
