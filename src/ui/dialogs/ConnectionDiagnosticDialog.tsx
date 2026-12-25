@@ -662,7 +662,7 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
             <button
               type="button"
               onClick={() => void handlePrimaryAudioConnect()}
-              className="case-drawn-btn-accent px-2.5 py-1 text-xs font-display font-bold cursor-pointer"
+              className="case-drawn-btn px-2.5 py-1 text-xs font-display font-bold cursor-pointer"
             >
               Conectar / Detectar Placa
             </button>
