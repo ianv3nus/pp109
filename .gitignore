@@ -8,3 +8,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Logs locales (pueden contener datos personales)
+*.log
