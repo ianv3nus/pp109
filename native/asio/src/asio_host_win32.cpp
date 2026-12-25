@@ -48,8 +48,9 @@ std::string cwNarrowFromWide(const wchar_t* ws) {
   if (!ws || ws[0] == L'\0') return {};
   const int needed = WideCharToMultiByte(CP_UTF8, 0, ws, -1, nullptr, 0, nullptr, nullptr);
   if (needed <= 1) return {};
-  std::string out(static_cast<std::size_t>(needed - 1), '\0');
-  WideCharToMultiByte(CP_UTF8, 0, ws, -1, out.data(), needed, nullptr, nullptr);
+  std::string out(static_cast<std::size_t>(needed), '\0');
+  if (WideCharToMultiByte(CP_UTF8, 0, ws, -1, out.data(), needed, nullptr, nullptr) == 0) return {};
+  out.pop_back(); // remove the UTF-8 terminator written by the Win32 API
   return out;
 }
 
@@ -57,8 +58,9 @@ std::wstring wideFromUtf8(const std::string& s) {
   if (s.empty()) return {};
   const int needed = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
   if (needed <= 1) return {};
-  std::wstring out(static_cast<std::size_t>(needed - 1), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, out.data(), needed);
+  std::wstring out(static_cast<std::size_t>(needed), L'\0');
+  if (MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, out.data(), needed) == 0) return {};
+  out.pop_back(); // remove the wide-character terminator written by the Win32 API
   return out;
 }
 
@@ -875,8 +877,9 @@ std::string cwNarrowFromWide(const wchar_t* ws) {
   if (!ws || ws[0] == L'\0') return {};
   const int needed = WideCharToMultiByte(CP_UTF8, 0, ws, -1, nullptr, 0, nullptr, nullptr);
   if (needed <= 1) return {};
-  std::string out(static_cast<std::size_t>(needed - 1), '\0');
-  WideCharToMultiByte(CP_UTF8, 0, ws, -1, out.data(), needed, nullptr, nullptr);
+  std::string out(static_cast<std::size_t>(needed), '\0');
+  if (WideCharToMultiByte(CP_UTF8, 0, ws, -1, out.data(), needed, nullptr, nullptr) == 0) return {};
+  out.pop_back(); // remove the UTF-8 terminator written by the Win32 API
   return out;
 }
 
@@ -884,8 +887,9 @@ std::wstring cwWideFromUtf8(const std::string& s) {
   if (s.empty()) return {};
   const int needed = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
   if (needed <= 1) return {};
-  std::wstring out(static_cast<std::size_t>(needed - 1), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, out.data(), needed);
+  std::wstring out(static_cast<std::size_t>(needed), L'\0');
+  if (MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, out.data(), needed) == 0) return {};
+  out.pop_back(); // remove the wide-character terminator written by the Win32 API
   return out;
 }
 
