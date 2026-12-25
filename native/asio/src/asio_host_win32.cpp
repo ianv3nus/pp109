@@ -119,11 +119,11 @@ std::vector<RegistryAsioEntry> scanAsioRegistry() {
     if (CLSIDFromString(clsidBuf, &clsid) != S_OK) continue;
 
     RegistryAsioEntry entry;
-    entry.keyName = narrowFromWide(subKeyName);
+    entry.keyName = cwNarrowFromWide(subKeyName);
     entry.description = (descRc == ERROR_SUCCESS && descBuf[0] != L'\0')
-                            ? narrowFromWide(descBuf)
+                            ? cwNarrowFromWide(descBuf)
                             : entry.keyName;
-    entry.clsidString = narrowFromWide(clsidBuf);
+    entry.clsidString = cwNarrowFromWide(clsidBuf);
     entry.clsid = clsid;
     entries.push_back(std::move(entry));
   }
@@ -1288,7 +1288,7 @@ std::vector<CwRegistryAsioEntry> scanCwAsioRegistry(AsioDiagLogger* logger, int*
     const LONG openRc = RegOpenKeyExW(hive, L"SOFTWARE\\ASIO", 0, access, &root);
     if (openRc != ERROR_SUCCESS) {
       if (logger) logger->log("INFO", "enumerate",
-          std::string("ASIO registry hive unavailable: ") + (hiveName ? narrowFromWide(hiveName) : "unknown") +
+          std::string("ASIO registry hive unavailable: ") + (hiveName ? cwNarrowFromWide(hiveName) : "unknown") +
           " rc=" + std::to_string(openRc));
       if (firstError == ERROR_FILE_NOT_FOUND) firstError = openRc;
       return;
@@ -1302,7 +1302,7 @@ std::vector<CwRegistryAsioEntry> scanCwAsioRegistry(AsioDiagLogger* logger, int*
       if (enumRc == ERROR_NO_MORE_ITEMS) break;
       if (enumRc != ERROR_SUCCESS) {
         if (logger) logger->log("WARN", "enumerate",
-            "RegEnumKeyExW failed hive=" + narrowFromWide(hiveName) +
+            "RegEnumKeyExW failed hive=" + cwNarrowFromWide(hiveName) +
             " rc=" + std::to_string(enumRc));
         continue;
       }
@@ -1314,21 +1314,21 @@ std::vector<CwRegistryAsioEntry> scanCwAsioRegistry(AsioDiagLogger* logger, int*
       RegCloseKey(driverKey);
       if (clsidWide.empty()) {
         if (logger) logger->log("WARN", "enumerate",
-            "Skipping ASIO registration without CLSID: " + narrowFromWide(subKeyName));
+            "Skipping ASIO registration without CLSID: " + cwNarrowFromWide(subKeyName));
         continue;
       }
 
-      const std::string clsid = narrowFromWide(clsidWide.c_str());
+      const std::string clsid = cwNarrowFromWide(clsidWide.c_str());
       cwASIOGUID parsed{};
       if (!cwASIOtoGUID(clsid.c_str(), &parsed) || !seenClsids.insert(clsid).second) continue;
 
       CwRegistryAsioEntry entry;
-      entry.keyName = narrowFromWide(subKeyName);
-      entry.description = descriptionWide.empty() ? entry.keyName : narrowFromWide(descriptionWide.c_str());
+      entry.keyName = cwNarrowFromWide(subKeyName);
+      entry.description = descriptionWide.empty() ? entry.keyName : cwNarrowFromWide(descriptionWide.c_str());
       entry.clsidString = clsid;
       if (logger) {
         logger->log("INFO", "enumerate",
-            "Registered ASIO driver hive=" + narrowFromWide(hiveName) +
+            "Registered ASIO driver hive=" + cwNarrowFromWide(hiveName) +
             " keyName=\"" + entry.keyName + "\" description=\"" + entry.description +
             "\" clsid=" + entry.clsidString +
             " manufacturer=" + detectCwManufacturerHint(entry.description + " " + entry.keyName));
