@@ -476,6 +476,9 @@ const loadedAudioWorkletModulesByContext = new WeakMap<
   Map<string, Promise<void>>
 >();
 
+/** Debe coincidir con ASIO_MAX_INPUT_CHANNELS de desktop/asioSharedLayout.ts. */
+const NATIVE_ASIO_CAPTURE_CHANNELS = 6;
+
 export class AudioEngine {
   private readonly caseHost: PortastudioCase;
   private hardwareConfig: PortastudioHardwareConfig;
@@ -4625,7 +4628,8 @@ export class AudioEngine {
       backendPreference: selection,
       sampleRateHz: targetRate,
       preferredBufferFrames: config.preferredBufferFrames ?? 64,
-      channelCount: config.channelCount ?? Math.max(2, this.availablePhysicalInputs),
+      // Se abren todas las entradas que admite el puente (el driver recorta a las que tenga).
+      channelCount: config.channelCount ?? NATIVE_ASIO_CAPTURE_CHANNELS,
     });
     this.nativeAudioStatus = result.status;
 
@@ -4660,6 +4664,7 @@ export class AudioEngine {
       this.syncAudioRateStatus(result.status.sampleRateHz || targetRate);
       this.workletSyncedState = null;
       this.postWorkletMessage(this.buildInitStateMessage(true, true));
+      this.sendNativeInputMap();
       if (this.inspectedReelTapeSlotId !== null) {
         this.postWorkletMessage({
           type: 'setInspectedReelTapeSlot',
@@ -4703,6 +4708,7 @@ export class AudioEngine {
       }
       this.workletSyncedState = null;
       this.postWorkletMessage(this.buildInitStateMessage(true, true));
+      this.sendNativeInputMap();
     }
     this.recomputeAndPushLatencyCompensation(true);
     this.onUpdate?.();
@@ -4743,6 +4749,7 @@ export class AudioEngine {
       this.syncAudioRateStatus(result.status.sampleRateHz || this.session.sampleRate);
       this.workletSyncedState = null;
       this.postWorkletMessage(this.buildInitStateMessage(true, true));
+      this.sendNativeInputMap();
     } else if (result.error) {
       this.audioEngineError = result.error;
     }
@@ -6652,7 +6659,25 @@ export class AudioEngine {
     };
   }
 
+  /** Con ASIO no hay matriz Web Audio: el worker nativo necesita saber qué entrada usa cada canal. */
+  private sendNativeInputMap(): void {
+    if (!this.nativeAudioEngaged) return;
+    try {
+      this.nativeBridge?.sendDspMessage?.({
+        type: 'nativeInputMap',
+        map: this.session.mixer.channels
+          .slice(0, NATIVE_ASIO_CAPTURE_CHANNELS)
+          .map((ch) =>
+            Math.max(0, Math.min(NATIVE_ASIO_CAPTURE_CHANNELS - 1, (ch.audioInputChannel ?? 1) - 1))
+          ),
+      });
+    } catch {
+      // El puente puede estar cerrándose.
+    }
+  }
+
   public rebuildInputRoutingMatrix(options?: { skipLatencyRecompute?: boolean }): void {
+    this.sendNativeInputMap();
     if (!this.ctx) {
       this.lastInputRoutingAudit = this.resolveAuditEntriesForAllChannels();
       return;

@@ -12,6 +12,7 @@ import {
   type CalibrationOscillatorKernelState,
   Tascam244DspKernel,
 } from '../dsp/tape/TapeCoreKernel';
+import { createColoredTapeForMixdown } from './teacMixdownColor';
 import { isExternalChannelInput } from '../machines/Machine';
 import type { PortastudioHardwareConfig } from '../machines/MachineHardwareConfig';
 import type { MixerBaySessionState } from '../machines/modular/MixerBaySession';
@@ -338,12 +339,18 @@ export function prepareOfflineMixdownContext(
     offTransport.setTapeSpeedIps(host.transport.getTapeSpeedIps());
   }
   offTransport.setMediumWowFlutterPercent(getActiveMediumAdditionalWowFlutterPercent());
+  // El color de cabezal y cinta del 144 se aplica solo aquí, sobre una copia de la cinta.
+  const isTeac144 = host.hardwareConfig.identity.machineId === 'teac-144';
+  const offTape = isTeac144
+    ? createColoredTapeForMixdown(host.tape, host.hardwareConfig, host.cassette)
+    : host.tape;
   const offKernel = new Tascam244DspKernel(
     host.session.sampleRate,
-    host.tape,
+    offTape,
     offTransport,
     host.hardwareConfig,
-    host.secondaryTape
+    host.secondaryTape,
+    isTeac144
   );
   offKernel.setMonitoringMode('remix');
   offKernel.setDbxEnabled(host.session.mixer.dbxGlobalEnabled);

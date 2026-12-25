@@ -224,6 +224,8 @@ export type WorkletInboundMessage =
   | { type: 'auxLoopback'; value: boolean }
   | { type: 'phonesLevel'; value: number; immediate?: boolean }
   | { type: 'availablePhysicalInputs'; value: number }
+  /** Solo ASIO: para cada canal, índice (base 0) de la entrada física que escucha. */
+  | { type: 'nativeInputMap'; map: number[] }
   | {
       type: 'cassetteProfile';
       formulationId: TapeFormulationId;
@@ -2834,6 +2836,10 @@ export class WorkletProcessorCore {
         case 'phonesLevel':
           this.kernel.setPhonesLevel(m.value, Boolean(m.immediate));
           return;
+        case 'nativeInputMap':
+          this.nativeInputMap = m.map.slice();
+          this.mappedInputs.length = 0;
+          return;
         case 'availablePhysicalInputs':
           this.kernel.setAvailablePhysicalInputs(m.value);
           return;
@@ -2998,8 +3004,23 @@ export class WorkletProcessorCore {
    * Executes one real-time audio block of arbitrary size `blockSize` at `deviceSampleRate`.
    * Returns false only after explicit `dispose` to signal AudioWorklet termination.
    */
+  private nativeInputMap: number[] | null = null;
+  private readonly mappedInputs: (Float32Array | undefined)[] = [];
+
+  /** Reordena referencias (sin copiar audio ni reservar memoria en régimen). */
+  private applyNativeInputMap(
+    bus: readonly (Float32Array | undefined)[]
+  ): readonly (Float32Array | undefined)[] {
+    const map = this.nativeInputMap;
+    if (!map) return bus;
+    for (let ch = 0; ch < bus.length; ch++) {
+      this.mappedInputs[ch] = bus[map[ch] ?? ch];
+    }
+    return this.mappedInputs;
+  }
+
   public process(
-    inBus: readonly (Float32Array | undefined)[],
+    rawInBus: readonly (Float32Array | undefined)[],
     outL: Float32Array,
     outR: Float32Array,
     blockSize: number
@@ -3012,6 +3033,7 @@ export class WorkletProcessorCore {
 
     if (blockSize <= 0) return true;
     this.bootKernelAwaitingFirstInit = false;
+    const inBus = this.applyNativeInputMap(rawInBus);
 
     const perfEnabled = this.perfTracker.isEnabled();
     const perfStartMs = perfEnabled ? this.perfTracker.now() : 0;

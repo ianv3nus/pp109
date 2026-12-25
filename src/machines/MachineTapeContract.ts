@@ -395,13 +395,15 @@ export function createMachineTapePrintChannel(
   sampleRate: number,
   cfg: PortastudioHardwareConfig,
   trackIndex: number,
-  profile: MachineTapePrintProfile
+  profile: MachineTapePrintProfile,
+  applyTeacColor = false
 ): MachineTapePrintChannel {
   const contract = resolveMachineTapeContract(cfg);
 
   // TEAC 144: preserve the record/playback path and tape storage, but keep both
   // optional physical coloration stages in true bypass. No head/tape DSP is run.
   if (
+    !applyTeacColor &&
     cfg.identity.machineId === 'teac-144' &&
     !TEAC144_HEAD_SIMULATION_ENABLED &&
     !TEAC144_TAPE_SIMULATION_ENABLED

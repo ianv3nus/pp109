@@ -724,6 +724,9 @@ export class Tascam244DspKernel {
   private headStages: [PermalloyHeadStage, PermalloyHeadStage, PermalloyHeadStage, PermalloyHeadStage] | null = null;
   // Isolated dedicated R/P head stages (P/N 60574550) activated exclusively for machineId === 'teac-144'
   private readonly isTeac144: boolean;
+  /** Color de cabezal/cinta del 144: apagado en tiempo real, encendido en el mixdown. */
+  private readonly teacHeadColor: boolean;
+  private readonly teacTapeColor: boolean;
   private teac144RecordHeads: [Teac144RecordHeadStage, Teac144RecordHeadStage, Teac144RecordHeadStage, Teac144RecordHeadStage] | null = null;
   private previewTeac144RecordHeads: [Teac144RecordHeadStage, Teac144RecordHeadStage, Teac144RecordHeadStage, Teac144RecordHeadStage] | null = null;
   private teac144PlaybackHeads: [Teac144PlaybackHeadStage, Teac144PlaybackHeadStage, Teac144PlaybackHeadStage, Teac144PlaybackHeadStage] | null = null;
@@ -1011,8 +1014,11 @@ export class Tascam244DspKernel {
     tape: SparseTapeMedium,
     transport: TransportEngine,
     hardwareConfig: PortastudioHardwareConfig = TEAC_144_HARDWARE_CONFIG,
-    secondaryTape: SparseTapeMedium | null = null
+    secondaryTape: SparseTapeMedium | null = null,
+    applyTeacColor = false
   ) {
+    this.teacHeadColor = TEAC144_HEAD_SIMULATION_ENABLED || applyTeacColor;
+    this.teacTapeColor = TEAC144_TAPE_SIMULATION_ENABLED || applyTeacColor;
     this.sampleRate = sampleRate;
     this.smooth15Coeff = scaleExpAlphaFrom48k(0.015, sampleRate);
     this.offlineMuteStepPerSample = 1 / Math.max(1, Math.round(sampleRate * 0.004));
@@ -1394,7 +1400,7 @@ export class Tascam244DspKernel {
 
       if (this.isTeac144) {
         // TEAC 144 head DSP is retained in source but not instantiated while bypassed.
-        if (TEAC144_HEAD_SIMULATION_ENABLED) {
+        if (this.teacHeadColor) {
           const teac144HeadParams: Teac144HeadStageParams = buildTeac144HeadStageParams(hardwareConfig);
           this.teac144RecordHeads = [
             new Teac144RecordHeadStage(sampleRate, teac144HeadParams),
@@ -3861,7 +3867,7 @@ export class Tascam244DspKernel {
       (!blockLoopCfg.enabled ||
         blockLoopCfg.outMeters === null ||
         blockStartPos + maxBlockTravelMeters < blockLoopCfg.outMeters) &&
-      Boolean(teac144PlaybackHeads);
+      (Boolean(teac144PlaybackHeads) || (this.isTeac144 && !this.teacHeadColor && !this.teacTapeColor));
 
     const bpRec0 = blockIsRecording && this.effectiveRecActive[0];
     const bpRec1 = blockIsRecording && this.effectiveRecActive[1];
@@ -3992,33 +3998,36 @@ export class Tascam244DspKernel {
         }
       }
 
-      const heads = teac144PlaybackHeads!;
+      const heads = teac144PlaybackHeads;
       const dolbyDecs = useDolbyB ? this.dolbyDecoders : null;
       const trackAllZero = !anyChunksReadable && !blockIsRecording;
       for (let ch = 0; ch < 4; ch++) {
         const recActive = ch === 0 ? bpRec0 : ch === 1 ? bpRec1 : ch === 2 ? bpRec2 : bpRec3;
         if (recActive) continue;
         const buf = this.blkPlayTracks[ch];
-        const head = heads[ch];
-        if (trackAllZero && head.isZeroState()) {
-          // Keep head dynamic geometry synced in case speed/pitch moved while silent
-          if (!head.isGeometryUnchanged(1.0, minVel, maxVel, 0, 0)) {
-            head.updateDynamicHeadGeometry(1.0, velBuf[count - 1], 0, false, 0);
+        // Sin color en tiempo real: la pista pasa directo al decodificador.
+        if (heads) {
+          const head = heads[ch];
+          if (trackAllZero && head.isZeroState()) {
+            // Keep head dynamic geometry synced in case speed/pitch moved while silent
+            if (!head.isGeometryUnchanged(1.0, minVel, maxVel, 0, 0)) {
+              head.updateDynamicHeadGeometry(1.0, velBuf[count - 1], 0, false, 0);
+            }
+          } else if (head.isGeometryUnchanged(1.0, minVel, maxVel, 0, 0)) {
+            head.processPlaybackBlock(buf, count);
+          } else {
+            if (fOn) dspForensicCounters.dynamicHeadCalls += count;
+            for (let i = 0; i < count; i++) {
+              head.updateDynamicHeadGeometry(1.0, velBuf[i], 0, false, 0);
+              buf[i] = head.processPlaybackSample(buf[i]);
+            }
           }
-        } else if (head.isGeometryUnchanged(1.0, minVel, maxVel, 0, 0)) {
-          head.processPlaybackBlock(buf, count);
-        } else {
-          if (fOn) dspForensicCounters.dynamicHeadCalls += count;
-          for (let i = 0; i < count; i++) {
-            head.updateDynamicHeadGeometry(1.0, velBuf[i], 0, false, 0);
-            buf[i] = head.processPlaybackSample(buf[i]);
+          if (fOn) {
+            dspForensicCounters.tapeStageBlockCalls += 1;
+            if (trackAllZero) dspForensicCounters.tapeStageZeroTrackBlockCalls += 1;
           }
+          tapeStages[ch].processPlaybackBlockInPlace(buf, count, 0, trackAllZero);
         }
-        if (fOn) {
-          dspForensicCounters.tapeStageBlockCalls += 1;
-          if (trackAllZero) dspForensicCounters.tapeStageZeroTrackBlockCalls += 1;
-        }
-        tapeStages[ch].processPlaybackBlockInPlace(buf, count, 0, trackAllZero);
         if (dolbyDecs) {
           if (fOn) {
             dspForensicCounters.dolbyBBlockCalls += 1;
@@ -4448,7 +4457,7 @@ export class Tascam244DspKernel {
             ? this.fostexTrackRecActive[ch]
             : isRecording && this.effectiveRecActive[ch];
           if (headMoving && !trackRecActive && tapeReadEnabled) {
-            const headOut = this.isTeac144 && !TEAC144_HEAD_SIMULATION_ENABLED
+            const headOut = this.isTeac144 && !this.teacHeadColor
               ? this.crosstalkBuf[ch]
               : teac144PlaybackHeads
               ? teac144PlaybackHeads[ch].processPlaybackSample(this.crosstalkBuf[ch])
@@ -4460,7 +4469,7 @@ export class Tascam244DspKernel {
               ? headStages[ch].processPlaybackSample(this.crosstalkBuf[ch])
               : this.crosstalkBuf[ch];
             const tapeAmpOut =
-              this.isTeac144 && !TEAC144_TAPE_SIMULATION_ENABLED
+              this.isTeac144 && !this.teacTapeColor
                 ? headOut
                 : tapeStages[ch].processPlaybackSample(headOut, true);
             const dbxActiveTrack =
@@ -5453,7 +5462,7 @@ export class Tascam244DspKernel {
           if (this.isTeac144) {
             // TEAC 144: the physical head and magnetic tape DSP are independently bypassable.
             let headDrive = encoded;
-            if (TEAC144_HEAD_SIMULATION_ENABLED && teac144RecordHeads && previewTeac144RecordHeads) {
+            if (this.teacHeadColor && teac144RecordHeads && previewTeac144RecordHeads) {
               const recHead = trackRecActive
                 ? teac144RecordHeads[ch]
                 : previewTeac144RecordHeads[ch];
@@ -5467,7 +5476,7 @@ export class Tascam244DspKernel {
               recHead.updateDynamicHeadGeometry(recHeadEng, recHeadVel, 0, false);
               headDrive = recHead.processRecordSample(encoded);
             }
-            if (TEAC144_TAPE_SIMULATION_ENABLED) {
+            if (this.teacTapeColor) {
               if (fOnFallback) dspForensicCounters.tapeStageSampleCalls += 1;
               magnetized = tapeStg.processRecordSample(headDrive);
             } else {
@@ -5512,7 +5521,7 @@ export class Tascam244DspKernel {
           // Etapa B (RECORD LEVEL): señal efectiva inmediatamente antes de escritura en cinta (`magnetized`),
           // reflejando preamp, inserts, EQ, fader, routing, bus L/R + master (en SYNC), codificación NR (DBX/Dolby B/Dolby C), MagneticTapeStage y cabezal de grabación TEAC 144 si aplica.
           this.recordMeterSampleBuf[ch] = magnetized;
-          const molCeil = this.isTeac144 && !TEAC144_TAPE_SIMULATION_ENABLED
+          const molCeil = this.isTeac144 && !this.teacTapeColor
             ? Infinity
             : tapeStg.getMolCeiling();
           this.recordMeterClipBuf[ch] =

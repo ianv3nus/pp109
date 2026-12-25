@@ -275,7 +275,8 @@ describe('Optimización 07 — Pruebas deterministas de estabilidad de buffers, 
 
         // Sembrar señal continua en todas las pistas
         const tape = core.getTape();
-        const seed = new Float32Array(24000);
+        // La posición inicial está a unos 0,25 m: la señal debe llegar hasta ahí (sin hiss de cinta, lo vacío suena en silencio).
+        const seed = new Float32Array(240000);
         for (let i = 0; i < seed.length; i++) {
           seed[i] = 0.25 * Math.sin((2 * Math.PI * 440 * i) / 48000);
         }
