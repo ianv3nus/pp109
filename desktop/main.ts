@@ -31,8 +31,8 @@ const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
 const APP_ENTRY_URL = `${APP_ORIGIN}/index.html`;
 
 const ALLOWED_AUDIO_MIDI_PERMISSIONS = new Set<string>([
-  'media',
-  'audioCapture',
+  // Desktop audio capture/playback is owned exclusively by the native audio host.
+  // Chromium media capture is intentionally not granted in the packaged application.
   'mediaKeySystem',
   'speaker-selection',
   'midi',
@@ -80,8 +80,6 @@ protocol.registerSchemesAsPrivileged([
 app.setName(APP_NAME);
 app.setAppUserModelId(APP_ID);
 
-// Permite inicializar Web Audio y AudioWorklet sin bloqueos de política de autoplay en escritorio.
-app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 function getDevServerUrl(): string | null {
   if (app.isPackaged) {
@@ -106,7 +104,7 @@ function getDevServerUrl(): string | null {
 }
 
 function resolveDistDir(): string {
-  return path.join(app.getAppPath(), 'dist');
+  return path.join(app.getAppPath(), 'dist-desktop');
 }
 
 function resolveSafeDistFile(distDir: string, requestUrl: string): string | null {
@@ -192,9 +190,6 @@ function configurePermissions(devServerUrl: string | null): void {
     if (!ALLOWED_AUDIO_MIDI_PERMISSIONS.has(permission)) {
       return false;
     }
-    if (permission === 'media' && details.mediaType === 'video') {
-      return false;
-    }
     return true;
   });
 
@@ -217,12 +212,6 @@ function configurePermissions(devServerUrl: string | null): void {
     }
     if (!ALLOWED_AUDIO_MIDI_PERMISSIONS.has(permission)) {
       callback(false);
-      return;
-    }
-    if (permission === 'media' && 'mediaTypes' in details && Array.isArray(details.mediaTypes)) {
-      const onlyAudio =
-        details.mediaTypes.length === 0 || details.mediaTypes.every((t) => t === 'audio');
-      callback(onlyAudio);
       return;
     }
     callback(true);
@@ -268,12 +257,12 @@ function buildIdleNativeStatus(reason: string | null = null): Record<string, unk
     asioSdkCompiled: false,
     state: 'uninitialized',
     selectionMode: 'native-asio-bridge',
-    activeBackend: 'web-audioworklet',
+    activeBackend: 'native-asio-bridge',
     deviceId: null,
     deviceName: null,
     driverName: null,
-    sampleRateHz: 48000,
-    bufferFrames: 128,
+    sampleRateHz: 44100,
+    bufferFrames: 256,
     exclusiveMode: false,
     synchronizedAdcDacCallback: false,
     reportedInputLatencyMs: null,
@@ -518,7 +507,7 @@ function registerIpcHandlers(): void {
           ok: false,
           captured: new Float32Array(0),
           sampleRateHz: req.sampleRateHz,
-          bufferFrames: 128,
+          bufferFrames: 256,
           backend: 'native-asio-bridge',
           driverName: '',
           deviceName: '',
@@ -537,7 +526,7 @@ function registerIpcHandlers(): void {
           ok: false,
           captured: new Float32Array(0),
           sampleRateHz: req.sampleRateHz,
-          bufferFrames: 128,
+          bufferFrames: 256,
           backend: 'native-asio-bridge',
           driverName: '',
           deviceName: '',
@@ -589,8 +578,8 @@ function registerIpcHandlers(): void {
           deviceState: 'unavailable',
           deviceName: null,
           driverName: null,
-          sampleRateHz: 48000,
-          bufferFrames: 128,
+          sampleRateHz: 44100,
+          bufferFrames: 256,
           callbackAvgUs: 0,
           callbackP50Us: null,
           callbackP95Us: 0,
@@ -874,7 +863,7 @@ function createMainWindow(): BrowserWindow {
     if (!fs.existsSync(distIndexPath)) {
       dialog.showErrorBox(
         APP_NAME,
-        `No se encontró el archivo compilado dist/index.html en:\n${distIndexPath}`
+        `No se encontró el archivo compilado dist-desktop/index.html en:\n${distIndexPath}`
       );
       app.quit();
       return win;
@@ -907,7 +896,7 @@ if (!gotSingleInstanceLock) {
     }
     configurePermissions(devServerUrl);
     registerIpcHandlers();
-    getStartupDiagLogger().log('INFO', 'startup', 'TEAC 144 window startup (lazy ASIO mode; Web Audio ready)', {
+    getStartupDiagLogger().log('INFO', 'startup', 'TEAC 144 window startup (native ASIO only; Chromium audio disabled)', {
       platform: process.platform,
       arch: process.arch,
       electronVersion: process.versions.electron ?? null,

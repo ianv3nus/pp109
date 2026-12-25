@@ -16,6 +16,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #if defined(TEAC144_HAS_ASIO_SDK) && defined(TEAC144_HAS_CWASIO)
@@ -43,12 +44,13 @@ namespace {
 
 constexpr std::uint32_t kProbeSampleRates[] = {44100, 48000, 88200, 96000, 176400, 192000};
 
-std::string narrowFromWide(const wchar_t* ws) {
+std::string cwNarrowFromWide(const wchar_t* ws) {
   if (!ws || ws[0] == L'\0') return {};
   const int needed = WideCharToMultiByte(CP_UTF8, 0, ws, -1, nullptr, 0, nullptr, nullptr);
   if (needed <= 1) return {};
-  std::string out(static_cast<std::size_t>(needed - 1), '\0');
-  WideCharToMultiByte(CP_UTF8, 0, ws, -1, out.data(), needed, nullptr, nullptr);
+  std::string out(static_cast<std::size_t>(needed), '\0');
+  if (WideCharToMultiByte(CP_UTF8, 0, ws, -1, out.data(), needed, nullptr, nullptr) == 0) return {};
+  out.pop_back(); // remove the UTF-8 terminator written by the Win32 API
   return out;
 }
 
@@ -56,8 +58,9 @@ std::wstring wideFromUtf8(const std::string& s) {
   if (s.empty()) return {};
   const int needed = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
   if (needed <= 1) return {};
-  std::wstring out(static_cast<std::size_t>(needed - 1), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, out.data(), needed);
+  std::wstring out(static_cast<std::size_t>(needed), L'\0');
+  if (MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, out.data(), needed) == 0) return {};
+  out.pop_back(); // remove the wide-character terminator written by the Win32 API
   return out;
 }
 
@@ -118,11 +121,11 @@ std::vector<RegistryAsioEntry> scanAsioRegistry() {
     if (CLSIDFromString(clsidBuf, &clsid) != S_OK) continue;
 
     RegistryAsioEntry entry;
-    entry.keyName = narrowFromWide(subKeyName);
+    entry.keyName = cwNarrowFromWide(subKeyName);
     entry.description = (descRc == ERROR_SUCCESS && descBuf[0] != L'\0')
-                            ? narrowFromWide(descBuf)
+                            ? cwNarrowFromWide(descBuf)
                             : entry.keyName;
-    entry.clsidString = narrowFromWide(clsidBuf);
+    entry.clsidString = cwNarrowFromWide(clsidBuf);
     entry.clsid = clsid;
     entries.push_back(std::move(entry));
   }
@@ -874,8 +877,9 @@ std::string cwNarrowFromWide(const wchar_t* ws) {
   if (!ws || ws[0] == L'\0') return {};
   const int needed = WideCharToMultiByte(CP_UTF8, 0, ws, -1, nullptr, 0, nullptr, nullptr);
   if (needed <= 1) return {};
-  std::string out(static_cast<std::size_t>(needed - 1), '\0');
-  WideCharToMultiByte(CP_UTF8, 0, ws, -1, out.data(), needed, nullptr, nullptr);
+  std::string out(static_cast<std::size_t>(needed), '\0');
+  if (WideCharToMultiByte(CP_UTF8, 0, ws, -1, out.data(), needed, nullptr, nullptr) == 0) return {};
+  out.pop_back(); // remove the UTF-8 terminator written by the Win32 API
   return out;
 }
 
@@ -883,8 +887,9 @@ std::wstring cwWideFromUtf8(const std::string& s) {
   if (s.empty()) return {};
   const int needed = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
   if (needed <= 1) return {};
-  std::wstring out(static_cast<std::size_t>(needed - 1), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, out.data(), needed);
+  std::wstring out(static_cast<std::size_t>(needed), L'\0');
+  if (MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, out.data(), needed) == 0) return {};
+  out.pop_back(); // remove the wide-character terminator written by the Win32 API
   return out;
 }
 
@@ -1259,19 +1264,110 @@ bool onCwEnumDriver(void* context, char const* name, char const* id, char const*
 }
 
 std::vector<CwRegistryAsioEntry> scanCwAsioRegistry(AsioDiagLogger* logger, int* outEnumRc = nullptr) {
-  CwEnumCallbackContext ctx;
-  ctx.logger = logger;
-  const int enumRc = cwASIOenumerate(&onCwEnumDriver, &ctx);
-  if (outEnumRc) *outEnumRc = enumRc;
-  if (logger) {
-    logger->log(
-        enumRc == 0 ? "INFO" : "WARN",
-        "enumerate",
-        "cwASIOenumerate rc=" + std::to_string(enumRc) +
-            " validEntries=" + std::to_string(ctx.entries.size()) +
-            " rawEntries=" + std::to_string(ctx.rawIndex));
+  // Do not rely on cwASIO's HKLM-only enumeration: some vendor installers register
+  // the ASIO class per-user. Read the 64-bit COM registration view explicitly,
+  // matching the bitness of this x64 Electron process.
+  std::vector<CwRegistryAsioEntry> entries;
+  std::unordered_set<std::string> seenClsids;
+  LONG firstError = ERROR_FILE_NOT_FOUND;
+
+  const auto readString = [](HKEY key, const wchar_t* valueName) -> std::wstring {
+    DWORD type = 0;
+    DWORD bytes = 0;
+    LONG rc = RegQueryValueExW(key, valueName, nullptr, &type, nullptr, &bytes);
+    if (rc != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ) || bytes < sizeof(wchar_t)) {
+      return {};
+    }
+    std::vector<wchar_t> buffer((bytes / sizeof(wchar_t)) + 1, L'\0');
+    rc = RegQueryValueExW(key, valueName, nullptr, &type,
+                          reinterpret_cast<LPBYTE>(buffer.data()), &bytes);
+    if (rc != ERROR_SUCCESS) return {};
+    buffer.back() = L'\0';
+    return std::wstring(buffer.data());
+  };
+
+  const auto scanHive = [&](HKEY hive, const wchar_t* hiveName) {
+    HKEY root = nullptr;
+    const REGSAM access = KEY_READ | KEY_WOW64_64KEY;
+    const LONG openRc = RegOpenKeyExW(hive, L"SOFTWARE\\ASIO", 0, access, &root);
+    if (openRc != ERROR_SUCCESS) {
+      if (logger) logger->log("INFO", "enumerate",
+          std::string("ASIO registry hive unavailable: ") + (hiveName ? cwNarrowFromWide(hiveName) : "unknown") +
+          " rc=" + std::to_string(openRc));
+      if (firstError == ERROR_FILE_NOT_FOUND) firstError = openRc;
+      return;
+    }
+
+    DWORD index = 0;
+    for (;;) {
+      wchar_t subKeyName[512] = {};
+      DWORD nameLength = static_cast<DWORD>(sizeof(subKeyName) / sizeof(subKeyName[0]));
+      const LONG enumRc = RegEnumKeyExW(root, index++, subKeyName, &nameLength, nullptr, nullptr, nullptr, nullptr);
+      if (enumRc == ERROR_NO_MORE_ITEMS) break;
+      if (enumRc != ERROR_SUCCESS) {
+        if (logger) logger->log("WARN", "enumerate",
+            "RegEnumKeyExW failed hive=" + cwNarrowFromWide(hiveName) +
+            " rc=" + std::to_string(enumRc));
+        continue;
+      }
+
+      HKEY driverKey = nullptr;
+      if (RegOpenKeyExW(root, subKeyName, 0, access, &driverKey) != ERROR_SUCCESS) continue;
+      const std::wstring clsidWide = readString(driverKey, L"CLSID");
+      const std::wstring descriptionWide = readString(driverKey, L"Description");
+      RegCloseKey(driverKey);
+      if (clsidWide.empty()) {
+        if (logger) logger->log("WARN", "enumerate",
+            "Skipping ASIO registration without CLSID: " + cwNarrowFromWide(subKeyName));
+        continue;
+      }
+
+      const std::string clsid = cwNarrowFromWide(clsidWide.c_str());
+      cwASIOGUID parsed{};
+      if (!cwASIOtoGUID(clsid.c_str(), &parsed) || !seenClsids.insert(clsid).second) continue;
+
+      CwRegistryAsioEntry entry;
+      entry.keyName = cwNarrowFromWide(subKeyName);
+      entry.description = descriptionWide.empty() ? entry.keyName : cwNarrowFromWide(descriptionWide.c_str());
+      entry.clsidString = clsid;
+      if (logger) {
+        logger->log("INFO", "enumerate",
+            "Registered ASIO driver hive=" + cwNarrowFromWide(hiveName) +
+            " keyName=\"" + entry.keyName + "\" description=\"" + entry.description +
+            "\" clsid=" + entry.clsidString +
+            " manufacturer=" + detectCwManufacturerHint(entry.description + " " + entry.keyName));
+      }
+      entries.push_back(std::move(entry));
+    }
+    RegCloseKey(root);
+  };
+
+  scanHive(HKEY_LOCAL_MACHINE, L"HKLM");
+  scanHive(HKEY_CURRENT_USER, L"HKCU");
+
+  // Retain cwASIO as a compatibility fallback for unusual vendor registrations.
+  if (entries.empty()) {
+    CwEnumCallbackContext ctx;
+    ctx.logger = logger;
+    const int enumRc = cwASIOenumerate(&onCwEnumDriver, &ctx);
+    if (outEnumRc) *outEnumRc = enumRc;
+    entries = std::move(ctx.entries);
+    if (logger) {
+      logger->log(enumRc == 0 ? "INFO" : "WARN", "enumerate",
+          "cwASIO fallback rc=" + std::to_string(enumRc) +
+          " validEntries=" + std::to_string(entries.size()) +
+          " rawEntries=" + std::to_string(ctx.rawIndex));
+    }
+  } else if (outEnumRc) {
+    *outEnumRc = 0;
   }
-  return ctx.entries;
+
+  if (logger) {
+    logger->log(entries.empty() ? "ERROR" : "INFO", "enumerate",
+        "Native registry scan completed: drivers=" + std::to_string(entries.size()) +
+        " (HKLM/HKCU, 64-bit COM view)");
+  }
+  return entries;
 }
 
 std::string readCwErrorMessage(cwASIODriver* drv) {
@@ -3102,3 +3198,4 @@ IAsioHost* createPlatformAsioHost(SabAudioPipeline& pipeline) {
 } // namespace teac144::asio
 
 #endif
+

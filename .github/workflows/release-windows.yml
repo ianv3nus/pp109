@@ -1,10 +1,12 @@
-name: Release Windows x64
+name: Release Windows x64 (native ASIO smoke-tested)
+# Native ASIO registry enumeration and UTF-8 buffer regression build
 
 on:
   workflow_dispatch:
   push:
     branches:
       - fix/teac144-256-buffer-and-idle-monitor-latency
+      - fix/desktop-native-only-audio
   pull_request:
     branches:
       - main
@@ -47,11 +49,24 @@ jobs:
       - name: Build and stage native audio backend (MIT cwASIO)
         run: npm run build:asio:windows
 
+      - name: Load native ASIO addon and enumerate Windows drivers
+        run: npm run check:asio:native
+
       - name: Build Windows NSIS installer (x64)
         run: npx electron-builder --win nsis --x64 --config electron-builder.yml --publish never
 
       - name: Build Windows Portable executable (x64)
         run: npx electron-builder --win portable --x64 --config electron-builder.yml --publish never
+
+      - name: Verify packaged ASIO addon and load it from the packaged resource path
+        shell: pwsh
+        run: |
+          $addon = "release/win-unpacked/resources/asio/teac144_asio.node"
+          if (-not (Test-Path -Path $addon -PathType Leaf)) {
+            Write-Error "Packaged ASIO addon is missing: $addon"
+            exit 1
+          }
+          npm run check:asio:native -- $addon
 
       - name: Verify generated executables
         shell: pwsh

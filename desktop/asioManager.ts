@@ -529,12 +529,12 @@ export class DesktopAsioManager {
       asioSdkCompiled: false,
       state: 'uninitialized',
       selectionMode: 'native-asio-bridge',
-      activeBackend: 'web-audioworklet',
+      activeBackend: 'native-asio-bridge',
       deviceId: null,
       deviceName: null,
       driverName: null,
-      sampleRateHz: 48000,
-      bufferFrames: 128,
+      sampleRateHz: 44100,
+      bufferFrames: 256,
       exclusiveMode: false,
       synchronizedAdcDacCallback: false,
       reportedInputLatencyMs: null,
@@ -745,7 +745,7 @@ export class DesktopAsioManager {
       const addon = this.ensureAddonLoaded();
       if (!addon) {
         const error = this.addonLoadError ?? 'Addon nativo ASIO no disponible.';
-        this.logger.log('ERROR', 'start', `Native addon unavailable; Web Audio fallback remains active: ${error}`);
+        this.logger.log('ERROR', 'start', `Native ASIO unavailable; Desktop audio startup is aborted (no browser fallback): ${error}`);
         const status = this.buildUnavailableStatus(error);
         this.callbacks.onStatusChange(status);
         return { ok: false, status, error };
@@ -777,7 +777,7 @@ export class DesktopAsioManager {
         });
       } catch (err) {
         const error = `Excepción al iniciar ASIO: ${err instanceof Error ? err.message : String(err)}`;
-        this.logger.log('ERROR', 'start', `${error} (Web Audio fallback remains active)`);
+        this.logger.log('ERROR', 'start', `Native ASIO start threw an exception; Desktop audio remains stopped: ${error}`);
         const status = this.getStatus();
         status.state = 'error';
         status.lastError = error;
@@ -804,7 +804,7 @@ export class DesktopAsioManager {
         this.postWorker({ type: 'start' });
         this.startMonitorTimer();
       } else {
-        this.logger.log('ERROR', 'start', 'ASIO start failed; Web Audio fallback remains active', {
+        this.logger.log('ERROR', 'start', 'ASIO start failed; Desktop audio remains stopped (no browser fallback)', {
           error: res.error ?? null,
           errorStage: res.status.errorStage ?? null,
           errorCode: res.status.errorCode ?? null,
@@ -994,7 +994,7 @@ export class DesktopAsioManager {
         ok: false,
         captured: empty,
         sampleRateHz: req.sampleRateHz,
-        bufferFrames: 128,
+        bufferFrames: 256,
         backend: 'native-asio-bridge',
         driverName: '',
         deviceName: '',
@@ -1115,8 +1115,8 @@ export class DesktopAsioManager {
         deviceState: 'unavailable',
         deviceName: null,
         driverName: null,
-        sampleRateHz: 48000,
-        bufferFrames: 128,
+        sampleRateHz: 44100,
+        bufferFrames: 256,
         callbackAvgUs: 0,
         callbackP50Us: null,
         callbackP95Us: 0,

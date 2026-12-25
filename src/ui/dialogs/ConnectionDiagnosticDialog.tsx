@@ -234,9 +234,15 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
   const [latencyReportCopied, setLatencyReportCopied] = React.useState(false);
   const [reinitInProgress, setReinitInProgress] = React.useState(false);
   const [nativeDevices, setNativeDevices] = React.useState<NativeAudioDeviceDescriptor[]>([]);
-  const [nativeBackendPref, setNativeBackendPref] = React.useState<NativeBackendSelectionMode>('auto');
+  const [nativeBackendPref, setNativeBackendPref] = React.useState<NativeBackendSelectionMode>(
+    diagnostics.audioEngine.backendArchitecture?.distributionMode === 'desktop-native-host'
+      ? 'native-asio-bridge'
+      : 'auto'
+  );
   const [nativeDeviceId, setNativeDeviceId] = React.useState<string>('');
-  const [nativeBufferFrames, setNativeBufferFrames] = React.useState<NativeBufferFramesOption>(64);
+  const [nativeBufferFrames, setNativeBufferFrames] = React.useState<NativeBufferFramesOption>(
+    diagnostics.audioEngine.backendArchitecture?.distributionMode === 'desktop-native-host' ? 256 : 64
+  );
   const [nativeBusy, setNativeBusy] = React.useState(false);
   const [nativeEnumerating, setNativeEnumerating] = React.useState(false);
   const [nativeActionMsg, setNativeActionMsg] = React.useState<string | null>(null);
@@ -363,7 +369,9 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
         setNativeActionMsg(
           list.length > 0
             ? `Enumerados ${list.length} dispositivo(s) ASIO / nativos.`
-            : 'No se detectaron drivers ASIO disponibles. Web Audio / AudioWorklet sigue activo.'
+            : diagnostics.audioEngine.backendArchitecture?.distributionMode === 'desktop-native-host'
+        ? 'No se detectaron drivers ASIO disponibles. El audio permanece detenido; no hay alternativa WebAudio.'
+        : 'No se detectaron drivers ASIO disponibles. Web Audio / AudioWorklet sigue activo.'
         );
       }
     } catch (err) {
@@ -390,6 +398,93 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
       }
     }
   }, [nativeBackendPref, onEnumerateNativeDevices]);
+
+  const handlePrimaryAudioConnect = React.useCallback(async () => {
+    // Desktop TEAC 144 must start through the native ASIO bridge. The generic
+    // microphone path is intentionally unavailable in the desktop runtime.
+    if (!isDesktopNativeDistribution || !onEnumerateNativeDevices || !onConfigureNativeBackend) {
+      await onConnectAudioDevice();
+      return;
+    }
+    if (nativeActionInFlightRef.current || enumerateInFlightRef.current) return;
+    nativeActionInFlightRef.current = true;
+    setNativeBusy(true);
+    setNativeActionMsg('Detectando e iniciando AudioBox por ASIO nativo…');
+    setNativeErrorDetails(null);
+    try {
+      const current = backendArch?.nativeEngineStatus;
+      if (current?.connected && current.state === 'running') {
+        await onStopNativeBackend?.();
+        setNativeActionMsg('Motor ASIO detenido.');
+        return;
+      }
+      const devices = await onEnumerateNativeDevices('native-asio-bridge');
+      if (!mountedRef.current) return;
+      setHasEnumeratedNative(true);
+      setNativeDevices(devices);
+      const selected =
+        devices.find((d) => d.available && /presonus|audiobox/i.test(
+          `${d.name ?? ''} ${d.driverName ?? ''} ${d.manufacturerHint ?? ''}`
+        )) ??
+        devices.find((d) => d.available);
+      if (!selected) {
+        const bridge = readGlobalNativeAudioBridge();
+        const status = bridge?.getStatus?.();
+        const message = status?.lastError ??
+          (devices.length
+            ? 'Se detectaron drivers ASIO, pero ninguno está disponible para iniciar.'
+            : 'El motor ASIO no devolvió dispositivos. No se inició ningún backend alternativo.');
+        setNativeErrorDetails({
+          message,
+          stage: status?.errorStage ?? 'enumerate',
+          code: status?.errorCode ?? undefined,
+          dialogs: status?.detectedDialogs ?? [],
+        });
+        setNativeActionMsg(message);
+        return;
+      }
+      setNativeDeviceId(selected.id);
+      const result = await onConfigureNativeBackend({
+        deviceId: selected.id,
+        backendPreference: 'native-asio-bridge',
+        sampleRateHz: 44100,
+        preferredBufferFrames: 256,
+        channelCount: Math.max(1, selected.maxInputChannels || 2),
+      });
+      if (!mountedRef.current) return;
+      if (result.ok && result.status.state === 'running') {
+        setNativeErrorDetails(null);
+        setNativeActionMsg(
+          `ASIO activo: ${result.status.deviceName ?? selected.name} · ${result.status.bufferFrames} muestras @ ${result.status.sampleRateHz} Hz.`
+        );
+      } else {
+        const message = result.error ?? result.status.lastError ??
+          'El controlador fue detectado, pero el stream ASIO no pudo iniciarse.';
+        setNativeErrorDetails({
+          message,
+          stage: result.errorStage ?? result.status.errorStage ?? 'start',
+          code: result.errorCode ?? result.status.errorCode ?? undefined,
+          dialogs: result.detectedDialogs ?? result.status.detectedDialogs ?? [],
+        });
+        setNativeActionMsg(message);
+      }
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const message = err instanceof Error ? err.message : String(err);
+      setNativeErrorDetails({ message, stage: 'native-connect', code: 'EXCEPTION' });
+      setNativeActionMsg(message);
+    } finally {
+      nativeActionInFlightRef.current = false;
+      if (mountedRef.current) setNativeBusy(false);
+    }
+  }, [
+    isDesktopNativeDistribution,
+    onConnectAudioDevice,
+    onEnumerateNativeDevices,
+    onConfigureNativeBackend,
+    onStopNativeBackend,
+    backendArch?.nativeEngineStatus,
+  ]);
 
   const handleOpenAsioControlPanel = React.useCallback(async () => {
     const bridge = readGlobalNativeAudioBridge();
@@ -567,8 +662,8 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => void onConnectAudioDevice()}
-              className="case-drawn-btn-accent px-2.5 py-1 text-xs font-display font-bold cursor-pointer"
+              onClick={() => void handlePrimaryAudioConnect()}
+              className="case-drawn-btn px-2.5 py-1 text-xs font-display font-bold cursor-pointer"
             >
               Conectar / Detectar Placa
             </button>
@@ -908,7 +1003,7 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
               <div className="font-display font-bold">
                 Motor de Audio Activo ·{' '}
                 {isDesktopNativeDistribution
-                  ? 'C.A.S.E. Desktop (ASIO / WASAPI Integrado)'
+                  ? 'C.A.S.E. Desktop (ASIO nativo exclusivo)'
                   : 'C.A.S.E. Web / Preview (Web Audio / AudioWorklet)'}
               </div>
               <div style={{ color: 'var(--case-ink-muted)' }} className="font-mono text-[10px]">
@@ -949,11 +1044,17 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
                     }
                     className="px-2 py-1 rounded-[2px] border border-[var(--case-border-muted)] bg-[var(--case-panel)] text-[11px] font-mono"
                   >
-                    <option value="auto">Auto (ASIO → WASAPI Exclusive → Shared)</option>
-                    <option value="native-asio-bridge">ASIO Directo (Prioridad 1)</option>
-                    <option value="native-wasapi-exclusive">WASAPI Exclusive (Prioridad 2)</option>
-                    <option value="native-wasapi-shared">WASAPI Shared (Prioridad 3)</option>
-                    <option value="web-audioworklet">Web Audio / AudioWorklet (Preview)</option>
+                    {isDesktopNativeDistribution ? (
+                    <option value="native-asio-bridge">ASIO nativo exclusivo</option>
+                  ) : (
+                    <>
+                      <option value="auto">Auto (ASIO → WASAPI Exclusive → Shared)</option>
+                      <option value="native-asio-bridge">ASIO Directo (Prioridad 1)</option>
+                      <option value="native-wasapi-exclusive">WASAPI Exclusive (Prioridad 2)</option>
+                      <option value="native-wasapi-shared">WASAPI Shared (Prioridad 3)</option>
+                      <option value="web-audioworklet">Web Audio / AudioWorklet (Preview)</option>
+                    </>
+                  )}
                   </select>
                 </label>
 
@@ -1018,7 +1119,9 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
                   style={{ color: 'var(--case-ink-muted)', borderColor: 'var(--case-border-muted)' }}
                   className="px-2 py-1.5 rounded-[2px] border bg-[var(--case-panel-2)] font-mono text-[10px]"
                 >
-                  ASIO no se carga ni sondea drivers automáticamente al abrir esta ventana para evitar bloqueos o diálogos modales del driver. Web Audio / AudioWorklet sigue activo; pulsá &ldquo;Enumerar Dispositivos ASIO&rdquo; cuando quieras detectar drivers instalados.
+                  {isDesktopNativeDistribution
+                    ? 'El escritorio utiliza exclusivamente ASIO nativo. No existe ruta alternativa de audio; pulsá “Enumerar Dispositivos ASIO” para detectar drivers instalados.'
+                    : 'ASIO no se carga ni sondea drivers automáticamente al abrir esta ventana para evitar bloqueos o diálogos modales del driver. Web Audio / AudioWorklet sigue activo en la versión de navegador.'}
                 </div>
               )}
 
@@ -1057,7 +1160,7 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
                             prevStatus.activeBackend === 'native-wasapi-exclusive' ||
                             prevStatus.activeBackend === 'native-wasapi-shared')
                             ? prevStatus.activeBackend
-                            : 'web-audioworklet';
+                            : isDesktopNativeDistribution ? 'native-asio-bridge' : 'web-audioworklet';
                         const prevSnapshot = {
                           backendPreference: prevBackendMode,
                           deviceId: prevStatus?.state === 'running' ? (prevStatus.deviceId ?? '') : '',
@@ -1142,7 +1245,7 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
                           await onStopNativeBackend();
                           if (!mountedRef.current) return;
                           setNativeErrorDetails(null);
-                          setNativeActionMsg('Stream nativo detenido; Web Audio fallback restaurado.');
+                          setNativeActionMsg(isDesktopNativeDistribution ? 'Stream ASIO detenido; no hay backend alternativo.' : 'Stream nativo detenido; Web Audio fallback restaurado.');
                         } finally {
                           nativeActionInFlightRef.current = false;
                           if (mountedRef.current) {
@@ -1315,9 +1418,11 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
                       ))}
                     </div>
                   )}
-                  <div style={{ color: 'var(--case-ink-muted)' }}>
-                    <strong>Web Audio / AudioWorklet sigue activo como alternativa (fallback explícito).</strong>
-                  </div>
+                  {!isDesktopNativeDistribution && (
+                    <div style={{ color: 'var(--case-ink-muted)' }}>
+                      <strong>Web Audio / AudioWorklet sigue activo en la versión de navegador.</strong>
+                    </div>
+                  )}
                   {previousNativeConfig && (onConfigureNativeBackend || onStopNativeBackend) && (
                     <div className="flex flex-wrap items-center gap-2 pt-0.5">
                       <button
@@ -1329,6 +1434,7 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
                           setNativeActionMsg(null);
                           try {
                             if (
+                              !isDesktopNativeDistribution &&
                               previousNativeConfig.backendPreference === 'web-audioworklet' &&
                               onStopNativeBackend
                             ) {

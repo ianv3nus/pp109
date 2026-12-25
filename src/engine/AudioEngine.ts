@@ -4528,7 +4528,7 @@ export class AudioEngine {
       deviceName: null,
       driverName: null,
       sampleRateHz: this.session.sampleRate,
-      bufferFrames: 128,
+      bufferFrames: 256,
       exclusiveMode: false,
       synchronizedAdcDacCallback: false,
       reportedInputLatencyMs: null,
@@ -4593,17 +4593,30 @@ export class AudioEngine {
   }): Promise<NativeAudioStartResult> {
     const bridge = this.bindNativeBridgeListenersIfAvailable();
     if (!bridge || typeof bridge.configureAndStart !== 'function') {
-      const msg =
-        'Motor nativo disponible solo en C.A.S.E. Desktop (la versión Web opera exclusivamente sobre Web Audio / AudioWorklet).';
-      return {
-        ok: false,
-        status: this.createFallbackNativeStatus('web-audioworklet', msg),
-        error: msg,
-      };
+      const desktopRuntime = this.isDesktopNativeRuntime();
+      const msg = desktopRuntime
+        ? 'Puente ASIO nativo no disponible. TEAC 144 Desktop no inicia ningún motor de audio alternativo.'
+        : 'Motor nativo disponible solo en C.A.S.E. Desktop (la versión Web opera exclusivamente sobre Web Audio / AudioWorklet).';
+      const fallbackStatus = this.createFallbackNativeStatus('web-audioworklet', msg);
+      const status = desktopRuntime
+        ? { ...fallbackStatus, selectionMode: 'native-asio-bridge' as const, activeBackend: 'native-asio-bridge' as const }
+        : fallbackStatus;
+      return { ok: false, status, error: msg };
     }
 
-    const selection = config.backendPreference ?? 'auto';
-    if (selection === 'web-audioworklet') {
+    // Desktop is ASIO-only. Never allow the renderer to select WebAudio,
+    // WASAPI, or an automatic backend that could silently choose a fallback.
+    const desktopRuntime = this.isDesktopNativeRuntime();
+    const selection = desktopRuntime
+      ? 'native-asio-bridge'
+      : (config.backendPreference ?? 'auto');
+    if (desktopRuntime && config.backendPreference &&
+        config.backendPreference !== 'native-asio-bridge') {
+      const msg = 'TEAC 144 Desktop admite exclusivamente el backend ASIO nativo.';
+      const status = bridge.getStatus?.() ?? this.createFallbackNativeStatus('web-audioworklet', msg);
+      return { ok: false, status: { ...status, state: 'error', lastError: msg }, error: msg };
+    }
+    if (!desktopRuntime && selection === 'web-audioworklet') {
       await this.stopNativeAudioBackend();
       return {
         ok: true,
@@ -4635,8 +4648,14 @@ export class AudioEngine {
       result.status.activeBackend !== 'web-audioworklet' &&
       result.status.activeBackend !== 'web-scriptprocessor-fallback'
     ) {
+      // Keep the TEAC mixer/DSP physical-input map aligned with the channel count
+      // actually opened by the selected native ASIO driver.
+      this.setAvailablePhysicalInputs(
+        config.channelCount ?? Math.max(2, this.availablePhysicalInputs)
+      );
       this.nativeAudioEngaged = true;
       this.audioEngineError = null;
+      this.audioInputError = null;
       this.lastAudioErrorCategory = 'none';
       // Isolate Web Audio destination output and suspend browser AudioContext
       // while Desktop native exclusive/ASIO audio owns the DAC to prevent double monitoring or duplicate DSP execution.
@@ -5206,7 +5225,14 @@ export class AudioEngine {
     this.recomputeAndPushLatencyCompensation();
   }
 
+  private isDesktopNativeRuntime(): boolean {
+    if (typeof window === 'undefined') return false;
+    return Boolean((window as unknown as { teac144Desktop?: { isDesktop?: boolean } }).teac144Desktop?.isDesktop);
+  }
+
   private getMediaDevicesApi(): MediaDevicesLike | undefined {
+    // The packaged desktop app must never open Chromium capture streams.
+    if (this.isDesktopNativeRuntime()) return undefined;
     if (this.options.mediaDevices) return this.options.mediaDevices;
     if (typeof navigator !== 'undefined' && navigator.mediaDevices) {
       return navigator.mediaDevices as unknown as MediaDevicesLike;
@@ -7402,6 +7428,9 @@ export class AudioEngine {
     if (this.disposed) {
       throw new Error('AudioEngine disposed during audio initialization.');
     }
+    if (this.isDesktopNativeRuntime()) {
+      throw new Error('WebAudio está deshabilitado en TEAC 144 Desktop. Iniciá y utilizá el motor ASIO nativo.');
+    }
     while (
       this.audioContextTransitionPromise ||
       this.contextLatencyRebuildPromise ||
@@ -8199,6 +8228,7 @@ export class AudioEngine {
   }
 
   private canCreateAudioContextInEnv(): boolean {
+    if (this.isDesktopNativeRuntime()) return false;
     if (this.options.createAudioContext) return true;
     if (typeof window === 'undefined') return false;
     const w = window as unknown as { AudioContext?: unknown; webkitAudioContext?: unknown };
@@ -8723,6 +8753,23 @@ export class AudioEngine {
         channels: Math.max(2, this.availablePhysicalInputs),
       };
     }
+    // Desktop has no Chromium capture path. If ASIO is not running, report its
+    // actual native state instead of falling through to the browser getUserMedia guard.
+    if (this.isDesktopNativeRuntime()) {
+      const nativeStatus = this.getNativeAudioStatus();
+      const msg =
+        nativeStatus?.lastError ??
+        'El motor ASIO nativo todavía no está iniciado. Esperá la inicialización del driver ASIO y volvé a intentar.';
+      this.audioInputError = msg;
+      this.lastAudioErrorCategory = 'audio-engine-error';
+      this.onUpdate?.();
+      return {
+        ok: false,
+        deviceId: rawTargetId || 'default',
+        channels: this.availablePhysicalInputs,
+        error: msg,
+      };
+    }
     let targetId = rawTargetId;
     if (targetId !== 'default' && targetId !== 'test-synth') {
       const canonicalMatch = resolveDeviceInfoFromIdOrAlias(
@@ -8759,7 +8806,7 @@ export class AudioEngine {
     const md = this.getMediaDevicesApi();
     if (!md?.getUserMedia) {
       const msg =
-        'Este navegador o entorno no expone captura de dispositivos de audio (navigator.mediaDevices.getUserMedia no disponible).';
+        'La captura de audio del navegador no está disponible en este entorno.';
       this.audioInputError = msg;
       this.lastAudioErrorCategory = 'audio-engine-error';
       this.onUpdate?.();
@@ -9338,6 +9385,81 @@ export class AudioEngine {
   }
 
   public async connectMicrophone(): Promise<{ ok: boolean; channels: number; error?: string }> {
+    // Desktop connection is an explicit ASIO operation. Do not enter the legacy
+    // browser device catalog/getUserMedia path in the packaged application.
+    if (this.isDesktopNativeRuntime()) {
+      const current = this.getNativeAudioStatus();
+      if (this.nativeAudioEngaged && current?.connected && current.state === 'running') {
+        this.externalSourceMode = 'microphone';
+        this.audioInputError = null;
+        this.audioEngineError = null;
+        this.lastAudioErrorCategory = 'none';
+        this.onUpdate?.();
+        return { ok: true, channels: Math.max(2, this.availablePhysicalInputs) };
+      }
+
+      this.audioInputError = null;
+      const devices = await this.getNativeAudioDevices('native-asio-bridge');
+      // A registered ASIO driver can fail the non-destructive capability probe
+      // while still being startable (some vendor drivers reject a second init,
+      // or report capabilities only after the real stream is opened). Never
+      // hide the PreSonus device solely because that probe marked it unavailable.
+      const isPreSonus = (device: NativeAudioDeviceDescriptor): boolean =>
+        /presonus|audiobox/i.test(
+          `${device.name} ${device.driverName} ${device.manufacturerHint}`
+        );
+      const registeredPreSonus = devices.filter(isPreSonus);
+      const usableInputs = devices.filter(
+        (device) => device.available && device.maxInputChannels > 0
+      );
+      const candidates = (registeredPreSonus.length > 0 ? registeredPreSonus : usableInputs)
+        .sort((left, right) => {
+          const leftPreferred = isPreSonus(left) ? 1 : 0;
+          const rightPreferred = isPreSonus(right) ? 1 : 0;
+          return rightPreferred - leftPreferred ||
+            Number(right.available) - Number(left.available) ||
+            Number(right.isDefault) - Number(left.isDefault);
+        });
+      const selected = candidates[0];
+      if (!selected) {
+        const status = this.getNativeAudioStatus();
+        const error = status?.lastError ??
+          'No se encontró un driver ASIO disponible con entradas. Verificá que el driver de PreSonus AudioBox GO esté instalado.';
+        this.audioInputError = error;
+        this.audioEngineError = error;
+        this.lastAudioErrorCategory = 'audio-engine-error';
+        this.onUpdate?.();
+        return { ok: false, channels: this.availablePhysicalInputs, error };
+      }
+
+      const result = await this.configureNativeAudioBackend({
+        deviceId: selected.id,
+        backendPreference: 'native-asio-bridge',
+        sampleRateHz: 44100,
+        preferredBufferFrames: 256,
+        channelCount: Math.max(2, Math.min(MAX_PHYSICAL_AUDIO_CHANNELS, selected.maxInputChannels)),
+      });
+      if (!result.ok || result.status.state !== 'running') {
+        const error = result.error ?? result.status.lastError ?? 'No se pudo iniciar el driver ASIO.';
+        this.audioInputError = error;
+        this.audioEngineError = error;
+        this.lastAudioErrorCategory = 'audio-engine-error';
+        this.onUpdate?.();
+        return { ok: false, channels: this.availablePhysicalInputs, error };
+      }
+
+      this.externalSourceMode = 'microphone';
+      this.applyAvailablePhysicalInputsCount(
+        Math.max(1, Math.min(MAX_PHYSICAL_AUDIO_CHANNELS, selected.maxInputChannels))
+      );
+      this.audioInputError = null;
+      this.audioEngineError = null;
+      this.lastAudioErrorCategory = 'none';
+      this.rebuildInputRoutingMatrix();
+      this.onUpdate?.();
+      return { ok: true, channels: this.availablePhysicalInputs };
+    }
+
     this.audioInputError = null;
     await this.ensureAudioInputDevices();
 
@@ -13161,7 +13283,7 @@ export class AudioEngine {
       deviceName: null,
       driverName: null,
       sampleRateHz: this.session.sampleRate || PROJECT_SAMPLE_RATE,
-      bufferFrames: 128,
+      bufferFrames: 256,
       callbackAvgUs: 0,
       callbackP50Us: null,
       callbackP95Us: 0,

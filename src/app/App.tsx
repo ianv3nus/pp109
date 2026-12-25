@@ -499,6 +499,8 @@ export const App: React.FC = () => {
   }, [autosaveCoordinator, clearContinuousRefreshTimer, engine]);
   refreshSnapshotRef.current = refreshSnapshot;
 
+  // Desktop ASIO starts only from the visible Connect/Detect control.
+
   const flushContinuousRefresh = useCallback(() => {
     clearContinuousRefreshTimer();
     if (!pendingContinuousRefreshRef.current) return;
@@ -2529,7 +2531,13 @@ export const App: React.FC = () => {
 
   const handleConnectMicrophone = useCallback(async () => {
     setRecordingError(null);
-    await engine.connectMicrophone();
+    const desktop = (window as unknown as { teac144Desktop?: { isDesktop?: boolean } }).teac144Desktop;
+    const nativeStatus = engine.getNativeAudioStatus();
+    if (desktop?.isDesktop && nativeStatus?.connected && nativeStatus.state === 'running') {
+      await engine.stopNativeAudioBackend();
+    } else {
+      await engine.connectMicrophone();
+    }
     refreshSnapshot();
   }, [engine, refreshSnapshot]);
 
