@@ -1,87 +1,51 @@
-name: Release Windows x64
+name: TEAC 144 escritorio - instalador y portable
 
 on:
   workflow_dispatch:
+  push:
+    branches: [teac-144-escritorio]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-windows:
-    name: Build TEAC 144 Autónomo (Windows x64)
     runs-on: windows-latest
-
+    timeout-minutes: 40
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: "22"
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies (frozen lockfile)
-        run: bun install --frozen-lockfile
-
-      - name: Type-check web app
-        run: npm run lint
-
-      - name: Type-check desktop layer
-        run: npm run lint:desktop
-
-      - name: Build web and desktop bundles
-        run: npm run build:app
-
-      - name: Verify desktop build and configuration
-        run: npm run check:desktop
-
-      - name: Build Windows NSIS installer (x64)
-        run: npm run dist:win:nsis
-
-      - name: Build Windows Portable executable (x64)
-        run: npm run dist:win:portable
-
-      - name: Verify generated executables
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: npm run lint
+      - run: npm run lint:desktop
+      - name: Pruebas de ASIO, entradas y color del mixdown
+        run: npx vitest run src/tests/engine/Teac144NativeAsio src/tests/engine/NativeInputMapAndMixdownColor.test.ts
+      - run: npm run build:app
+      - run: npm run check:desktop
+      - name: Compilar el modulo ASIO (cwASIO, MIT)
+        run: npm run build:asio:windows
+      - run: npm run check:asio:native
+      - run: npx electron-builder --win nsis portable --x64 --config electron-builder.yml --publish never
+      - name: Verificar ejecutables, modulo ASIO y arranque de la aplicacion
         shell: pwsh
         run: |
-          $required = @(
-            "release/TEAC144_SETUP.exe",
-            "release/TEAC144_PORTABLE.exe"
-          )
-          foreach ($file in $required) {
-            if (-not (Test-Path -Path $file -PathType Leaf)) {
-              Write-Error "Missing expected executable: $file"
-              exit 1
-            }
-            $size = (Get-Item -Path $file).Length
-            if ($size -le 0) {
-              Write-Error "Executable is empty: $file"
-              exit 1
-            }
-            Write-Host "OK: $file ($size bytes)"
+          foreach ($f in "release/TEAC144_SETUP.exe", "release/TEAC144_PORTABLE.exe", "release/win-unpacked/resources/asio/teac144_asio.node") {
+            if (-not (Test-Path $f)) { throw "Falta $f" }
           }
-
-      - name: Generate SHA256SUMS.txt
-        shell: pwsh
-        run: |
-          $files = @(
-            "release/TEAC144_SETUP.exe",
-            "release/TEAC144_PORTABLE.exe"
-          )
-          $lines = foreach ($file in $files) {
-            $hash = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLowerInvariant()
-            $name = Split-Path -Path $file -Leaf
-            "$hash  $name"
-          }
-          $outPath = Join-Path (Resolve-Path "release") "SHA256SUMS.txt"
-          [System.IO.File]::WriteAllLines($outPath, $lines, [System.Text.UTF8Encoding]::new($false))
-          Get-Content -Path $outPath
-
-      - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+          npm run check:asio:native -- release/win-unpacked/resources/asio/teac144_asio.node
+          if ($LASTEXITCODE -ne 0) { throw "El modulo ASIO empaquetado no carga" }
+          $exe = Get-ChildItem release/win-unpacked/*.exe | Select-Object -First 1
+          $app = Start-Process $exe.FullName -PassThru
+          Start-Sleep -Seconds 25
+          if ($app.HasExited) { throw "La aplicacion se cerro al arrancar (codigo $($app.ExitCode))" }
+          Get-ChildItem $env:APPDATA -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "== $($_.Name)"; Get-Content $_.FullName | Select-String "ERROR|render-process-gone|did-fail-load" | Select-Object -First 20 }
+          taskkill /F /T /PID $app.Id
+          Get-FileHash release/TEAC144_SETUP.exe, release/TEAC144_PORTABLE.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content release/SHA256SUMS.txt
+          exit 0
+      - uses: actions/upload-artifact@v4
         with:
           name: teac144-autonomo-windows-x64
           if-no-files-found: error
@@ -89,3 +53,10 @@ jobs:
             release/TEAC144_SETUP.exe
             release/TEAC144_PORTABLE.exe
             release/SHA256SUMS.txt
+      - name: Publicar descarga (version preliminar)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "teac144-escritorio-build-${{ github.run_number }}"
+          gh release create $tag release/TEAC144_SETUP.exe release/TEAC144_PORTABLE.exe release/SHA256SUMS.txt --target $env:GITHUB_SHA --prerelease --title "TEAC 144 Autonomo P Escritorio (prueba ${{ github.run_number }})" --notes "Version de prueba, sin firma digital y sin probar todavia con una placa de audio real."

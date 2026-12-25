@@ -8,6 +8,8 @@ del aparato: hay simplificaciones y agregados (efectos DSP e inserciones por can
 
 Commit `105777a` de `ianv3nus/pp109` (23/12/2026), más estos cambios:
 
+- **ASIO:** detección de drivers y compilación del módulo tomadas de `fix/desktop-native-only-audio`.
+
 - **Entradas con ASIO:** se abren hasta 6 entradas y cada canal escucha la entrada elegida.
 - **Cabezal y cinta:** desactivados en tiempo real; se aplican en el mixdown, sobre una copia de la cinta.
 - Se quitó `asio-diagnostic.log`, que tenía datos personales.
@@ -24,17 +26,11 @@ bun run dev:electron               # escritorio
 bunx vitest run                    # pruebas
 ```
 
-Para el instalador de Windows con ASIO (necesita Visual Studio 2022 Build Tools y Python):
+El instalador y el portable de Windows, con ASIO incluido, se generan solos en GitHub Actions
+al subir cambios a `teac-144-escritorio`, y quedan en la sección Releases.
+Para compilar a mano (Visual Studio 2022 Build Tools y Python): `npm run dist:win`.
 
-```sh
-bun run build:app
-set ASIO_BACKEND=cwasio
-set ASIO_TARGET_ELECTRON=1
-bun run build:asio
-```
-
-El módulo compilado (`native/asio/build/Release/teac144_asio.node`) debe quedar en
-`resources/asio/` antes de empaquetar con `electron-builder`. Ver `native/asio/README_ASIO.md`.
+En escritorio, el botón de conectar audio arranca ASIO (256 muestras) y, si no puede, usa WebAudio.
 
 ## Pendiente
 

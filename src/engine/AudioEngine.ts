@@ -4627,7 +4627,7 @@ export class AudioEngine {
       deviceId: config.deviceId,
       backendPreference: selection,
       sampleRateHz: targetRate,
-      preferredBufferFrames: config.preferredBufferFrames ?? 64,
+      preferredBufferFrames: config.preferredBufferFrames ?? 256,
       // Se abren todas las entradas que admite el puente (el driver recorta a las que tenga).
       channelCount: config.channelCount ?? NATIVE_ASIO_CAPTURE_CHANNELS,
     });
@@ -6678,6 +6678,12 @@ export class AudioEngine {
 
   public rebuildInputRoutingMatrix(options?: { skipLatencyRecompute?: boolean }): void {
     this.sendNativeInputMap();
+    // Native ASIO owns capture and routing while engaged. Do not create or reconnect
+    // Web Audio input nodes from channel/arming updates in parallel with the ASIO path.
+    if (this.nativeAudioEngaged) {
+      this.lastInputRoutingAudit = this.resolveAuditEntriesForAllChannels();
+      return;
+    }
     if (!this.ctx) {
       this.lastInputRoutingAudit = this.resolveAuditEntriesForAllChannels();
       return;
@@ -8730,6 +8736,18 @@ export class AudioEngine {
     forceReconnect = false,
     minRequestedChannels = 2
   ): Promise<{ ok: boolean; deviceId: string; channels: number; error?: string }> {
+    // Defensive boundary: no caller may open a browser MediaStream while native
+    // ASIO/WASAPI owns the physical device. Native capture already supplies all inputs.
+    if (this.nativeAudioEngaged) {
+      this.externalSourceMode = rawTargetId === 'test-synth' ? 'test-synth' : 'microphone';
+      this.audioInputError = null;
+      this.lastAudioErrorCategory = 'none';
+      return {
+        ok: true,
+        deviceId: rawTargetId || 'default',
+        channels: Math.max(2, this.availablePhysicalInputs),
+      };
+    }
     let targetId = rawTargetId;
     if (targetId !== 'default' && targetId !== 'test-synth') {
       const canonicalMatch = resolveDeviceInfoFromIdOrAlias(
@@ -9344,7 +9362,59 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * Escritorio: intenta arrancar ASIO (menor latencia). Devuelve null si no hay puente,
+   * no hay driver o no arranca, y entonces se usa la captura Web Audio de siempre.
+   */
+  private async tryConnectNativeAsio(): Promise<{ ok: boolean; channels: number } | null> {
+    const bridge = this.bindNativeBridgeListenersIfAvailable();
+    if (!bridge || typeof bridge.configureAndStart !== 'function') return null;
+    if (!this.nativeAudioEngaged) {
+      try {
+        const devices = await this.getNativeAudioDevices('native-asio-bridge');
+        // La sonda de capacidades de algunos drivers falla aunque luego arranquen: PreSonus se intenta igual.
+        const isPreSonus = (d: NativeAudioDeviceDescriptor) =>
+          /presonus|audiobox/i.test(`${d.name} ${d.driverName} ${d.manufacturerHint}`);
+        const rank = (d: NativeAudioDeviceDescriptor) =>
+          (/audiobox/i.test(d.name) ? 8 : 0) +
+          (isPreSonus(d) ? 4 : 0) +
+          (d.available ? 2 : 0) +
+          (d.isDefault ? 1 : 0);
+        const candidates = devices
+          .filter((d) => isPreSonus(d) || (d.available && d.maxInputChannels > 0))
+          .sort((a, b) => rank(b) - rank(a));
+        for (const device of candidates) {
+          const result = await this.configureNativeAudioBackend({
+            deviceId: device.id,
+            backendPreference: 'native-asio-bridge',
+            sampleRateHz: this.session.sampleRate === 48000 ? 48000 : 44100,
+            preferredBufferFrames: 256,
+          });
+          if (this.nativeAudioEngaged) {
+            this.applyAvailablePhysicalInputsCount(
+              Math.max(2, Math.min(NATIVE_ASIO_CAPTURE_CHANNELS, device.maxInputChannels))
+            );
+            break;
+          }
+          if (result.error) this.audioEngineError = result.error;
+        }
+      } catch {
+        return null;
+      }
+    }
+    if (!this.nativeAudioEngaged) return null;
+    this.externalSourceMode = 'microphone';
+    this.audioInputError = null;
+    this.audioEngineError = null;
+    this.lastAudioErrorCategory = 'none';
+    this.rebuildInputRoutingMatrix();
+    this.onUpdate?.();
+    return { ok: true, channels: this.availablePhysicalInputs };
+  }
+
   public async connectMicrophone(): Promise<{ ok: boolean; channels: number; error?: string }> {
+    const native = await this.tryConnectNativeAsio();
+    if (native) return native;
     this.audioInputError = null;
     await this.ensureAudioInputDevices();
 
@@ -9503,7 +9573,7 @@ export class AudioEngine {
         this.setAvailablePhysicalInputs(clampedInput);
       }
       const md = this.getMediaDevicesApi();
-      if (md?.getUserMedia && (!existingEntry || existingEntry.channelCount < clampedInput)) {
+      if (!this.nativeAudioEngaged && md?.getUserMedia && (!existingEntry || existingEntry.channelCount < clampedInput)) {
         const res = await this.connectAudioInputDevice(
           targetDeviceForStream,
           Boolean(existingEntry),
@@ -9532,7 +9602,7 @@ export class AudioEngine {
       } else {
         this.externalSourceMode = 'microphone';
       }
-    } else if (this.canCreateAudioContextInEnv()) {
+    } else if (!this.nativeAudioEngaged && this.canCreateAudioContextInEnv()) {
       this.audioInputError = null;
       await this.ensureAudioContext();
     }
@@ -15985,7 +16055,7 @@ export class AudioEngine {
     const wantsLiveAudio =
       isExternalChannelInput(next.inputSelect) ||
       Boolean(next.monitorEnabled);
-    if (wantsLiveAudio && this.canCreateAudioContextInEnv()) {
+    if (!this.nativeAudioEngaged && wantsLiveAudio && this.canCreateAudioContextInEnv()) {
       void this.ensureAudioContext().catch(() => {});
       const needsExtInput =
         isExternalChannelInput(next.inputSelect) ||
