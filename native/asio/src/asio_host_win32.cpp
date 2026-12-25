@@ -44,7 +44,7 @@ namespace {
 
 constexpr std::uint32_t kProbeSampleRates[] = {44100, 48000, 88200, 96000, 176400, 192000};
 
-std::string narrowFromWide(const wchar_t* ws) {
+std::string cwNarrowFromWide(const wchar_t* ws) {
   if (!ws || ws[0] == L'\0') return {};
   const int needed = WideCharToMultiByte(CP_UTF8, 0, ws, -1, nullptr, 0, nullptr, nullptr);
   if (needed <= 1) return {};
