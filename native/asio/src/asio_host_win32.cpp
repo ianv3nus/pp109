@@ -1259,19 +1259,110 @@ bool onCwEnumDriver(void* context, char const* name, char const* id, char const*
 }
 
 std::vector<CwRegistryAsioEntry> scanCwAsioRegistry(AsioDiagLogger* logger, int* outEnumRc = nullptr) {
-  CwEnumCallbackContext ctx;
-  ctx.logger = logger;
-  const int enumRc = cwASIOenumerate(&onCwEnumDriver, &ctx);
-  if (outEnumRc) *outEnumRc = enumRc;
-  if (logger) {
-    logger->log(
-        enumRc == 0 ? "INFO" : "WARN",
-        "enumerate",
-        "cwASIOenumerate rc=" + std::to_string(enumRc) +
-            " validEntries=" + std::to_string(ctx.entries.size()) +
-            " rawEntries=" + std::to_string(ctx.rawIndex));
+  // Do not rely on cwASIO's HKLM-only enumeration: some vendor installers register
+  // the ASIO class per-user. Read the 64-bit COM registration view explicitly,
+  // matching the bitness of this x64 Electron process.
+  std::vector<CwRegistryAsioEntry> entries;
+  std::unordered_set<std::string> seenClsids;
+  LONG firstError = ERROR_FILE_NOT_FOUND;
+
+  const auto readString = [](HKEY key, const wchar_t* valueName) -> std::wstring {
+    DWORD type = 0;
+    DWORD bytes = 0;
+    LONG rc = RegQueryValueExW(key, valueName, nullptr, &type, nullptr, &bytes);
+    if (rc != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ) || bytes < sizeof(wchar_t)) {
+      return {};
+    }
+    std::vector<wchar_t> buffer((bytes / sizeof(wchar_t)) + 1, L'\\0');
+    rc = RegQueryValueExW(key, valueName, nullptr, &type,
+                          reinterpret_cast<LPBYTE>(buffer.data()), &bytes);
+    if (rc != ERROR_SUCCESS) return {};
+    buffer.back() = L'\\0';
+    return std::wstring(buffer.data());
+  };
+
+  const auto scanHive = [&](HKEY hive, const wchar_t* hiveName) {
+    HKEY root = nullptr;
+    const REGSAM access = KEY_READ | KEY_WOW64_64KEY;
+    const LONG openRc = RegOpenKeyExW(hive, L"SOFTWARE\\ASIO", 0, access, &root);
+    if (openRc != ERROR_SUCCESS) {
+      if (logger) logger->log("INFO", "enumerate",
+          std::string("ASIO registry hive unavailable: ") + (hiveName ? narrowFromWide(hiveName) : "unknown") +
+          " rc=" + std::to_string(openRc));
+      if (firstError == ERROR_FILE_NOT_FOUND) firstError = openRc;
+      return;
+    }
+
+    DWORD index = 0;
+    for (;;) {
+      wchar_t subKeyName[512] = {};
+      DWORD nameLength = static_cast<DWORD>(std::size(subKeyName));
+      const LONG enumRc = RegEnumKeyExW(root, index++, subKeyName, &nameLength, nullptr, nullptr, nullptr, nullptr);
+      if (enumRc == ERROR_NO_MORE_ITEMS) break;
+      if (enumRc != ERROR_SUCCESS) {
+        if (logger) logger->log("WARN", "enumerate",
+            "RegEnumKeyExW failed hive=" + narrowFromWide(hiveName) +
+            " rc=" + std::to_string(enumRc));
+        continue;
+      }
+
+      HKEY driverKey = nullptr;
+      if (RegOpenKeyExW(root, subKeyName, 0, access, &driverKey) != ERROR_SUCCESS) continue;
+      const std::wstring clsidWide = readString(driverKey, L"CLSID");
+      const std::wstring descriptionWide = readString(driverKey, L"Description");
+      RegCloseKey(driverKey);
+      if (clsidWide.empty()) {
+        if (logger) logger->log("WARN", "enumerate",
+            "Skipping ASIO registration without CLSID: " + narrowFromWide(subKeyName));
+        continue;
+      }
+
+      const std::string clsid = narrowFromWide(clsidWide.c_str());
+      cwASIOGUID parsed{};
+      if (!cwASIOtoGUID(clsid.c_str(), &parsed) || !seenClsids.insert(clsid).second) continue;
+
+      CwRegistryAsioEntry entry;
+      entry.keyName = narrowFromWide(subKeyName);
+      entry.description = descriptionWide.empty() ? entry.keyName : narrowFromWide(descriptionWide.c_str());
+      entry.clsidString = clsid;
+      if (logger) {
+        logger->log("INFO", "enumerate",
+            "Registered ASIO driver hive=" + narrowFromWide(hiveName) +
+            " keyName=\"" + entry.keyName + "\" description=\"" + entry.description +
+            "\" clsid=" + entry.clsidString +
+            " manufacturer=" + detectCwManufacturerHint(entry.description + " " + entry.keyName));
+      }
+      entries.push_back(std::move(entry));
+    }
+    RegCloseKey(root);
+  };
+
+  scanHive(HKEY_LOCAL_MACHINE, L"HKLM");
+  scanHive(HKEY_CURRENT_USER, L"HKCU");
+
+  // Retain cwASIO as a compatibility fallback for unusual vendor registrations.
+  if (entries.empty()) {
+    CwEnumCallbackContext ctx;
+    ctx.logger = logger;
+    const int enumRc = cwASIOenumerate(&onCwEnumDriver, &ctx);
+    if (outEnumRc) *outEnumRc = enumRc;
+    entries = std::move(ctx.entries);
+    if (logger) {
+      logger->log(enumRc == 0 ? "INFO" : "WARN", "enumerate",
+          "cwASIO fallback rc=" + std::to_string(enumRc) +
+          " validEntries=" + std::to_string(entries.size()) +
+          " rawEntries=" + std::to_string(ctx.rawIndex));
+    }
+  } else if (outEnumRc) {
+    *outEnumRc = 0;
   }
-  return ctx.entries;
+
+  if (logger) {
+    logger->log(entries.empty() ? "ERROR" : "INFO", "enumerate",
+        "Native registry scan completed: drivers=" + std::to_string(entries.size()) +
+        " (HKLM/HKCU, 64-bit COM view)");
+  }
+  return entries;
 }
 
 std::string readCwErrorMessage(cwASIODriver* drv) {
