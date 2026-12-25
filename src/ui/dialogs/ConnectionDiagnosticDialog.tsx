@@ -399,6 +399,93 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
     }
   }, [nativeBackendPref, onEnumerateNativeDevices]);
 
+  const handlePrimaryAudioConnect = React.useCallback(async () => {
+    // Desktop TEAC 144 must start through the native ASIO bridge. The generic
+    // microphone path is intentionally unavailable in the desktop runtime.
+    if (!isDesktopNativeDistribution || !onEnumerateNativeDevices || !onConfigureNativeBackend) {
+      await onConnectAudioDevice();
+      return;
+    }
+    if (nativeActionInFlightRef.current || enumerateInFlightRef.current) return;
+    nativeActionInFlightRef.current = true;
+    setNativeBusy(true);
+    setNativeActionMsg('Detectando e iniciando AudioBox por ASIO nativo…');
+    setNativeErrorDetails(null);
+    try {
+      const current = backendArch?.nativeEngineStatus;
+      if (current?.connected && current.state === 'running') {
+        await onStopNativeBackend?.();
+        setNativeActionMsg('Motor ASIO detenido.');
+        return;
+      }
+      const devices = await onEnumerateNativeDevices('native-asio-bridge');
+      if (!mountedRef.current) return;
+      setHasEnumeratedNative(true);
+      setNativeDevices(devices);
+      const selected =
+        devices.find((d) => d.available && /presonus|audiobox/i.test(
+          `${d.name ?? ''} ${d.driverName ?? ''} ${d.manufacturerHint ?? ''}`
+        )) ??
+        devices.find((d) => d.available);
+      if (!selected) {
+        const bridge = readGlobalNativeAudioBridge();
+        const status = bridge?.getStatus?.();
+        const message = status?.lastError ??
+          (devices.length
+            ? 'Se detectaron drivers ASIO, pero ninguno está disponible para iniciar.'
+            : 'El motor ASIO no devolvió dispositivos. No se inició ningún backend alternativo.');
+        setNativeErrorDetails({
+          message,
+          stage: status?.errorStage ?? 'enumerate',
+          code: status?.errorCode ?? undefined,
+          dialogs: status?.detectedDialogs ?? [],
+        });
+        setNativeActionMsg(message);
+        return;
+      }
+      setNativeDeviceId(selected.id);
+      const result = await onConfigureNativeBackend({
+        deviceId: selected.id,
+        backendPreference: 'native-asio-bridge',
+        sampleRateHz: 44100,
+        preferredBufferFrames: 256,
+        channelCount: Math.max(2, selected.maxInputChannels),
+      });
+      if (!mountedRef.current) return;
+      if (result.ok && result.status.state === 'running') {
+        setNativeErrorDetails(null);
+        setNativeActionMsg(
+          `ASIO activo: ${result.status.deviceName ?? selected.name} · ${result.status.bufferFrames} muestras @ ${result.status.sampleRateHz} Hz.`
+        );
+      } else {
+        const message = result.error ?? result.status.lastError ??
+          'El controlador fue detectado, pero el stream ASIO no pudo iniciarse.';
+        setNativeErrorDetails({
+          message,
+          stage: result.errorStage ?? result.status.errorStage ?? 'start',
+          code: result.errorCode ?? result.status.errorCode ?? undefined,
+          dialogs: result.detectedDialogs ?? result.status.detectedDialogs ?? [],
+        });
+        setNativeActionMsg(message);
+      }
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const message = err instanceof Error ? err.message : String(err);
+      setNativeErrorDetails({ message, stage: 'native-connect', code: 'EXCEPTION' });
+      setNativeActionMsg(message);
+    } finally {
+      nativeActionInFlightRef.current = false;
+      if (mountedRef.current) setNativeBusy(false);
+    }
+  }, [
+    isDesktopNativeDistribution,
+    onConnectAudioDevice,
+    onEnumerateNativeDevices,
+    onConfigureNativeBackend,
+    onStopNativeBackend,
+    backendArch?.nativeEngineStatus,
+  ]);
+
   const handleOpenAsioControlPanel = React.useCallback(async () => {
     const bridge = readGlobalNativeAudioBridge();
     if (!bridge?.openControlPanel) return;
@@ -575,7 +662,7 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => void onConnectAudioDevice()}
+              onClick={() => void handlePrimaryAudioConnect()}
               className="case-drawn-btn-accent px-2.5 py-1 text-xs font-display font-bold cursor-pointer"
             >
               Conectar / Detectar Placa
