@@ -1274,11 +1274,11 @@ std::vector<CwRegistryAsioEntry> scanCwAsioRegistry(AsioDiagLogger* logger, int*
     if (rc != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ) || bytes < sizeof(wchar_t)) {
       return {};
     }
-    std::vector<wchar_t> buffer((bytes / sizeof(wchar_t)) + 1, L'\\0');
+    std::vector<wchar_t> buffer((bytes / sizeof(wchar_t)) + 1, L'\0');
     rc = RegQueryValueExW(key, valueName, nullptr, &type,
                           reinterpret_cast<LPBYTE>(buffer.data()), &bytes);
     if (rc != ERROR_SUCCESS) return {};
-    buffer.back() = L'\\0';
+    buffer.back() = L'\0';
     return std::wstring(buffer.data());
   };
 
