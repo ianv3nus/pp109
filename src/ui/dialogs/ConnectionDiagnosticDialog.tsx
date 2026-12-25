@@ -449,7 +449,6 @@ export const ConnectionDiagnosticDialog: React.FC<ConnectionDiagnosticDialogProp
         backendPreference: 'native-asio-bridge',
         sampleRateHz: 44100,
         preferredBufferFrames: 256,
-        channelCount: Math.max(2, selected.maxInputChannels),
       });
       if (!mountedRef.current) return;
       if (result.ok && result.status.state === 'running') {
