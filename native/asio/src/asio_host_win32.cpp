@@ -16,6 +16,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #if defined(TEAC144_HAS_ASIO_SDK) && defined(TEAC144_HAS_CWASIO)
@@ -1296,7 +1297,7 @@ std::vector<CwRegistryAsioEntry> scanCwAsioRegistry(AsioDiagLogger* logger, int*
     DWORD index = 0;
     for (;;) {
       wchar_t subKeyName[512] = {};
-      DWORD nameLength = static_cast<DWORD>(std::size(subKeyName));
+      DWORD nameLength = static_cast<DWORD>(sizeof(subKeyName) / sizeof(subKeyName[0]));
       const LONG enumRc = RegEnumKeyExW(root, index++, subKeyName, &nameLength, nullptr, nullptr, nullptr, nullptr);
       if (enumRc == ERROR_NO_MORE_ITEMS) break;
       if (enumRc != ERROR_SUCCESS) {
