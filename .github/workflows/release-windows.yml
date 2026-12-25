@@ -1,5 +1,5 @@
 name: Release Windows x64 (native ASIO smoke-tested)
-# Native ASIO registry enumeration regression build
+# Native ASIO registry enumeration and UTF-8 buffer regression build
 
 on:
   workflow_dispatch:
