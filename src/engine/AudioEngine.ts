@@ -9395,12 +9395,25 @@ export class AudioEngine {
 
       this.audioInputError = null;
       const devices = await this.getNativeAudioDevices('native-asio-bridge');
-      const candidates = devices
-        .filter((device) => device.available && device.maxInputChannels > 0)
+      // A registered ASIO driver can fail the non-destructive capability probe
+      // while still being startable (some vendor drivers reject a second init,
+      // or report capabilities only after the real stream is opened). Never
+      // hide the PreSonus device solely because that probe marked it unavailable.
+      const isPreSonus = (device: NativeAudioDeviceDescriptor): boolean =>
+        /presonus|audiobox/i.test(
+          `${device.name} ${device.driverName} ${device.manufacturerHint}`
+        );
+      const registeredPreSonus = devices.filter(isPreSonus);
+      const usableInputs = devices.filter(
+        (device) => device.available && device.maxInputChannels > 0
+      );
+      const candidates = (registeredPreSonus.length > 0 ? registeredPreSonus : usableInputs)
         .sort((left, right) => {
-          const leftPreferred = /presonus|audiobox/i.test(`${left.name} ${left.driverName}`) ? 1 : 0;
-          const rightPreferred = /presonus|audiobox/i.test(`${right.name} ${right.driverName}`) ? 1 : 0;
-          return rightPreferred - leftPreferred || Number(right.isDefault) - Number(left.isDefault);
+          const leftPreferred = isPreSonus(left) ? 1 : 0;
+          const rightPreferred = isPreSonus(right) ? 1 : 0;
+          return rightPreferred - leftPreferred ||
+            Number(right.available) - Number(left.available) ||
+            Number(right.isDefault) - Number(left.isDefault);
         });
       const selected = candidates[0];
       if (!selected) {
