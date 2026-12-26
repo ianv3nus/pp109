@@ -46,7 +46,7 @@ function goertzelMag(buf: Float32Array, sampleRate: number, freqHz: number, star
 }
 
 describe('Structured Project Folder, Backups, Missing Resource Handling, Sample Rate & Latency', () => {
-  it('saves Audio/Track_01..04.wav (24-bit PCM), Session/Proyecto.case, Backups/, avoids duplicate backups, and saves independent copies', async () => {
+  it('saves only populated Audio tracks and the project manifest, without backup bundles', async () => {
     const engine = new AudioEngine(undefined, { machineId: 'teac-144' });
     await engine.createNewProjectSession({
       name: 'Proyecto_CATE_Test',
@@ -81,14 +81,14 @@ describe('Structured Project Folder, Backups, Missing Resource Handling, Sample 
       createBackup: true,
     });
 
-    expect(firstSave.backupCreated).toBe(true);
+    expect(firstSave.backupCreated).toBe(false);
     expect(firstSave.skippedDuplicateBackup).toBe(false);
     expect(await dir.exists('Session/Proyecto.case')).toBe(true);
     expect(await dir.exists('Audio/Track_01.wav')).toBe(true);
     expect(await dir.exists('Audio/Track_02.wav')).toBe(true);
-    expect(await dir.exists('Audio/Track_03.wav')).toBe(true);
-    expect(await dir.exists('Audio/Track_04.wav')).toBe(true);
-    expect((await dir.listFiles('Backups')).length).toBe(1);
+    expect(await dir.exists('Audio/Track_03.wav')).toBe(false);
+    expect(await dir.exists('Audio/Track_04.wav')).toBe(false);
+    expect((await dir.listFiles('Backups')).length).toBe(0);
 
     // Decode Audio/Track_01.wav and verify 24-bit / 48 kHz + 440 Hz content
     const wav1Buf = await dir.readBinary('Audio/Track_01.wav');
@@ -99,7 +99,7 @@ describe('Structured Project Folder, Backups, Missing Resource Handling, Sample 
     expect(decoded1.channels[0].length).toBe(12000);
     expect(goertzelMag(decoded1.channels[0], 48000, 440)).toBeGreaterThan(0.35);
 
-    // Duplicate backup prevention: saving identical state must NOT create a second backup
+    // Re-saving identical state must not create backups or rewrite unchanged WAVs
     const secondSave = await saveProjectToDirectory(dir, {
       projectId: 'proj-1',
       name: 'Proyecto_CATE_Test',
@@ -116,8 +116,8 @@ describe('Structured Project Folder, Backups, Missing Resource Handling, Sample 
       createBackup: true,
     });
     expect(secondSave.backupCreated).toBe(false);
-    expect(secondSave.skippedDuplicateBackup).toBe(true);
-    expect((await dir.listFiles('Backups')).length).toBe(1);
+    expect(secondSave.skippedDuplicateBackup).toBe(false);
+    expect((await dir.listFiles('Backups')).length).toBe(0);
 
     // Save Copy As into independent directory without modifying original
     const copyDir = createMemoryDirectoryAdapter('Proyecto_CATE_Copy');
@@ -136,7 +136,7 @@ describe('Structured Project Folder, Backups, Missing Resource Handling, Sample 
     expect(copyRes.manifest.projectId).not.toBe('proj-1');
     expect(await copyDir.exists('Session/Proyecto.case')).toBe(true);
     expect(await copyDir.exists('Audio/Track_01.wav')).toBe(true);
-    expect((await dir.listFiles('Backups')).length).toBe(1); // Original untouched
+    expect((await dir.listFiles('Backups')).length).toBe(0); // No backup artifacts
   });
 
   it('detects missing Audio/Track_XX.wav cleanly and preserves missing hardware device assignments without inventing mock hardware', async () => {

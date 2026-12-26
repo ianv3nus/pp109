@@ -11,6 +11,7 @@ import {
   nowMs,
   useLowPowerVisualMode,
 } from '../../app/useUiLiveTelemetry';
+import { useClipLatch } from './useClipLatch';
 
 export interface InputLedSegmentDef {
   id: string;
@@ -374,9 +375,10 @@ export const ChannelInputLedMeter: React.FC<ChannelInputLedMeterProps> = React.m
   }, [subscribeLiveTelemetry, channelNumber]);
 
   const effectiveFallback = enableFallbackSignal ? liveFallbackSignal : 0;
+  const [clipHeld, resetClip] = useClipLatch(isMeterClipLit(meter, effectiveFallback));
   const computed = useMemo(
-    () => computeLedMeterState(meter, effectiveFallback),
-    [meter, effectiveFallback]
+    () => computeLedMeterState(clipHeld ? { ...meter, clip: true } : meter, effectiveFallback),
+    [meter, effectiveFallback, clipHeld]
   );
   const ariaValueNow = Number.isFinite(computed.instantDb)
     ? Math.max(-60, Math.min(0, Number(computed.instantDb.toFixed(1))))
@@ -393,11 +395,12 @@ export const ChannelInputLedMeter: React.FC<ChannelInputLedMeterProps> = React.m
       data-testid={`channel-${channelNumber}-input-led-meter`}
       data-clip={computed.clipLit ? 'true' : 'false'}
       data-source={sourceLabel ?? ''}
+      onClick={resetClip}
       aria-label={`Medidor LED INPUT canal ${channelNumber}${sourceLabel ? ` (${sourceLabel})` : ''}`}
       aria-valuemin={-60}
       aria-valuemax={0}
       aria-valuenow={ariaValueNow}
-      title={`CH ${channelNumber} INPUT LED${sourceLabel ? ` · Fuente: ${sourceLabel}` : ''}\nInst: ${formatMeterDb(computed.instantDb)} dBFS · Pico: ${formatMeterDb(computed.peakDb)} dBFS${computed.clipLit ? ' · CLIP' : ''}\n(Etapa INPUT independiente de RECORD)`}
+      title={`CH ${channelNumber} INPUT LED${sourceLabel ? ` · Fuente: ${sourceLabel}` : ''}\nInst: ${formatMeterDb(computed.instantDb)} dBFS · Pico: ${formatMeterDb(computed.peakDb)} dBFS${computed.clipLit ? ' · CLIP' : ''}\n(Etapa INPUT independiente de RECORD)${clipHeld ? '\nClic para borrar el clip' : ''}`}
       className="flex flex-col items-center select-none shrink-0 w-[34px]"
     >
       <div

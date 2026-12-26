@@ -210,6 +210,8 @@ describe('TEAC 144 con ASIO: conectar, asignar y grabar', () => {
         tape.readBlock(track, 0, data);
         expect(Math.max(...data.map(Math.abs)), `pista ${track + 1}`).toBeGreaterThan(0.01);
       }
+      const dry = new Float32Array(48000);
+      tape.readBlock(0, 0, dry);
       engine.stop();
       for (let b = 0; b < 100; b++) core.process(inputs, l, r, 256);
       await new Promise((done) => setTimeout(done, 300));
@@ -218,6 +220,18 @@ describe('TEAC 144 con ASIO: conectar, asignar y grabar', () => {
       const appTake = new Float32Array(48000);
       (engine as any).tape.readBlock(0, 0, appTake);
       expect(Math.max(...appTake.map(Math.abs)), 'cinta de la aplicación').toBeGreaterThan(0.01);
+
+      // Color de cabezal y cinta impreso en la toma, y enviado también al motor ASIO.
+      await engine.whenTeacColorIdle();
+      const printed = new Float32Array(48000);
+      (engine as any).tape.readBlock(0, 0, printed);
+      const change = printed.reduce((acc, v, i) => acc + Math.abs(v - dry[i]), 0);
+      expect(change, 'la toma quedó coloreada').toBeGreaterThan(1);
+      expect(Math.max(...printed.map(Math.abs))).toBeGreaterThan(0.01);
+      const workerTake = new Float32Array(48000);
+      core.getTape().readBlock(0, 0, workerTake);
+      const drift = workerTake.reduce((max, v, i) => Math.max(max, Math.abs(v - printed[i])), 0);
+      expect(drift, 'motor y aplicación tienen la misma cinta').toBeLessThan(1e-6);
     } finally {
       engine.dispose();
       delete (globalThis as any).__CASE_NATIVE_AUDIO_BRIDGE__;

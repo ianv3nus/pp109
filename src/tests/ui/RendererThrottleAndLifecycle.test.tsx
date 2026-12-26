@@ -603,18 +603,18 @@ describe('Renderer visual throttling, Eco mode & lifecycle', () => {
     expect(fireEvent.click(screen.getByTestId('timeline-set-in-btn'))).toBe(true);
   });
 
-  it('boots in ECO ON even if localStorage previously stored OFF, syncs DOM/button/storage, and allows session toggle', async () => {
-    // 1. Fresh boot with stale OFF in localStorage must still force ECO ON immediately
-    window.localStorage.setItem(LOW_POWER_STORAGE_KEY, '0');
-    document.documentElement.setAttribute('data-ui-eco', 'false');
+  it('boots with the original look (ECO OFF) even if localStorage stored ON, and allows session toggle', async () => {
+    // 1. Fresh boot with stale ON in localStorage must still open with the original visuals
+    window.localStorage.setItem(LOW_POWER_STORAGE_KEY, '1');
+    document.documentElement.setAttribute('data-ui-eco', 'true');
 
     vi.resetModules();
     const freshTelemetry = await import('../../app/useUiLiveTelemetry');
-    expect(freshTelemetry.isLowPowerVisualMode()).toBe(true);
-    expect(document.documentElement.getAttribute('data-ui-eco')).toBe('true');
-    expect(window.localStorage.getItem(LOW_POWER_STORAGE_KEY)).toBe('1');
-    expect(freshTelemetry.getUiMetersIntervalMs()).toBe(UI_LOW_POWER_METERS_INTERVAL_MS);
-    expect(freshTelemetry.getUiTimelineIntervalMs()).toBe(UI_LOW_POWER_TIMELINE_INTERVAL_MS);
+    expect(freshTelemetry.isLowPowerVisualMode()).toBe(false);
+    expect(document.documentElement.getAttribute('data-ui-eco')).toBe('false');
+    expect(window.localStorage.getItem(LOW_POWER_STORAGE_KEY)).toBe('0');
+    expect(freshTelemetry.getUiMetersIntervalMs()).toBe(UI_METERS_INTERVAL_MS);
+    expect(freshTelemetry.getUiTimelineIntervalMs()).toBe(UI_TIMELINE_INTERVAL_MS);
 
     // 2. Also verify our main module instance boots coherently with App UI
     setLowPowerVisualMode(true);
@@ -654,14 +654,14 @@ describe('Renderer visual throttling, Eco mode & lifecycle', () => {
 
     unmount();
 
-    // 5. Simulate restart after leaving ECO OFF in localStorage -> boots ECO ON again
-    window.localStorage.setItem(LOW_POWER_STORAGE_KEY, '0');
-    document.documentElement.setAttribute('data-ui-eco', 'false');
+    // 5. Simulate restart after leaving ECO OFF in localStorage -> boots ECO OFF again
+    window.localStorage.setItem(LOW_POWER_STORAGE_KEY, '1');
+    document.documentElement.setAttribute('data-ui-eco', 'true');
     vi.resetModules();
     const restartedTelemetry = await import('../../app/useUiLiveTelemetry');
-    expect(restartedTelemetry.isLowPowerVisualMode()).toBe(true);
-    expect(document.documentElement.getAttribute('data-ui-eco')).toBe('true');
-    expect(window.localStorage.getItem(LOW_POWER_STORAGE_KEY)).toBe('1');
+    expect(restartedTelemetry.isLowPowerVisualMode()).toBe(false);
+    expect(document.documentElement.getAttribute('data-ui-eco')).toBe('false');
+    expect(window.localStorage.getItem(LOW_POWER_STORAGE_KEY)).toBe('0');
   });
 
   it('schedules cassette reel rAF when ECO is turned OFF and stops it when ECO is ON', () => {

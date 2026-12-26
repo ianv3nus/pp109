@@ -289,6 +289,7 @@ import {
   findMissingHardwareDevices,
   type MissingProjectDevice,
 } from '../session/ProjectManager';
+import { renderTeac144Color, type TeacColorRegion } from './teacTakeColor';
 import { getCassetteFromLibrary, saveCassetteToLibrary, saveSessionToDb } from '../session/SessionPersistence';
 import { renderKernelOffline } from './OfflineRenderer';
 import {
@@ -9412,6 +9413,14 @@ export class AudioEngine {
     return { ok: true, channels: this.availablePhysicalInputs };
   }
 
+  /** Botón "Desconectar placa": detiene el transporte y libera ASIO y las capturas abiertas. */
+  public async disconnectSoundCard(): Promise<void> {
+    if (this.isTransportActiveOrRecording()) this.stop();
+    if (this.nativeAudioEngaged) await this.stopNativeAudioBackend();
+    this.disconnectAudioInputDevice(undefined, { force: true });
+    this.onUpdate?.();
+  }
+
   public async connectMicrophone(): Promise<{ ok: boolean; channels: number; error?: string }> {
     const native = await this.tryConnectNativeAsio();
     if (native) return native;
@@ -9774,7 +9783,7 @@ export class AudioEngine {
       telemetry: activeTelemetry,
       availablePhysicalInputs: this.availablePhysicalInputs,
       externalSourceMode: this.externalSourceMode,
-      micConnected: this.micStream !== null || this.deviceStreams.size > 0,
+      micConnected: this.nativeAudioEngaged || this.micStream !== null || this.deviceStreams.size > 0,
       micPermissionState: this.micPermissionState,
       audioInputDevices: this.listAudioInputDevices(),
       hasEnumeratedAudioDevices: this.hasEnumeratedDeviceLabels,
@@ -15356,6 +15365,71 @@ export class AudioEngine {
    * reutilizando en memoria las pistas cuya revisión no cambió desde la última lectura
    * y evitando sincronizaciones completas o copias temporales innecesarias.
    */
+  /** Color de cabezal y cinta del 144 impreso en cada toma, fuera de tiempo real. */
+  public teacTapeColorEnabled = true;
+  private teacColorQueue: Array<TeacColorRegion & { tape: SparseTapeMedium }> = [];
+  private teacColorRunner: Promise<void> | null = null;
+
+  private queueTeacColor(trackIndex: number, startMeters: number, endMeters: number, compSamples = 0): void {
+    if (!this.teacTapeColorEnabled || this.hardwareConfig.identity.machineId !== 'teac-144') return;
+    const speed =
+      this.cassette.recordedSpeedMetersPerSec ??
+      getPhysicalTapeGeometry(this.cassette.format).nominalSpeedCmPerSec / 100;
+    const toSample = (meters: number) => Math.round((meters / speed) * this.session.sampleRate);
+    this.teacColorQueue.push({
+      tape: this.tape,
+      trackIndex,
+      startSample: toSample(startMeters) - compSamples,
+      endSample: toSample(endMeters) - compSamples,
+    });
+    if (!this.teacColorRunner) {
+      this.teacColorRunner = this.runTeacColorQueue()
+        .catch((err) => {
+          this.teacColorQueue = [];
+          this.audioEngineError = `No se pudo aplicar el color de cinta a la toma: ${err instanceof Error ? err.message : String(err)}`;
+        })
+        .finally(() => {
+          this.teacColorRunner = null;
+          this.onUpdate?.();
+        });
+    }
+  }
+
+  private async runTeacColorQueue(): Promise<void> {
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    // El mensaje de STOP tiene que llegar al DSP antes de pedirle la cinta.
+    await wait(0);
+    while (this.teacColorQueue.length > 0 && !this.disposed) {
+      if (this.isActivelyRecordingNow()) {
+        await wait(200);
+        continue;
+      }
+      await this.syncWorkletTapeToMain(false, 2000);
+      const job = this.teacColorQueue[0];
+      if (job.tape !== this.tape) {
+        this.teacColorQueue.shift();
+        continue;
+      }
+      const revision = job.tape.getTrackRevision(job.trackIndex);
+      const rendered = await renderTeac144Color(job.tape, job, this.hardwareConfig, this.cassette);
+      // Si la pista cambió mientras se procesaba, se vuelve a calcular.
+      if (this.isActivelyRecordingNow() || job.tape.getTrackRevision(job.trackIndex) !== revision) continue;
+      this.teacColorQueue.shift();
+      if (!rendered || job.tape !== this.tape) continue;
+      this.tape.writeBlock(job.trackIndex, rendered.startSample, rendered.data, rendered.data.length);
+      this.recomputeTrackSignalActivity();
+      this.syncSessionToKernel(true, 'tracks', [job.trackIndex]);
+      this.onUpdate?.();
+    }
+  }
+
+  /** Espera a que las tomas pendientes tengan el color aplicado (guardar, exportar, mezclar). */
+  public async whenTeacColorIdle(): Promise<void> {
+    while (this.teacColorRunner && !this.isActivelyRecordingNow()) {
+      await Promise.race([this.teacColorRunner, new Promise((resolve) => setTimeout(resolve, 200))]);
+    }
+  }
+
   public async getTrackPcmBuffers(options?: {
     fullWorkletSync?: boolean;
   }): Promise<{
@@ -15366,6 +15440,7 @@ export class AudioEngine {
     trackRevisions: number[];
     changedTrackIndices: number[];
   }> {
+    await this.whenTeacColorIdle();
     const needsWorkletSync =
       Boolean(this.workletNode && this.audioBackend === 'audioworklet') &&
       (Boolean(options?.fullWorkletSync) ||
@@ -20075,6 +20150,7 @@ export class AudioEngine {
             operationType:
               !isYamaha && this.session.recordingMode === 'four-channel' ? 'four-ch-rec' : 'punch-in',
           });
+          this.queueTeacColor(idx, start, endMeters, this.activeTakeLockedRecordCompSamples ?? 0);
         }
       }
       this.activeRecordStartMeters = null;
@@ -20438,6 +20514,9 @@ export class AudioEngine {
       };
     }
     this.stop();
+    if (this.teacColorRunner) {
+      return { ok: false, error: 'Todavía se está aplicando el color de cinta a la última toma. Probá de nuevo en unos segundos.' };
+    }
     const maxEndMeters = this.session.tracks.reduce(
       (acc, tr) => Math.max(acc, ...tr.recordings.map((r) => r.endPosition), 0),
       0
@@ -20750,6 +20829,15 @@ export class AudioEngine {
       }
       this.syncSessionToKernel(true, 'tracks', [targetTrackIndex]);
       this.recomputeTrackSignalActivity();
+      // El bounce es una nueva generación de grabación: se vuelve a aplicar el color en el destino.
+      const printed = this.session.tracks[targetTrackIndex].recordings;
+      if (printed.length > 0) {
+        this.queueTeacColor(
+          targetTrackIndex,
+          Math.min(...printed.map((r) => r.startPosition)),
+          Math.max(...printed.map((r) => r.endPosition))
+        );
+      }
       this.onUpdate?.();
     }
     return { ok: res.ok, error: res.error };
@@ -20917,6 +21005,7 @@ export class AudioEngine {
     warnings: string[];
     tailSecondsAdded: number;
   }> {
+    await this.whenTeacColorIdle();
     this.offlineMixdownActiveCount++;
     try {
       return await renderStereoMixdownAsyncHelper(this.getOfflineMixdownHost(), deviceUsed, options);

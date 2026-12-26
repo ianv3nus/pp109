@@ -122,14 +122,36 @@ const TimelineTrackLanes = React.memo<TimelineTrackLanesProps>(
               data-testid={`timeline-track-${tr.id}`}
               data-active-segments={segs.length}
               style={{ backgroundColor: 'var(--case-timeline-neutral, var(--case-panel-2))' }}
-              className="relative h-1.5 w-full rounded-[1px] overflow-hidden"
+              className="relative h-3 w-full rounded-[1px] overflow-hidden"
             >
               <span
                 style={{ color: 'var(--case-ink-muted)' }}
-                className="pointer-events-none absolute left-0.5 top-1/2 -translate-y-1/2 text-[6.5px] font-mono font-bold leading-none z-10"
+                className="pointer-events-none absolute left-0.5 top-1/2 -translate-y-1/2 text-[8px] font-mono font-bold leading-none z-10"
               >
                 {tr.id}
               </span>
+              {/* Sectores grabados (tomas), aunque contengan silencio */}
+              {tr.recordings.map((reg) => {
+                const leftPct = (reg.startPosition / safeSpan) * 100;
+                if (leftPct > 100) return null;
+                const widthPct = Math.min(
+                  100 - leftPct,
+                  Math.max(minWidthPct, ((reg.endPosition - reg.startPosition) / safeSpan) * 100)
+                );
+                return (
+                  <div
+                    key={reg.id}
+                    data-testid={`timeline-track-${tr.id}-region`}
+                    style={{
+                      left: `${leftPct}%`,
+                      width: `${widthPct}%`,
+                      backgroundColor:
+                        reg.generation > 1 ? 'var(--case-accent)' : 'var(--case-ok)',
+                    }}
+                    className="absolute top-0 bottom-0 opacity-40"
+                  />
+                );
+              })}
               {segs.map((seg, sIdx) => {
                 const leftPct = (seg.startMeters / safeSpan) * 100;
                 if (leftPct > 100) return null;
@@ -616,6 +638,14 @@ export const TapeTimelinePanel: React.FC<TapeTimelinePanelProps> = React.memo(
     const [timelineRangeMode, setTimelineRangeMode] = useState<'recording' | 'tape'>(() =>
       maxRecordedMeters > 0 ? 'recording' : 'tape'
     );
+
+    // Con la primera toma se pasa a la vista "Grabación": en la cinta completa apenas se vería.
+    const hadRecordedRef = useRef(maxRecordedMeters > 0);
+    useEffect(() => {
+      const hasRecorded = maxRecordedMeters > 0;
+      if (hasRecorded && !hadRecordedRef.current) setTimelineRangeMode('recording');
+      hadRecordedRef.current = hasRecorded;
+    }, [maxRecordedMeters]);
 
     const totalTapeMeters = Math.max(1, cassette?.totalLengthMeters ?? 85.725);
     const lowPowerMode = useLowPowerVisualMode();

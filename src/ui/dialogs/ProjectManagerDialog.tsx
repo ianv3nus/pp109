@@ -96,7 +96,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
     hardwareConfig.cassette.defaultLengthCode
   );
   const [seedDemo, setSeedDemo] = useState(false);
-  const [pickDirectoryOnCreate, setPickDirectoryOnCreate] = useState(false);
+  const pickDirectoryOnCreate = isFileSystemDirectoryPickerSupported();
   const [copyName, setCopyName] = useState(`${activeProject.name} (Copia)`);
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -153,7 +153,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
               Gestión de Proyectos C.A.S.E.
             </h2>
             <p style={{ color: 'var(--case-ink-muted)' }} className="text-[11px] font-mono">
-              Estructura en disco: Audio/Track_01..04.wav (PCM 24-bit) · Session/Proyecto.case · Backups/
+              Estructura del proyecto: Session/Proyecto.case + WAV de las pistas que contienen audio (PCM 24-bit). Sin respaldos ni WAV vacíos.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -389,15 +389,14 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                   />
                   Incluir pistas demo de ejemplo
                 </label>
-                {fsaSupported && (
-                  <label className="flex items-center gap-2 font-mono text-[11px] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={pickDirectoryOnCreate}
-                      onChange={(e) => setPickDirectoryOnCreate(e.target.checked)}
-                    />
-                    Elegir carpeta en disco al crear
-                  </label>
+                {fsaSupported ? (
+                  <p className="font-mono text-[11px]" style={{ color: 'var(--case-ink-muted)' }}>
+                    Se abrirá el selector de Windows para elegir la carpeta del proyecto.
+                  </p>
+                ) : (
+                  <p className="font-mono text-[11px]" style={{ color: 'var(--case-ink-muted)' }}>
+                    Elegí la carpeta donde se guardará esta sesión. TEAC 144 no utilizará almacenamiento local automático.
+                  </p>
                 )}
               </div>
             </div>
@@ -442,7 +441,11 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                   <div className="font-display font-bold text-sm">
                     Proyecto activo: {activeProject.name}
                   </div>
-                  <div style={{ color: 'var(--case-ink-muted)' }} className="font-mono text-[10.5px]">
+                  <div
+                    title={activeProject.directoryName ?? undefined}
+                    style={{ color: 'var(--case-ink-muted)' }}
+                    className="font-mono text-[10.5px] break-all"
+                  >
                     Modo: {activeProject.storageMode === 'directory' ? `Carpeta (${activeProject.directoryName ?? 'vinculada'})` : 'Almacenamiento local (IndexedDB)'} ·{' '}
                     {getSessionSampleRateInfo(activeSampleRate).title} ·{' '}
                     {activeProject.dirty ? 'Cambios sin guardar' : 'Al día'}
@@ -474,7 +477,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                   disabled={busy}
                   onClick={() =>
                     void runAction(
-                      () => onSaveCurrentProject({ createBackup: true, pickDirectoryIfUnlinked: false }),
+                      () => onSaveCurrentProject({ createBackup: false, pickDirectoryIfUnlinked: true }),
                       'Proyecto y pistas WAV 24-bit guardados.'
                     )
                   }
@@ -489,8 +492,8 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                     disabled={busy}
                     onClick={() =>
                       void runAction(
-                        () => onSaveCurrentProject({ createBackup: true, pickDirectoryIfUnlinked: true }),
-                        'Proyecto guardado en carpeta del sistema (Audio/Session/Backups).'
+                        () => onSaveCurrentProject({ createBackup: false, pickDirectoryIfUnlinked: true }),
+                        'Proyecto guardado en la carpeta elegida (Session/Proyecto.case y pistas WAV activas).'
                       )
                     }
                     className="case-drawn-btn px-2.5 py-1 text-xs font-mono font-bold cursor-pointer disabled:opacity-50"
@@ -529,20 +532,6 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                   onChange={(e) => setCopyName(e.target.value)}
                   className="case-input px-2 py-1 text-xs font-mono flex-1 min-w-[180px]"
                 />
-                <button
-                  type="button"
-                  data-testid="save-copy-btn"
-                  disabled={busy || !copyName.trim()}
-                  onClick={() =>
-                    void runAction(
-                      () => onSaveProjectCopy(copyName.trim(), false),
-                      `Copia independiente "${copyName.trim()}" guardada.`
-                    )
-                  }
-                  className="case-drawn-btn px-2.5 py-1 text-xs font-mono font-bold cursor-pointer disabled:opacity-50"
-                >
-                  Guardar copia local
-                </button>
                 {fsaSupported && (
                   <button
                     type="button"
@@ -601,7 +590,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
 
               {localProjects.length === 0 ? (
                 <p style={{ color: 'var(--case-ink-muted)' }} className="font-mono text-[11px]">
-                  No hay proyectos guardados aún en el almacenamiento local del navegador. Guardá el proyecto actual o abrí una carpeta.
+                  TEAC 144 no mantiene un catálogo de sesiones en el programa. Abrí una sesión desde su carpeta de proyecto; las sesiones nuevas se guardan únicamente en la ubicación que elijas.
                 </p>
               ) : (
                 <div className="flex flex-col gap-1.5">

@@ -32,8 +32,8 @@ function syncLowPowerDomAndStorage(enabled: boolean): void {
   }
 }
 
-// Always start in ECO ON mode on every launch/reload, ignoring any prior localStorage value.
-let lowPowerMode = true;
+// El programa abre siempre con el aspecto original; ECO queda como opción por sesión.
+let lowPowerMode = false;
 syncLowPowerDomAndStorage(lowPowerMode);
 const lowPowerListeners = new Set<() => void>();
 
@@ -68,7 +68,7 @@ export function useLowPowerVisualMode(): boolean {
   return useSyncExternalStore(
     subscribeLowPowerVisualMode,
     isLowPowerVisualMode,
-    () => true
+    () => false
   );
 }
 

@@ -222,12 +222,13 @@ export interface ProjectOpenInspection {
 }
 
 export interface ProjectDirectoryAdapter {
-  readonly kind: 'browser-fsa' | 'memory';
+  readonly kind: 'browser-fsa' | 'desktop-fs' | 'memory';
   readonly name: string;
   readText(relativePath: string): Promise<string | null>;
   readBinary(relativePath: string): Promise<ArrayBuffer | null>;
   writeText(relativePath: string, content: string): Promise<void>;
   writeBinary(relativePath: string, data: ArrayBuffer | Uint8Array): Promise<void>;
+  deleteFile?(relativePath: string): Promise<void> | void;
   listFiles(dirRelativePath: string): Promise<string[]>;
   exists(relativePath: string): Promise<boolean>;
 }
@@ -252,6 +253,7 @@ export interface FileSystemDirectoryHandleLike {
     options?: { create?: boolean }
   ): Promise<FileSystemDirectoryHandleLike>;
   getFileHandle(name: string, options?: { create?: boolean }): Promise<FileSystemFileHandleLike>;
+  removeEntry?(name: string): Promise<void>;
   entries?: () => AsyncIterable<[string, { kind: 'file' | 'directory'; name: string }]>;
 }
 
@@ -267,13 +269,58 @@ function splitRelativePath(relativePath: string): { dirs: string[]; fileName: st
   return { dirs: parts.slice(0, -1), fileName };
 }
 
+interface DesktopProjectFilesBridge {
+  chooseDirectory(): Promise<{ token: string; displayPath: string } | null>;
+  readText(token: string, relativePath: string): Promise<string | null>;
+  readBinary(token: string, relativePath: string): Promise<Uint8Array | null>;
+  writeText(token: string, relativePath: string, content: string): Promise<void>;
+  writeBinary(token: string, relativePath: string, data: Uint8Array | ArrayBuffer): Promise<void>;
+  listFiles(token: string, relativePath: string): Promise<string[]>;
+  exists(token: string, relativePath: string): Promise<boolean>;
+  deleteFile(token: string, relativePath: string): Promise<void>;
+}
+
+function getDesktopProjectFilesBridge(): DesktopProjectFilesBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { teac144Desktop?: { projectFiles?: DesktopProjectFilesBridge } }).teac144Desktop?.projectFiles;
+  return bridge ?? null;
+}
+
 export function isFileSystemDirectoryPickerSupported(): boolean {
+  if (getDesktopProjectFilesBridge()) return true;
   if (typeof window === 'undefined') return false;
   const win = window as unknown as { showDirectoryPicker?: unknown };
   return typeof win.showDirectoryPicker === 'function';
 }
 
+function createDesktopDirectoryAdapter(
+  bridge: DesktopProjectFilesBridge,
+  token: string,
+  displayPath: string
+): ProjectDirectoryAdapter {
+  return {
+    kind: 'desktop-fs',
+    name: displayPath,
+    readText: (relativePath) => bridge.readText(token, relativePath),
+    async readBinary(relativePath) {
+      const bytes = await bridge.readBinary(token, relativePath);
+      if (!bytes) return null;
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    },
+    writeText: (relativePath, content) => bridge.writeText(token, relativePath, content),
+    writeBinary: (relativePath, data) => bridge.writeBinary(token, relativePath, data),
+    deleteFile: (relativePath) => bridge.deleteFile(token, relativePath),
+    listFiles: (relativePath) => bridge.listFiles(token, relativePath),
+    exists: (relativePath) => bridge.exists(token, relativePath),
+  };
+}
+
 export async function pickProjectDirectoryWithBrowserUi(): Promise<ProjectDirectoryAdapter | null> {
+  const desktopBridge = getDesktopProjectFilesBridge();
+  if (desktopBridge) {
+    const selected = await desktopBridge.chooseDirectory();
+    return selected ? createDesktopDirectoryAdapter(desktopBridge, selected.token, selected.displayPath) : null;
+  }
   if (!isFileSystemDirectoryPickerSupported()) {
     throw new Error(
       'Este navegador no admite acceso directo a carpetas (File System Access API). Usá almacenamiento local o paquete portable .caseproj.json.'
@@ -353,6 +400,16 @@ export function createBrowserDirectoryAdapter(
       const bytes = data instanceof Uint8Array ? new Uint8Array(data) : new Uint8Array(data);
       await writable.write(bytes);
       await writable.close();
+    },
+    async deleteFile(relativePath: string): Promise<void> {
+      const { dirs, fileName } = splitRelativePath(relativePath);
+      const dir = await navigateDir(dirs, false);
+      if (!dir?.removeEntry) return;
+      try {
+        await dir.removeEntry(fileName);
+      } catch {
+        // Missing files are already in the desired state.
+      }
     },
     async listFiles(dirRelativePath: string): Promise<string[]> {
       const cleanDirs = dirRelativePath
@@ -797,6 +854,8 @@ export function buildProjectSaveArtifacts(payload: SaveProjectPayload): {
     const trackNumber = i + 1;
     const relativePath = formatTrackWavRelativePath(trackNumber);
     const pcm = payload.trackBuffers[i] ?? emptyFallback;
+    // Empty tracks have no audio asset yet; do not create placeholder WAV files.
+    if (pcm.length === 0) continue;
     const trackRevision =
       payload.trackRevisions && i < payload.trackRevisions.length
         ? payload.trackRevisions[i]
@@ -939,6 +998,8 @@ export async function buildProjectSaveArtifactsAsync(
     const trackNumber = i + 1;
     const relativePath = formatTrackWavRelativePath(trackNumber);
     const pcm = payload.trackBuffers[i] ?? emptyFallback;
+    // Empty tracks have no audio asset yet; do not create placeholder WAV files.
+    if (pcm.length === 0) continue;
     const trackRevision =
       payload.trackRevisions && i < payload.trackRevisions.length
         ? payload.trackRevisions[i]
@@ -1208,7 +1269,8 @@ export async function saveProjectToDirectory(
     { shouldCancel: payload.shouldAbort }
   );
 
-  const shouldCreateBackup = Boolean(payload.createBackup);
+  // TEAC 144 stores only the current project state; it never creates embedded-audio backup bundles.
+  const shouldCreateBackup = payload.machineId !== 'teac-144' && Boolean(payload.createBackup);
   let latestExistingHash =
     payload.lastBackupContentHash ?? payload.incrementalCache?.lastBackupContentHash;
   if (shouldCreateBackup && !latestExistingHash) {
@@ -1274,6 +1336,15 @@ export async function saveProjectToDirectory(
     payload.incrementalCache?.markWrittenChecksum(adapter, wf.relativePath, wf.checksum);
     writtenWavPaths.push(wf.relativePath);
   }
+  // Remove stale TEAC track files after destructive erasure; retain only the current audio assets.
+  if (payload.machineId === 'teac-144' && adapter.deleteFile) {
+    const expected = new Set(wavFiles.map((file) => file.relativePath));
+    for (const name of await adapter.listFiles('Audio')) {
+      if (/^Track_\d{2}\.wav$/i.test(name) && !expected.has(`Audio/${name}`)) {
+        await adapter.deleteFile(`Audio/${name}`);
+      }
+    }
+  }
   await adapter.writeText('Session/Proyecto.case', JSON.stringify(manifest, null, 2));
 
   if (payload.incrementalCache) {
@@ -1319,7 +1390,7 @@ export async function saveProjectCopyToDirectory(
     name: payload.newName,
     createdAtIso: nowIso,
     session: clonedSession,
-    createBackup: true,
+    createBackup: payload.machineId !== 'teac-144',
   });
 }
 
@@ -1385,11 +1456,11 @@ export async function openProjectFromDirectory(
         checksum: '',
       }));
 
-  const trackBuffers: Array<Float32Array | null> = [];
+  const trackBuffers: Array<Float32Array | null> = Array.from({ length: 4 }, () => null);
   for (const tf of trackEntries) {
     const bin = await adapter.readBinary(tf.relativePath);
     if (!bin) {
-      trackBuffers.push(null);
+      trackBuffers[Math.max(0, tf.trackNumber - 1)] = null;
       if (tf.hasSignal || tf.sampleCount > 0 || tf.present) {
         missingAudioTracks.push({
           trackNumber: tf.trackNumber,
@@ -1402,9 +1473,9 @@ export async function openProjectFromDirectory(
     }
     try {
       const decoded = decodePcmWav(bin);
-      trackBuffers.push(decoded.channels[0] ?? new Float32Array(0));
+      trackBuffers[Math.max(0, tf.trackNumber - 1)] = decoded.channels[0] ?? new Float32Array(0);
     } catch (err) {
-      trackBuffers.push(null);
+      trackBuffers[Math.max(0, tf.trackNumber - 1)] = null;
       const reason = err instanceof Error ? err.message : 'WAV ilegible';
       missingAudioTracks.push({
         trackNumber: tf.trackNumber,
@@ -1489,12 +1560,12 @@ export function parsePortableProjectBundle(
 
   const missingAudioTracks: MissingProjectAudioTrack[] = [];
   const warnings: string[] = [];
-  const trackBuffers: Array<Float32Array | null> = [];
+  const trackBuffers: Array<Float32Array | null> = Array.from({ length: 4 }, () => null);
 
   for (const tf of manifest.trackFiles ?? []) {
     const b64 = parsed.audioWavBase64?.[tf.relativePath];
     if (!b64) {
-      trackBuffers.push(null);
+      trackBuffers[Math.max(0, tf.trackNumber - 1)] = null;
       if (tf.hasSignal || tf.sampleCount > 0) {
         missingAudioTracks.push({
           trackNumber: tf.trackNumber,
@@ -1507,9 +1578,9 @@ export function parsePortableProjectBundle(
     }
     try {
       const decoded = decodePcmWav(base64ToArrayBuffer(b64));
-      trackBuffers.push(decoded.channels[0] ?? new Float32Array(0));
+      trackBuffers[Math.max(0, tf.trackNumber - 1)] = decoded.channels[0] ?? new Float32Array(0);
     } catch (err) {
-      trackBuffers.push(null);
+      trackBuffers[Math.max(0, tf.trackNumber - 1)] = null;
       const reason = err instanceof Error ? err.message : 'WAV corrupto';
       missingAudioTracks.push({
         trackNumber: tf.trackNumber,
@@ -1627,7 +1698,7 @@ export async function saveLocalProjectRecord(
 
   let backupCreated = false;
   let skippedDuplicateBackup = false;
-  if (payload.createBackup) {
+  if (payload.createBackup && payload.machineId !== 'teac-144') {
     if (lastBackupHash && lastBackupHash === manifest.contentHash) {
       skippedDuplicateBackup = true;
       if (lastBackupHash) {
@@ -1730,6 +1801,11 @@ export async function listLocalProjectRecords(): Promise<StoredLocalProjectRecor
   });
 }
 
+
+/**
+ * TEAC 144 now stores sessions exclusively in user-selected folders.
+ * Remove the obsolete local catalog created by earlier development builds.
+ */
 export async function deleteLocalProjectRecord(projectId: string): Promise<void> {
   if (typeof indexedDB === 'undefined') {
     memoryProjectsFallback.delete(projectId);

@@ -5,6 +5,7 @@ import {
   zeroVuRelativePeakToDbfs,
 } from '../../dsp/metering/ChannelMeter';
 import { useLowPowerVisualMode } from '../../app/useUiLiveTelemetry';
+import { useClipLatch } from './useClipLatch';
 
 export interface VuMeterProps {
   label: string;
@@ -179,7 +180,7 @@ const VuDialPivotCap: React.FC = React.memo(() => (
 export const VuMeter: React.FC<VuMeterProps> = React.memo(({
   label,
   level,
-  peak,
+  peak: peakNow,
   compact = false,
   wide = false,
   peakLevel,
@@ -187,6 +188,7 @@ export const VuMeter: React.FC<VuMeterProps> = React.memo(({
   showNumericReadout = false,
 }) => {
   const lowPowerMode = useLowPowerVisualMode();
+  const [peak, resetClip] = useClipLatch(peakNow);
   const vuDb = showNumericReadout ? vuRatioToVuDb(level) : 0;
   const peakDbfs = showNumericReadout
     ? peakLevel !== undefined
@@ -203,6 +205,9 @@ export const VuMeter: React.FC<VuMeterProps> = React.memo(({
     return (
       <div
         data-testid="vu-meter-eco"
+        data-clip={peak ? 'true' : 'false'}
+        onClick={resetClip}
+        title={peak ? 'Clic para borrar el clip' : undefined}
         className={`flex flex-col items-center select-none shrink-0 ${sizeClass}`}
       >
         <div
@@ -280,7 +285,10 @@ export const VuMeter: React.FC<VuMeterProps> = React.memo(({
 
   return (
     <div
-      className={`flex flex-col items-center select-none shrink-0 ${sizeClass}`}
+      data-clip={peak ? 'true' : 'false'}
+      onClick={resetClip}
+      title={peak ? 'Clic para borrar el clip' : undefined}
+      className={`flex flex-col items-center select-none shrink-0 ${peak ? 'cursor-pointer' : ''} ${sizeClass}`}
     >
       <div
         style={{

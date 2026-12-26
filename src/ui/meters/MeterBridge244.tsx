@@ -27,6 +27,7 @@ import {
   nowMs,
   useLowPowerVisualMode,
 } from '../../app/useUiLiveTelemetry';
+import { useClipLatch } from './useClipLatch';
 
 interface MeterBridge244Props {
   telemetry: KernelTelemetrySnapshot;
@@ -177,11 +178,15 @@ const StageBarRow: React.FC<StageBarRowProps> = React.memo(({
   const vuDb = vuRatioToVuDb(meter.vu);
   const peakDbfs = zeroVuRelativePeakToDbfs(meter.peak);
   const instDbfs = vuRatioToRmsDbfs(meter.instant);
+  const [clipHeld, resetClip] = useClipLatch(Boolean(meter.clip));
 
   return (
     <button
       type="button"
-      onClick={onSelect}
+      onClick={() => {
+        resetClip();
+        onSelect();
+      }}
       title={`${fullLabel} — ${description}\nInst: ${formatMeterDb(instDbfs)} dBFS · VU: ${formatMeterDb(vuDb)} VU · Pico: ${formatMeterDb(peakDbfs)} dBFS${meter.clip ? ' · CLIP ACTIVO' : ''}`}
       aria-label={`${fullLabel}: ${formatMeterDb(vuDb)} VU, pico ${formatMeterDb(peakDbfs)} dBFS${meter.clip ? ', clipping' : ''}`}
       style={{
@@ -280,9 +285,9 @@ const StageBarRow: React.FC<StageBarRowProps> = React.memo(({
       </span>
 
       <span
-        aria-label={meter.clip ? `${fullLabel} clipping activo` : `${fullLabel} sin clipping`}
+        aria-label={clipHeld ? `${fullLabel} clipping activo` : `${fullLabel} sin clipping`}
         style={{
-          backgroundColor: meter.clip ? 'var(--case-danger)' : 'transparent',
+          backgroundColor: clipHeld ? 'var(--case-danger)' : 'transparent',
           borderColor: 'var(--case-danger)',
         }}
         className="w-[5px] h-[5px] rounded-full border shrink-0"
@@ -923,6 +928,9 @@ const LiveBridgeBusOverloadBar: React.FC<{
   const olRef = React.useRef(ol);
   olRef.current = ol;
 
+  const [heldL, resetL] = useClipLatch(ol[0]);
+  const [heldR, resetR] = useClipLatch(ol[1]);
+
   useEffect(() => {
     if (olRef.current[0] === initialOverloadL && olRef.current[1] === initialOverloadR) return;
     const next: [boolean, boolean] = [initialOverloadL, initialOverloadR];
@@ -945,12 +953,17 @@ const LiveBridgeBusOverloadBar: React.FC<{
   return (
     <div
       style={{ color: 'var(--case-ink-muted)' }}
-      className="flex items-center gap-2 text-[9px] font-mono shrink-0"
+      className="flex items-center gap-2 text-[9px] font-mono shrink-0 cursor-pointer"
+      title="Clic para borrar el clip"
+      onClick={() => {
+        resetL();
+        resetR();
+      }}
     >
       <span className="flex items-center gap-1 whitespace-nowrap">
         <span
           style={{
-            backgroundColor: ol[0] ? 'var(--case-danger)' : 'transparent',
+            backgroundColor: heldL ? 'var(--case-danger)' : 'transparent',
             borderColor: 'var(--case-danger)',
           }}
           className="w-2.5 h-2.5 rounded-full border-[1.5px]"
@@ -960,7 +973,7 @@ const LiveBridgeBusOverloadBar: React.FC<{
       <span className="flex items-center gap-1 whitespace-nowrap">
         <span
           style={{
-            backgroundColor: ol[1] ? 'var(--case-danger)' : 'transparent',
+            backgroundColor: heldR ? 'var(--case-danger)' : 'transparent',
             borderColor: 'var(--case-danger)',
           }}
           className="w-2.5 h-2.5 rounded-full border-[1.5px]"
@@ -1497,11 +1510,15 @@ export const MeterBridge244: React.FC<MeterBridge244Props> = React.memo(({
             className={`${
               micConnected ? 'border-[1.5px] rounded-[3px]' : 'case-drawn-btn'
             } px-2 py-0 text-[8.5px] font-sans font-semibold whitespace-nowrap shrink-0 cursor-pointer max-w-[260px] truncate leading-tight`}
-            title={connectedDeviceSummary ?? 'Conectar o actualizar canales de la placa de audio'}
+            data-testid="toggle-sound-card-btn"
+            aria-pressed={micConnected}
+            title={
+              micConnected
+                ? `Placa en línea${connectedDeviceSummary ? `: ${connectedDeviceSummary}` : ''}. Clic para desconectar.`
+                : 'Conectar o actualizar canales de la placa de audio'
+            }
           >
-            {micConnected
-              ? connectedDeviceSummary ?? 'Placa Conectada'
-              : 'Conectar / Detectar Placa'}
+            {micConnected ? '● Placa en línea · Desconectar' : 'Conectar / Detectar Placa'}
           </button>
 
           <span

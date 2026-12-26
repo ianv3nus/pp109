@@ -54,6 +54,7 @@ jobs:
             release/TEAC144_PORTABLE.exe
             release/SHA256SUMS.txt
       - name: Publicar descarga (version preliminar)
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

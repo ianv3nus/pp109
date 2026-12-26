@@ -481,7 +481,9 @@ describe('Optimización 11 — Codificación WAV cooperativa para pistas de larg
       },
       { budgetMs: 0.5, blockSamples: 65_536 }
     );
-    for (let i = 0; i < 4; i++) {
+    // Las pistas vacías no generan WAV: se comparan las que existen.
+    expect(asyncArtifacts.wavFiles.length).toBe(syncArtifacts.wavFiles.length);
+    for (let i = 0; i < syncArtifacts.wavFiles.length; i++) {
       assertBinaryEqual(syncArtifacts.wavFiles[i].arrayBuffer, asyncArtifacts.wavFiles[i].arrayBuffer);
       expect(asyncArtifacts.manifest.trackFiles[i].checksum).toBe(
         syncArtifacts.manifest.trackFiles[i].checksum

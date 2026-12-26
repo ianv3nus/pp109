@@ -10,6 +10,7 @@ import {
   nowMs,
   useLowPowerVisualMode,
 } from '../../app/useUiLiveTelemetry';
+import { useClipLatch } from './useClipLatch';
 import { computeLedMeterSignature, computeLedMeterState } from './ChannelInputLedMeter';
 
 export type MasterLedMeterMode = 'pre' | 'post';
@@ -256,7 +257,21 @@ export const MasterOutputLedMeter: React.FC<MasterOutputLedMeterProps> = React.m
   const meters = activeMode === 'pre' ? preMeters : postMeters;
   const left = useMemo(() => computeLedMeterState(meters[0]), [meters[0]]);
   const right = useMemo(() => computeLedMeterState(meters[1]), [meters[1]]);
-  const clipLit = left.clipLit || right.clipLit;
+  const [leftHeld, resetLeft] = useClipLatch(left.clipLit);
+  const [rightHeld, resetRight] = useClipLatch(right.clipLit);
+  const clipLit = leftHeld || rightHeld;
+  const resetClip = () => {
+    resetLeft();
+    resetRight();
+  };
+  const shownLeft = useMemo(
+    () => (leftHeld ? computeLedMeterState({ ...meters[0], clip: true }) : left),
+    [leftHeld, left, meters[0]]
+  );
+  const shownRight = useMemo(
+    () => (rightHeld ? computeLedMeterState({ ...meters[1], clip: true }) : right),
+    [rightHeld, right, meters[1]]
+  );
   const maxInstantDb = Math.max(left.instantDb, right.instantDb);
   const ariaValueNow = Number.isFinite(maxInstantDb)
     ? Math.max(-60, Math.min(0, Number(maxInstantDb.toFixed(1))))
@@ -277,6 +292,7 @@ export const MasterOutputLedMeter: React.FC<MasterOutputLedMeterProps> = React.m
       data-testid={testId}
       data-meter-mode={activeMode}
       data-clip={clipLit ? 'true' : 'false'}
+      onClick={resetClip}
       aria-label={
         meterLabel
           ? `Medidor LED estéreo ${meterLabel}`
@@ -318,7 +334,7 @@ export const MasterOutputLedMeter: React.FC<MasterOutputLedMeterProps> = React.m
             data-testid="master-post-fader-led-l"
             className="w-[8px] flex flex-col justify-between gap-[1.5px] py-[0.5px]"
           >
-            {left.segments.map((seg) => {
+            {shownLeft.segments.map((seg) => {
               const active = seg.lit || seg.peakHold;
               const ecoLitColor = seg.isClip || seg.id === '-3'
                 ? '#ef4444'
@@ -350,7 +366,7 @@ export const MasterOutputLedMeter: React.FC<MasterOutputLedMeterProps> = React.m
             data-testid="master-post-fader-led-r"
             className="w-[8px] flex flex-col justify-between gap-[1.5px] py-[0.5px]"
           >
-            {right.segments.map((seg) => {
+            {shownRight.segments.map((seg) => {
               const active = seg.lit || seg.peakHold;
               const ecoLitColor = seg.isClip || seg.id === '-3'
                 ? '#ef4444'
@@ -379,8 +395,8 @@ export const MasterOutputLedMeter: React.FC<MasterOutputLedMeterProps> = React.m
           </div>
 
           <MasterLedScaleLabels
-            leftSegments={left.segments}
-            rightSegments={right.segments}
+            leftSegments={shownLeft.segments}
+            rightSegments={shownRight.segments}
             clipLit={clipLit}
             eco={lowPowerMode}
           />

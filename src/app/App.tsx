@@ -6,17 +6,15 @@ import {
 } from '../audio/AudioStandard';
 import {
   buildProjectSaveArtifactsAsync,
+  listLocalProjectRecords,
   deleteLocalProjectRecord,
   getLocalProjectRecord,
-  listLocalProjectRecords,
   openProjectFromDirectory,
   parsePortableProjectBundle,
   pickProjectDirectoryWithBrowserUi,
   ProjectAutosaveCoordinator,
   type ProjectDirectoryAdapter,
   type ProjectOpenInspection,
-  ProjectSaveIncrementalCache,
-  saveLocalProjectRecord,
   saveProjectCopyToDirectory,
   saveProjectToDirectory,
   serializePortableProjectBundleAsync,
@@ -66,6 +64,7 @@ import {
 import { ensureThreeChannelInsertSlots } from '../routing/UniversalRoutingEngine';
 import { TAPE_PROFILES, TapeFormulationId } from '../dsp/tape/TapeProfiles';
 import { CassetteBay244 } from '../ui/cassette/CassetteBay244';
+import { StartupProjectDialog } from '../ui/dialogs/StartupProjectDialog';
 import { UiDragCoalesceProvider } from '../ui/controls/UiDragCoalesceContext';
 import { MeterBridge244 } from '../ui/meters/MeterBridge244';
 import { ChannelStrip244 } from '../ui/mixer/ChannelStrip244';
@@ -438,6 +437,9 @@ export const App: React.FC = () => {
   const openDialogRef = useRef(openDialog);
   openDialogRef.current = openDialog;
   const [projectDialogMode, setProjectDialogMode] = useState<ProjectDialogMode>('new');
+  const [showStartupProject, setShowStartupProject] = useState(
+    () => typeof window !== 'undefined' && Boolean((window as { teac144Desktop?: { projectFiles?: unknown } }).teac144Desktop?.projectFiles)
+  );
   const [cassetteDialogInitialTab, setCassetteDialogInitialTab] =
     useState<CassetteSessionDialogTab>('cassettes');
   const [importDialogState, setImportDialogState] =
@@ -557,12 +559,13 @@ export const App: React.FC = () => {
     });
   }, [refreshSnapshot]);
 
+  // Los proyectos nuevos se guardan solo en la carpeta elegida. Los antiguos del
+  // almacenamiento interno se siguen listando para poder abrirlos; no se borran.
   const refreshLocalProjects = useCallback(async () => {
     try {
-      const list = await listLocalProjectRecords();
-      setLocalProjects(list);
+      setLocalProjects(await listLocalProjectRecords());
     } catch {
-      // ignore if IndexedDB unavailable
+      // IndexedDB no disponible
     }
   }, []);
 
@@ -579,9 +582,8 @@ export const App: React.FC = () => {
           if (runOpts.pickDirectoryIfUnlinked && !dirAdapter) {
             dirAdapter = await pickProjectDirectoryWithBrowserUi();
             if (!isCurrentEpoch()) return;
-            if (dirAdapter) {
-              projectDirectoryAdapterRef.current = dirAdapter;
-            }
+            if (!dirAdapter) throw new Error('Guardado cancelado: no se seleccionó una carpeta de proyecto.');
+            projectDirectoryAdapterRef.current = dirAdapter;
           }
 
           const snap = engine.getSnapshot();
@@ -605,7 +607,7 @@ export const App: React.FC = () => {
             trackRevisions: pcm.trackRevisions,
             incrementalCache,
             detectedDevices: snap.audioInputDevices,
-            createBackup: runOpts.createBackup ?? true,
+            createBackup: false,
             shouldAbort:
               runOpts.reason === 'autosave'
                 ? () => engine.isTransportActiveOrRecording() || !isCurrentEpoch()
@@ -624,12 +626,8 @@ export const App: React.FC = () => {
             savedAtIso = res.manifest.updatedAtIso;
           }
 
-          const localRes = await saveLocalProjectRecord(payload);
-          if (!isCurrentEpoch()) return;
           if (!dirAdapter) {
-            backupCreated = localRes.backupCreated;
-            skippedDuplicateBackup = localRes.skippedDuplicateBackup;
-            savedAtIso = localRes.record.updatedAtIso;
+            throw new Error('La sesión no tiene una carpeta de proyecto vinculada. Elegí una carpeta para guardar; TEAC 144 no guarda sesiones automáticamente en almacenamiento local.');
           }
 
           const dirtyAfterWrite =
@@ -668,7 +666,7 @@ export const App: React.FC = () => {
       if (engine.isTransportActiveOrRecording()) return;
       if (autosaveCoordinator.isSaving()) return;
       void handleSaveCurrentProject({
-        createBackup: true,
+        createBackup: false,
         pickDirectoryIfUnlinked: false,
         reason: 'autosave',
       }).catch(() => {});
@@ -703,7 +701,7 @@ export const App: React.FC = () => {
       if (engine.isTransportActiveOrRecording() || autosaveCoordinator.isSaving()) return;
       if (!autosaveCoordinator.hasDeferredAutosave() && !autosaveCoordinator.isDirty()) return;
       void handleSaveCurrentProject({
-        createBackup: true,
+        createBackup: false,
         pickDirectoryIfUnlinked: false,
         reason: 'autosave',
       }).catch(() => {});
@@ -733,8 +731,10 @@ export const App: React.FC = () => {
       pickDirectory: boolean;
     }) => {
       let chosenDir: ProjectDirectoryAdapter | null = null;
-      if (params.pickDirectory) {
-        chosenDir = await pickProjectDirectoryWithBrowserUi();
+      chosenDir = await pickProjectDirectoryWithBrowserUi();
+      if (!chosenDir) throw new Error('Creación cancelada: no se seleccionó una carpeta de proyecto. No se creó ni guardó la sesión.');
+      if (await chosenDir.exists('Session/Proyecto.case')) {
+        throw new Error('Esa carpeta ya tiene un proyecto guardado. Elegí otra carpeta, o usá "Abrir proyecto".');
       }
       projectDirectoryAdapterRef.current = chosenDir;
 
@@ -766,7 +766,7 @@ export const App: React.FC = () => {
       activeProjectRef.current = nextProjState;
       setSnapshot((prev) => reconcileUiSnapshot(prev, engine.getSnapshot()));
       await handleSaveCurrentProject({
-        createBackup: true,
+        createBackup: false,
         pickDirectoryIfUnlinked: false,
         reason: 'lifecycle',
       });
@@ -775,14 +775,14 @@ export const App: React.FC = () => {
   );
 
   const handleSaveProjectCopy = useCallback(
-    async (newName: string, useDirectory: boolean) => {
+    async (newName: string, _useDirectory: boolean) => {
       const snap = engine.getSnapshot();
       const pcm = await engine.getTrackPcmBuffers();
       const basePayload = {
         name: newName,
         machineId: snap.machineProfile.machineId,
         sampleRate: resolveSessionSampleRate(snap.session.sampleRate),
-        storageMode: useDirectory ? ('directory' as const) : ('indexeddb' as const),
+        storageMode: _useDirectory ? ('directory' as const) : ('indexeddb' as const),
         autosaveEnabled: activeProjectRef.current.autosaveEnabled,
         session: snap.session,
         cassette: snap.cassette,
@@ -791,19 +791,11 @@ export const App: React.FC = () => {
         tapeInstanceId: pcm.tapeInstanceId,
         trackRevisions: pcm.trackRevisions,
         detectedDevices: snap.audioInputDevices,
-        createBackup: true,
+        createBackup: false,
       };
-      if (useDirectory) {
-        const targetDir = await pickProjectDirectoryWithBrowserUi();
-        if (!targetDir) return;
-        await saveProjectCopyToDirectory(targetDir, { ...basePayload, newName });
-      }
-      const copyId = `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      await saveLocalProjectRecord({
-        ...basePayload,
-        incrementalCache: new ProjectSaveIncrementalCache(),
-        projectId: copyId,
-      });
+      const targetDir = await pickProjectDirectoryWithBrowserUi();
+      if (!targetDir) throw new Error('Copia cancelada: no se seleccionó una carpeta de destino.');
+      await saveProjectCopyToDirectory(targetDir, { ...basePayload, createBackup: false, newName });
       await refreshLocalProjects();
     },
     [engine, refreshLocalProjects]
@@ -811,7 +803,7 @@ export const App: React.FC = () => {
 
   const handleOpenProjectFromDirectory = useCallback(async () => {
     const adapter = await pickProjectDirectoryWithBrowserUi();
-    if (!adapter) return;
+    if (!adapter) throw new Error('Apertura cancelada: no se seleccionó una carpeta de proyecto.');
     await engine.ensureAudioInputDevices().catch(() => {});
     const { inspection, trackBuffers } = await openProjectFromDirectory(
       adapter,
@@ -2551,6 +2543,16 @@ export const App: React.FC = () => {
     refreshSnapshot();
   }, [engine, refreshSnapshot]);
 
+  const handleToggleSoundCard = useCallback(async () => {
+    if (!engine.getSnapshot().micConnected) {
+      await handleConnectMicrophone();
+      return;
+    }
+    setRecordingError(null);
+    await engine.disconnectSoundCard();
+    refreshSnapshot();
+  }, [engine, handleConnectMicrophone, refreshSnapshot]);
+
   const handleEnsureAudioDevices = useCallback(() => {
     void engine.ensureAudioInputDevices();
   }, [engine]);
@@ -3281,7 +3283,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             data-testid="quick-save-project-btn"
-            onClick={() => void handleSaveCurrentProject({ createBackup: true })}
+            onClick={() => void handleSaveCurrentProject({ createBackup: false })}
             title={
               activeProject.dirty
                 ? 'Hay cambios sin guardar en el proyecto actual'
@@ -3349,7 +3351,7 @@ export const App: React.FC = () => {
             title={
               lowPowerVisualMode
                 ? 'Modo visual ECO activo: carretes estáticos, medidores 10 FPS y timeline 6.7 FPS (audio sin cambios). Clic para desactivar en esta sesión.'
-                : 'Modo visual ECO desactivado: carretes animados y tasa visual normal (audio sin cambios). Clic para reactivar ECO.'
+                : 'Modo visual ECO desactivado: carretes animados y tasa visual normal (audio sin cambios). Clic para activar ECO.'
             }
             style={
               lowPowerVisualMode
@@ -4066,7 +4068,7 @@ export const App: React.FC = () => {
                     onChangeFostexMeterMode={handleChangeFostexMeterMode}
                     onChangeFostexTrackRecordState={handleChangeFostexTrackRecordState}
                     onChangeRecordingMode={handleChangeRecordingMode}
-                    onConnectMicrophone={handleConnectMicrophone}
+                    onConnectMicrophone={handleToggleSoundCard}
                     onDismissAudioInputError={handleDismissAudioInputError}
                     onTriggerSynthNote={handleTriggerSynthNote}
                   />
@@ -4757,6 +4759,28 @@ export const App: React.FC = () => {
             />
           );
         })()}
+
+        {showStartupProject && (
+          <StartupProjectDialog
+            onCreate={async (name) => {
+              await handleCreateNewProject({
+                name,
+                machineId: activeMachineId,
+                sampleRate: resolveSessionSampleRate(session.sampleRate),
+                formulationId: cassette.formulationId,
+                lengthCode: cassette.lengthCode,
+                seedDemo: false,
+                pickDirectory: true,
+              });
+              setShowStartupProject(false);
+            }}
+            onOpen={async () => {
+              await handleOpenProjectFromDirectory();
+              setShowStartupProject(false);
+            }}
+            onSkip={() => setShowStartupProject(false)}
+          />
+        )}
 
         {openDialog === 'projects' && (
           <ProjectManagerDialog
