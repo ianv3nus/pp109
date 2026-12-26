@@ -30,6 +30,8 @@ export interface TapeTimelinePanelProps {
   loop?: LoopRangeState;
   loopError?: string | null;
   nominalSpeedMetersPerSec: number;
+  /** Desvío de velocidad activo (rueda PITCH): cambia los tiempos que se muestran, no el contador. */
+  pitchFraction?: number;
   counterDigits?: 3 | 4;
   counterTextOverride?: string;
   formatCounterText?: (positionMeters: number, zeroReferenceMeters: number) => string;
@@ -380,6 +382,7 @@ interface TimelineLivePlayheadProps {
   scrubMeters: number | null;
   effectiveSpanMeters: number;
   safeSpeedMps: number;
+  timeSpeedMps: number;
   counterDigits: 3 | 4;
   counterTextOverride?: string;
   formatCounterText?: (positionMeters: number, zeroReferenceMeters: number) => string;
@@ -395,6 +398,7 @@ const TimelineLivePlayhead = React.memo(
         scrubMeters,
         effectiveSpanMeters,
         safeSpeedMps,
+        timeSpeedMps,
         counterDigits,
         counterTextOverride,
         formatCounterText,
@@ -440,7 +444,7 @@ const TimelineLivePlayhead = React.memo(
             const ariaNow = Number.isFinite(displayedMeters)
               ? Number(displayedMeters.toFixed(2))
               : 0;
-            const elapsedSeconds = displayedMeters / safeSpeedMps;
+            const elapsedSeconds = displayedMeters / timeSpeedMps;
             const relMeters = displayedMeters - zeroMeters;
             const counterModulus = counterDigits === 4 ? 10000 : 1000;
             const rawCounts = Math.round((relMeters / safeSpeedMps) * 2.5);
@@ -463,6 +467,7 @@ const TimelineLivePlayhead = React.memo(
           effectiveSpanMeters,
           timelineTrackRef,
           safeSpeedMps,
+          timeSpeedMps,
           counterDigits,
           formatCounterText,
           counterTextOverride,
@@ -585,6 +590,7 @@ export const TapeTimelinePanel: React.FC<TapeTimelinePanelProps> = React.memo(
     loop = { enabled: false, inMeters: null, outMeters: null },
     loopError = null,
     nominalSpeedMetersPerSec,
+    pitchFraction = 0,
     counterDigits = 3,
     counterTextOverride,
     formatCounterText,
@@ -651,6 +657,7 @@ export const TapeTimelinePanel: React.FC<TapeTimelinePanelProps> = React.memo(
     const lowPowerMode = useLowPowerVisualMode();
     const cassetteCode = cassette?.lengthCode ?? 'C-60';
     const safeSpeedMps = Math.max(0.001, nominalSpeedMetersPerSec);
+    const timeSpeedMps = safeSpeedMps * (1 + pitchFraction);
 
     const baseSpanMeters = useMemo(
       () =>
@@ -749,7 +756,7 @@ export const TapeTimelinePanel: React.FC<TapeTimelinePanelProps> = React.memo(
       ? formatCounterText(currentDisplayedMeters, transport.zeroReferenceMeters)
       : `${rawCounts < 0 ? '-' : ''}${String(absCounts).padStart(counterDigits, '0')}`;
     const counterText = counterTextOverride ?? computedCounterText;
-    const initialElapsedSeconds = currentDisplayedMeters / safeSpeedMps;
+    const initialElapsedSeconds = currentDisplayedMeters / timeSpeedMps;
 
     const clientXToMeters = useCallback(
       (clientX: number): number => {
@@ -915,7 +922,7 @@ export const TapeTimelinePanel: React.FC<TapeTimelinePanelProps> = React.memo(
               ref={timeReadoutRef}
               initialPositionMeters={transport.positionMeters}
               scrubMeters={scrubMeters}
-              safeSpeedMps={safeSpeedMps}
+              safeSpeedMps={timeSpeedMps}
               effectiveSpanMeters={effectiveSpanMeters}
             />
           </div>
@@ -1002,7 +1009,7 @@ export const TapeTimelinePanel: React.FC<TapeTimelinePanelProps> = React.memo(
                     >
                       IN{' '}
                       {loop.inMeters !== null
-                        ? formatTimelineMmSs(loop.inMeters / safeSpeedMps)
+                        ? formatTimelineMmSs(loop.inMeters / timeSpeedMps)
                         : '--:--'}
                     </button>
                     {loop.inMeters !== null && (
@@ -1048,7 +1055,7 @@ export const TapeTimelinePanel: React.FC<TapeTimelinePanelProps> = React.memo(
                     >
                       OUT{' '}
                       {loop.outMeters !== null
-                        ? formatTimelineMmSs(loop.outMeters / safeSpeedMps)
+                        ? formatTimelineMmSs(loop.outMeters / timeSpeedMps)
                         : '--:--'}
                     </button>
                     {loop.outMeters !== null && (
@@ -1094,7 +1101,7 @@ export const TapeTimelinePanel: React.FC<TapeTimelinePanelProps> = React.memo(
                   style={{ color: loop.enabled ? 'var(--case-ok)' : 'var(--case-accent)' }}
                   className="font-semibold whitespace-nowrap"
                 >
-                  {((loop.outMeters! - loop.inMeters!) / safeSpeedMps).toFixed(1)}s
+                  {((loop.outMeters! - loop.inMeters!) / timeSpeedMps).toFixed(1)}s
                 </span>
               )}
             </div>
@@ -1270,6 +1277,7 @@ export const TapeTimelinePanel: React.FC<TapeTimelinePanelProps> = React.memo(
             scrubMeters={scrubMeters}
             effectiveSpanMeters={effectiveSpanMeters}
             safeSpeedMps={safeSpeedMps}
+            timeSpeedMps={timeSpeedMps}
             counterDigits={counterDigits}
             counterTextOverride={counterTextOverride}
             formatCounterText={formatCounterText}

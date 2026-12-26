@@ -14362,6 +14362,78 @@ export class AudioEngine {
     return { ok: true };
   }
 
+  /** Cambia la duración del cassette montado conservando las tomas. */
+  public setCassetteLength(lengthCode: CassetteLengthCode): { ok: boolean; error?: string } {
+    if (lengthCode === this.cassette.lengthCode) return { ok: true };
+    if (this.isPrimaryTapeWriteProtected()) {
+      return { ok: false, error: this.getPrimaryTapeWriteBlockError() };
+    }
+    this.stop();
+    if (this.teacColorRunner) {
+      return { ok: false, error: 'Todavía se está aplicando el color de cinta a la última toma. Probá de nuevo en unos segundos.' };
+    }
+    const next = createCassetteState({
+      id: this.cassette.id,
+      label: this.cassette.shellState?.label ?? this.cassette.id,
+      formulationId: this.cassette.formulationId,
+      lengthCode,
+      hardwareConfig: this.hardwareConfig,
+    });
+    const recordedEnd = Math.max(
+      0,
+      ...this.session.tracks.flatMap((track) => track.recordings.map((r) => r.endPosition))
+    );
+    if (recordedEnd > next.totalLengthMeters) {
+      return { ok: false, error: `Hay tomas más largas que una cinta ${lengthCode}: no se puede acortar sin perderlas.` };
+    }
+    const oldTape = this.tape;
+    const tape = new SparseTapeMedium(
+      next.totalLengthMeters,
+      this.hardwareConfig.cassette.defaultFormatSpec.nominalSpeedMetersPerSec,
+      this.session.sampleRate,
+      this.hardwareConfig.controls.trackCount
+    );
+    const block = new Float32Array(TAPE_CHUNK_SAMPLES);
+    for (let t = 0; t < oldTape.trackCount; t++) {
+      for (const chunkId of oldTape.getAllocatedChunkIds(t)) {
+        const start = chunkId * TAPE_CHUNK_SAMPLES;
+        const length = Math.min(TAPE_CHUNK_SAMPLES, tape.totalSamplesPerTrack - start);
+        if (length <= 0) continue;
+        oldTape.readBlock(t, start, block, length);
+        tape.writeBlock(t, start, block, length);
+      }
+    }
+    const transportState = this.transport.getSnapshot();
+    this.cassette = {
+      ...this.cassette,
+      lengthCode: next.lengthCode,
+      totalLengthMeters: next.totalLengthMeters,
+      durationMinutes: next.durationMinutes,
+      currentPositionMeters: Math.min(transportState.positionMeters, next.totalLengthMeters),
+    };
+    this.tape = tape;
+    this.transport = new TransportEngine(
+      this.cassette.totalLengthMeters,
+      this.hardwareConfig.transport,
+      this.hardwareConfig.cassette.defaultFormatSpec,
+      extractTransportControls(this.hardwareConfig.controls)
+    );
+    this.transport.restoreSnapshot({ ...transportState, positionMeters: this.cassette.currentPositionMeters });
+    this.transport.setMediumWowFlutterPercent(getActiveMediumAdditionalWowFlutterPercent());
+    this.session.transport = this.transport.getSnapshot();
+    this.releaseLocalKernel();
+    if (this.audioBackend === 'scriptprocessor-fallback') {
+      this.ensureLocalKernelSynced(true);
+    }
+    this.workletTapeEpoch.primary += 1;
+    this.resetWorkletDeckSyncState('primary');
+    this.syncSessionToKernel(true, 'full');
+    this.recomputeTrackSignalActivity();
+    this.persistCurrentWorkspaceToCase();
+    this.notifyAllListeners();
+    return { ok: true };
+  }
+
   public insertNewBlankCassette(params: {
     label: string;
     formulationId: TapeFormulationId;

@@ -2658,6 +2658,15 @@ export const App: React.FC = () => {
     [engine, refreshSnapshot]
   );
 
+  const handleChangeCassetteLength = useCallback(
+    (lengthCode: CassetteLengthCode) => {
+      const res = engine.setCassetteLength(lengthCode);
+      setRecordingError(res.ok ? null : res.error ?? null);
+      refreshSnapshot();
+    },
+    [engine, refreshSnapshot]
+  );
+
   const handleSeekMeters = useCallback(
     (targetMeters: number) => {
       engine.seekToMeters(targetMeters);
@@ -4094,6 +4103,7 @@ export const App: React.FC = () => {
                     onTogglePitchEnabled={handleTogglePitchEnabled}
                     onChangeTapeSpeed={handleChangeTapeSpeed}
                     onChangeFormulation={handleChangeFormulation}
+                    onChangeLength={handleChangeCassetteLength}
                     onSeekMeters={handleSeekMeters}
                     onSetLoopIn={handleSetLoopIn}
                     onSetLoopOut={handleSetLoopOut}

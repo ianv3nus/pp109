@@ -1,3 +1,4 @@
+import type { CassetteLengthCode } from '../../cassette/CassetteFormat';
 import React, { useEffect, useRef, useState } from 'react';
 import { CassetteState } from '../../cassette/Cassette';
 import {
@@ -45,6 +46,7 @@ interface CassetteBay244Props {
   onTogglePitchEnabled?: (enabled: boolean) => void;
   onChangeTapeSpeed?: (ips: 1.875 | 3.75) => void;
   onChangeFormulation: (formulationId: TapeFormulationId) => void;
+  onChangeLength?: (lengthCode: CassetteLengthCode) => void;
   onSeekMeters: (targetMeters: number) => void;
   onSetLoopIn?: (meters: number | null) => void;
   onSetLoopOut?: (meters: number | null) => void;
@@ -637,6 +639,7 @@ export const CassetteBay244: React.FC<CassetteBay244Props> = React.memo(({
   onTogglePitchEnabled,
   onChangeTapeSpeed,
   onChangeFormulation,
+  onChangeLength,
   onSeekMeters,
   onSetLoopIn,
   onSetLoopOut,
@@ -844,6 +847,23 @@ export const CassetteBay244: React.FC<CassetteBay244Props> = React.memo(({
                     ))}
                   </optgroup>
                 </select>
+                {onChangeLength && (
+                  <select
+                    aria-label="Duración del cassette"
+                    data-testid="cassette-length-select"
+                    value={cassette.lengthCode}
+                    disabled={Boolean(cassette.isPermanentReference)}
+                    onChange={(e) => onChangeLength(e.target.value as CassetteLengthCode)}
+                    title="Duración de la cinta (se conservan las tomas)"
+                    className="case-select px-1 py-0 text-[8.5px] font-mono font-bold cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed leading-tight"
+                  >
+                    {hardwareConfig.cassette.supportedLengths.map((code) => (
+                      <option key={code} value={code}>
+                        {code}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <span
                   data-testid="cassette-eq-badge"
                   style={{
@@ -1061,6 +1081,7 @@ export const CassetteBay244: React.FC<CassetteBay244Props> = React.memo(({
         loop={loop}
         loopError={loopError}
         nominalSpeedMetersPerSec={nominalSpeedMetersPerSec}
+        pitchFraction={effectivePitchFraction}
         counterDigits={counterDigits as 3 | 4}
         onSeekMeters={onSeekMeters}
         onSetLoopIn={onSetLoopIn}
