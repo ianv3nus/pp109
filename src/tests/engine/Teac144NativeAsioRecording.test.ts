@@ -138,7 +138,7 @@ function createNativeBridge(): CaseNativeAudioBridgeGlobal {
 /** Puente de prueba que hace de worker ASIO: entrega los mensajes a un núcleo DSP real. */
 function createLoopedBridge() {
   let listener: (msg: any) => void = () => {};
-  const core = new WorkletProcessorCore(44100, (msg) => listener(structuredClone(msg)));
+  const core = new WorkletProcessorCore(44100, (msg) => listener(structuredClone(msg)), undefined, 'teac-144', { projectSampleRate: 44100 });
   const maps: number[][] = [];
   const bridge: any = {
     ...createNativeBridge(),
@@ -174,6 +174,10 @@ describe('TEAC 144 con ASIO: conectar, asignar y grabar', () => {
       workletModuleUrl: '/mock/teac144.js',
       mediaDevices: harness.mediaDevices,
     });
+    // Como en la aplicación real: al conectar la placa la app ya va por otra época de cinta
+    // y el worker ya recibió mensajes, así que conserva su cinta en vez de reiniciarla.
+    core.handleMessage({ type: 'eraseTrackRange', trackIndex: 0, startSample: 0, endSample: 1 });
+    (engine as any).workletTapeEpoch.primary = 3;
     try {
       const connected = await engine.connectMicrophone();
       expect(connected.ok).toBe(true);
@@ -235,6 +239,31 @@ describe('TEAC 144 con ASIO: conectar, asignar y grabar', () => {
     } finally {
       engine.dispose();
       delete (globalThis as any).__CASE_NATIVE_AUDIO_BRIDGE__;
+    }
+  });
+
+  it('el DSP que conserva su cinta adopta la época de la aplicación', async () => {
+    const harness = createNativeIsolationHarness();
+    const out: any[] = [];
+    const core = new WorkletProcessorCore(44100, (msg) => out.push(structuredClone(msg)), undefined, 'teac-144', { projectSampleRate: 44100 });
+    const engine = new AudioEngine(undefined, {
+      machineId: 'teac-144',
+      sampleRate: 44100,
+      createAudioContext: harness.createAudioContext,
+      createWorkletNode: harness.createWorkletNode,
+      workletModuleUrl: '/mock/teac144.js',
+      mediaDevices: harness.mediaDevices,
+    });
+    try {
+      (engine as any).workletTapeEpoch.primary = 3;
+      const init = (engine as any).buildInitStateMessage(true, true);
+      // El worker ya recibió algo antes, así que no reinicia su cinta al llegar initState.
+      core.handleMessage({ type: 'eraseTrackRange', trackIndex: 0, startSample: 0, endSample: 1 });
+      core.handleMessage(structuredClone(init));
+      core.handleMessage({ type: 'requestTapeSync', requestId: 'r1' });
+      expect(out.filter((m) => m.type === 'tapeSync').map((m) => m.tapeEpoch)).toEqual([3]);
+    } finally {
+      engine.dispose();
     }
   });
 });

@@ -77,6 +77,9 @@ export async function renderTeac144Color(
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
+  // Una zona sin señal no se reescribe: no hay nada que colorear y nunca debe borrar audio.
+  if (original.every((v) => v === 0)) return null;
+
   // Fundido corto en los bordes para que un punch-in no haga clic.
   const fade = Math.min(Math.round(sampleRate * 0.005), Math.floor(out.length / 2));
   for (let i = 0; i < fade; i++) {

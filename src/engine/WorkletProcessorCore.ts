@@ -2316,6 +2316,13 @@ export class WorkletProcessorCore {
             this.kernel.setPerformanceProfile(this.performanceProfile);
             this.telemetryMsg.telemetry = createIdleTelemetrySnapshot(this.kernel.channelCount);
             this.resetSrcResamplers();
+          } else {
+            // Se conserva la cinta, pero hay que adoptar la época de la aplicación: si no coinciden,
+            // la aplicación descarta todo el audio grabado que se le devuelve.
+            if (m.tapeEpoch !== undefined) this.getDeckSyncState('primary').tapeEpoch = m.tapeEpoch;
+            if (m.secondaryTapeEpoch !== undefined) {
+              this.getDeckSyncState('secondary').tapeEpoch = m.secondaryTapeEpoch;
+            }
           }
           if (m.performanceProfile) {
             this.applyPerformanceProfile(m.performanceProfile);

@@ -2767,8 +2767,8 @@ export class AudioEngine {
     }
   }
 
-  public async syncWorkletTapeToMain(full = false, timeoutMs = 400): Promise<void> {
-    if ((!this.workletNode || this.audioBackend !== 'audioworklet') && !this.nativeAudioEngaged) return;
+  public async syncWorkletTapeToMain(full = false, timeoutMs = 400): Promise<boolean> {
+    if ((!this.workletNode || this.audioBackend !== 'audioworklet') && !this.nativeAudioEngaged) return true;
     const syncDeck = async (deck: 'primary' | 'secondary'): Promise<boolean> => {
       const attempt = async (retryUnacked: boolean): Promise<boolean> => {
         const requestId = `sync-${deck}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -2825,6 +2825,7 @@ export class AudioEngine {
     if (primaryOk && !this.isTransportActiveOrRecording()) {
       this.workletMayHavePendingTapeSync = false;
     }
+    return primaryOk;
   }
 
   private releaseLocalKernel(): void {
@@ -4624,6 +4625,9 @@ export class AudioEngine {
       await this.changeSessionSampleRate(targetRate, { createBackupCassette: false });
     }
 
+    // Antes de cambiar de motor se trae la cinta del que está activo; después se le entrega completa al nuevo.
+    const tapeInHost = await this.syncWorkletTapeToMain(false, 2000);
+
     const result = await bridge.configureAndStart({
       deviceId: config.deviceId,
       backendPreference: selection,
@@ -4664,7 +4668,7 @@ export class AudioEngine {
       }
       this.syncAudioRateStatus(result.status.sampleRateHz || targetRate);
       this.workletSyncedState = null;
-      this.postWorkletMessage(this.buildInitStateMessage(true, true));
+      this.postWorkletMessage(this.buildInitStateMessage(true, !tapeInHost));
       this.sendNativeInputMap();
       if (this.inspectedReelTapeSlotId !== null) {
         this.postWorkletMessage({
@@ -4685,6 +4689,7 @@ export class AudioEngine {
 
   public async stopNativeAudioBackend(): Promise<void> {
     const bridge = this.bindNativeBridgeListenersIfAvailable();
+    const tapeInHost = this.nativeAudioEngaged ? await this.syncWorkletTapeToMain(false, 2000) : false;
     this.nativeAudioEngaged = false;
     if (bridge && typeof bridge.stopStream === 'function') {
       try {
@@ -4708,7 +4713,7 @@ export class AudioEngine {
         // ignore
       }
       this.workletSyncedState = null;
-      this.postWorkletMessage(this.buildInitStateMessage(true, true));
+      this.postWorkletMessage(this.buildInitStateMessage(true, !tapeInHost));
       this.sendNativeInputMap();
     }
     this.recomputeAndPushLatencyCompensation(true);
@@ -15476,8 +15481,14 @@ export class AudioEngine {
         await wait(200);
         continue;
       }
-      await this.syncWorkletTapeToMain(false, 2000);
+      const tapeInHost = await this.syncWorkletTapeToMain(false, 2000);
       const job = this.teacColorQueue[0];
+      // Sin la toma completa en la aplicación no se toca la cinta: se conserva el audio sin color.
+      if (!tapeInHost) {
+        this.teacColorQueue.shift();
+        this.audioEngineError = 'No se pudo aplicar el color de cinta: la toma se conserva sin color.';
+        continue;
+      }
       if (job.tape !== this.tape) {
         this.teacColorQueue.shift();
         continue;
@@ -15490,9 +15501,29 @@ export class AudioEngine {
       if (!rendered || job.tape !== this.tape) continue;
       this.tape.writeBlock(job.trackIndex, rendered.startSample, rendered.data, rendered.data.length);
       this.recomputeTrackSignalActivity();
-      this.syncSessionToKernel(true, 'tracks', [job.trackIndex]);
+      this.sendTapeRegionToKernel(job.trackIndex, rendered.startSample, rendered.data);
       this.onUpdate?.();
     }
+  }
+
+  /** Reemplaza en el DSP solo la zona procesada, sin borrar el resto de la pista. */
+  private sendTapeRegionToKernel(trackIndex: number, startSample: number, data: Float32Array): void {
+    if (this.kernel) this.applySessionStateToLocalKernel(true);
+    const binaryChunks: WorkletTapeChunk[] = [];
+    for (let pos = 0; pos < data.length; ) {
+      const at = startSample + pos;
+      const chunkId = Math.floor(at / TAPE_CHUNK_SAMPLES);
+      const offset = at - chunkId * TAPE_CHUNK_SAMPLES;
+      const length = Math.min(data.length - pos, TAPE_CHUNK_SAMPLES - offset);
+      binaryChunks.push({ trackIndex, chunkId, offset, data: data.slice(pos, pos + length), deck: 'primary' });
+      pos += length;
+    }
+    this.postWorkletMessage({
+      type: 'loadTapeChunks',
+      totalLengthMeters: this.cassette.totalLengthMeters,
+      binaryChunks,
+      replaceExisting: false,
+    });
   }
 
   /** Espera a que las tomas pendientes tengan el color aplicado (guardar, exportar, mezclar). */
