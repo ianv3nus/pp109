@@ -2553,6 +2553,22 @@ export const App: React.FC = () => {
     refreshSnapshot();
   }, [engine, handleConnectMicrophone, refreshSnapshot]);
 
+  const [asioBufferFrames, setAsioBufferFrames] = useState(() =>
+    engine.getPreferredNativeBufferFrames()
+  );
+
+  const handleChangeAsioBuffer = useCallback(
+    async (frames: 256 | 512) => {
+      engine.setPreferredNativeBufferFrames(frames);
+      setAsioBufferFrames(frames);
+      // Con la placa en línea se reconecta para que el driver tome el nuevo tamaño.
+      if (!engine.getSnapshot().micConnected) return;
+      await engine.disconnectSoundCard();
+      await handleConnectMicrophone();
+    },
+    [engine, handleConnectMicrophone]
+  );
+
   const handleEnsureAudioDevices = useCallback(() => {
     void engine.ensureAudioInputDevices();
   }, [engine]);
@@ -4077,6 +4093,8 @@ export const App: React.FC = () => {
                     onChangeFostexMeterMode={handleChangeFostexMeterMode}
                     onChangeFostexTrackRecordState={handleChangeFostexTrackRecordState}
                     onChangeRecordingMode={handleChangeRecordingMode}
+                    bufferFrames={"__CASE_NATIVE_AUDIO_BRIDGE__" in window ? asioBufferFrames : undefined}
+                    onChangeBufferFrames={(frames) => void handleChangeAsioBuffer(frames)}
                     onConnectMicrophone={handleToggleSoundCard}
                     onDismissAudioInputError={handleDismissAudioInputError}
                     onTriggerSynthNote={handleTriggerSynthNote}

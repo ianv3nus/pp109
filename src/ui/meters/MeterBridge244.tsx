@@ -63,6 +63,9 @@ interface MeterBridge244Props {
   ) => void;
   onChangeRecordingMode: (mode: RecordingMode) => void;
   onConnectMicrophone: () => void;
+  /** Buffer ASIO elegido; solo en la app de escritorio. */
+  bufferFrames?: 256 | 512;
+  onChangeBufferFrames?: (frames: 256 | 512) => void;
   onDismissAudioInputError?: () => void;
   onTriggerSynthNote: (freqHz: number) => void;
 }
@@ -1011,6 +1014,8 @@ export const MeterBridge244: React.FC<MeterBridge244Props> = React.memo(({
   onChangeFostexTrackRecordState,
   onChangeRecordingMode,
   onConnectMicrophone,
+  bufferFrames,
+  onChangeBufferFrames,
   onDismissAudioInputError,
   onTriggerSynthNote,
 }) => {
@@ -1520,6 +1525,20 @@ export const MeterBridge244: React.FC<MeterBridge244Props> = React.memo(({
           >
             {micConnected ? '● Placa en línea · Desconectar' : 'Conectar / Detectar Placa'}
           </button>
+
+          {bufferFrames !== undefined && onChangeBufferFrames && (
+            <select
+              value={bufferFrames}
+              onChange={(e) => onChangeBufferFrames(e.target.value === '512' ? 512 : 256)}
+              className="case-drawn-btn px-1 py-0 text-[8px] font-mono shrink-0 cursor-pointer leading-tight"
+              data-testid="asio-buffer-select"
+              aria-label="Buffer de la placa"
+              title="Buffer ASIO. 256: menor retardo. 512: menos cortes en equipos modestos."
+            >
+              <option value={256}>Buffer 256 · rápido</option>
+              <option value={512}>Buffer 512 · estable</option>
+            </select>
+          )}
 
           <span
             style={{ color: 'var(--case-ink-muted)' }}

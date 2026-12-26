@@ -479,6 +479,17 @@ const loadedAudioWorkletModulesByContext = new WeakMap<
 
 /** Debe coincidir con ASIO_MAX_INPUT_CHANNELS de desktop/asioSharedLayout.ts. */
 const NATIVE_ASIO_CAPTURE_CHANNELS = 6;
+/** Intervalo mínimo entre envíos al DSP de un mismo control continuo (perillas y faders). */
+const CONTINUOUS_POST_INTERVAL_MS = 50;
+const NATIVE_BUFFER_STORAGE_KEY = 'teac144.asioBufferFrames';
+
+function loadPreferredNativeBufferFrames(): 256 | 512 {
+  try {
+    return globalThis.localStorage?.getItem(NATIVE_BUFFER_STORAGE_KEY) === '512' ? 512 : 256;
+  } catch {
+    return 256;
+  }
+}
 
 export class AudioEngine {
   private readonly caseHost: PortastudioCase;
@@ -1932,7 +1943,46 @@ export class AudioEngine {
     }, 0);
   }
 
+  private preferredNativeBufferFrames: 256 | 512 = loadPreferredNativeBufferFrames();
+  private readonly pendingContinuousPosts = new Map<string, WorkletInboundMessage>();
+  private continuousPostTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * Al arrastrar una perilla llegan decenas de cambios por segundo y cada envío al DSP por ASIO
+   * compite con el audio. Se manda el primero enseguida y después solo el último de cada control.
+   */
+  private postContinuousMessage(key: string, msg: WorkletInboundMessage): void {
+    if (!this.nativeAudioEngaged) {
+      this.postWorkletMessage(msg);
+      return;
+    }
+    if (this.continuousPostTimer !== null) {
+      this.pendingContinuousPosts.set(key, msg);
+      return;
+    }
+    this.postWorkletMessage(msg);
+    this.armContinuousPostTimer();
+  }
+
+  private armContinuousPostTimer(): void {
+    this.continuousPostTimer = setTimeout(() => {
+      this.continuousPostTimer = null;
+      if (this.pendingContinuousPosts.size === 0) return;
+      this.flushContinuousPosts();
+      this.armContinuousPostTimer();
+    }, CONTINUOUS_POST_INTERVAL_MS);
+  }
+
+  private flushContinuousPosts(): void {
+    const pending = [...this.pendingContinuousPosts.values()];
+    this.pendingContinuousPosts.clear();
+    for (const msg of pending) this.postWorkletMessage(msg);
+  }
+
   private postWorkletMessage(msg: WorkletInboundMessage): void {
+    // Cualquier otro mensaje (grabar, reproducir...) llega después de los ajustes pendientes.
+    const continuous = msg.type === 'channel' || msg.type === 'masterFader' || msg.type === 'pitch';
+    if (!continuous && this.pendingContinuousPosts.size > 0) this.flushContinuousPosts();
     const hasWebWorklet = Boolean(this.workletNode && this.audioBackend === 'audioworklet');
     const hasNativeDsp = Boolean(
       this.nativeAudioEngaged &&
@@ -9372,6 +9422,21 @@ export class AudioEngine {
    * Escritorio: intenta arrancar ASIO (menor latencia). Devuelve null si no hay puente,
    * no hay driver o no arranca, y entonces se usa la captura Web Audio de siempre.
    */
+  /** Tamaño de buffer ASIO elegido: 256 responde antes, 512 tolera mejor una máquina exigida. */
+  public getPreferredNativeBufferFrames(): 256 | 512 {
+    return this.preferredNativeBufferFrames;
+  }
+
+  /** Vale a partir de la próxima conexión de la placa. */
+  public setPreferredNativeBufferFrames(frames: 256 | 512): void {
+    this.preferredNativeBufferFrames = frames;
+    try {
+      globalThis.localStorage?.setItem(NATIVE_BUFFER_STORAGE_KEY, String(frames));
+    } catch {
+      // Sin almacenamiento: la elección dura lo que la sesión.
+    }
+  }
+
   private async tryConnectNativeAsio(): Promise<{ ok: boolean; channels: number } | null> {
     const bridge = this.bindNativeBridgeListenersIfAvailable();
     if (!bridge || typeof bridge.configureAndStart !== 'function') return null;
@@ -9394,7 +9459,7 @@ export class AudioEngine {
             deviceId: device.id,
             backendPreference: 'native-asio-bridge',
             sampleRateHz: this.session.sampleRate === 48000 ? 48000 : 44100,
-            preferredBufferFrames: 256,
+            preferredBufferFrames: this.preferredNativeBufferFrames,
           });
           if (this.nativeAudioEngaged) {
             this.applyAvailablePhysicalInputsCount(
@@ -15886,7 +15951,7 @@ export class AudioEngine {
     }
     this.session.mixer.channels[index] = { ...next };
     this.kernel?.setChannelState(index, next);
-    this.postWorkletMessage({ type: 'channel', index, params: { ...next } });
+    this.postContinuousMessage(`channel:${index}`, { type: 'channel', index, params: { ...next } });
     const chNum = index + 1;
     if (prev) {
       if (Math.abs(next.fader - prev.fader) > 1e-5) {
@@ -17439,7 +17504,7 @@ export class AudioEngine {
       this.session.mixer.masterFader = mm30.masterFader;
       if (pushKernelAndWorklet) {
         this.kernel?.setMasterFader(mm30.masterFader);
-        this.postWorkletMessage({ type: 'masterFader', value: mm30.masterFader });
+        this.postContinuousMessage('masterFader', { type: 'masterFader', value: mm30.masterFader });
         this.recordAutomationChangeIfArmed('master:fader', mm30.masterFader);
       }
     }
@@ -17715,7 +17780,7 @@ export class AudioEngine {
     if (Math.abs(next.mt44.requestedPitchFraction - prev.mt44.requestedPitchFraction) > 1e-6) {
       this.transport.setPitch(next.mt44.requestedPitchFraction);
       this.session.transport = this.transport.getSnapshot();
-      this.postWorkletMessage({ type: 'pitch', value: next.mt44.requestedPitchFraction });
+      this.postContinuousMessage('pitch', { type: 'pitch', value: next.mt44.requestedPitchFraction });
     }
     if (next.mt44.zeroReturnMode !== prev.mt44.zeroReturnMode) {
       this.transport.setZeroReturnMode(next.mt44.zeroReturnMode);
@@ -17944,7 +18009,7 @@ export class AudioEngine {
       this.session.mixer.masterFader = ext.xa5500.masterLevel;
       if (pushKernelAndWorklet) {
         this.kernel?.setMasterFader(ext.xa5500.masterLevel);
-        this.postWorkletMessage({ type: 'masterFader', value: ext.xa5500.masterLevel });
+        this.postContinuousMessage('masterFader', { type: 'masterFader', value: ext.xa5500.masterLevel });
         this.recordAutomationChangeIfArmed('master:fader', ext.xa5500.masterLevel);
       }
     }
@@ -18018,7 +18083,7 @@ export class AudioEngine {
     if (Math.abs(next.xd5500.pitchFraction - prev.xd5500.pitchFraction) > 1e-6) {
       this.transport.setPitch(next.xd5500.pitchFraction);
       this.session.transport = this.transport.getSnapshot();
-      this.postWorkletMessage({ type: 'pitch', value: next.xd5500.pitchFraction });
+      this.postContinuousMessage('pitch', { type: 'pitch', value: next.xd5500.pitchFraction });
     }
     const prevHostPhonesLevel = this.phonesLevelState;
     if (
@@ -18402,7 +18467,7 @@ export class AudioEngine {
     if (Math.abs(next.pitchFraction - prev.pitchFraction) > 1e-6) {
       this.transport.setPitch(next.pitchFraction);
       this.session.transport = this.transport.getSnapshot();
-      this.postWorkletMessage({ type: 'pitch', value: next.pitchFraction });
+      this.postContinuousMessage('pitch', { type: 'pitch', value: next.pitchFraction });
     }
     if (Math.abs(next.phonesLevel - prev.phonesLevel) > 1e-6) {
       this.phonesLevelState = next.phonesLevel;
@@ -18708,7 +18773,7 @@ export class AudioEngine {
       if (Math.abs(next.pitchFraction - prev.pitchFraction) > 1e-6) {
         this.transport.setPitch(next.pitchFraction);
         this.session.transport = this.transport.getSnapshot();
-        this.postWorkletMessage({ type: 'pitch', value: next.pitchFraction });
+        this.postContinuousMessage('pitch', { type: 'pitch', value: next.pitchFraction });
       }
       this.syncSessionMixerFromAriaR504Extension(next, true);
       this.kernel?.applyAriaR504Extension(next, immediate);
@@ -18813,7 +18878,7 @@ export class AudioEngine {
       if (Math.abs(nextAria.pitchFraction - prev.pitchFraction) > 1e-6) {
         this.transport.setPitch(nextAria.pitchFraction);
         this.session.transport = this.transport.getSnapshot();
-        this.postWorkletMessage({ type: 'pitch', value: nextAria.pitchFraction });
+        this.postContinuousMessage('pitch', { type: 'pitch', value: nextAria.pitchFraction });
       }
       this.syncSessionMixerFromAriaR504Extension(nextAria, true);
       this.kernel?.applyAriaR504MixerBayState(nextBay, immediate);
@@ -19002,12 +19067,12 @@ export class AudioEngine {
     if (Math.abs(next.pitchFraction - prev.pitchFraction) > 1e-6) {
       this.transport.setPitch(next.pitchFraction);
       this.session.transport = this.transport.getSnapshot();
-      this.postWorkletMessage({ type: 'pitch', value: next.pitchFraction });
+      this.postContinuousMessage('pitch', { type: 'pitch', value: next.pitchFraction });
     }
     if (Math.abs(next.masterFader - prev.masterFader) > 1e-6) {
       this.session.mixer.masterFader = next.masterFader;
       this.kernel?.setMasterFader(next.masterFader);
-      this.postWorkletMessage({ type: 'masterFader', value: next.masterFader });
+      this.postContinuousMessage('masterFader', { type: 'masterFader', value: next.masterFader });
       this.recordAutomationChangeIfArmed('master:fader', next.masterFader);
     }
     if (Math.abs(next.phonesLevel - prev.phonesLevel) > 1e-6) {
@@ -19218,7 +19283,7 @@ export class AudioEngine {
       }
     }
     this.kernel?.setMasterFader(value);
-    this.postWorkletMessage({ type: 'masterFader', value });
+    this.postContinuousMessage('masterFader', { type: 'masterFader', value });
     if (yamahaThresholdCrossed || clarionThresholdCrossed) {
       this.workletLatencyTelemetryDirty = true;
       this.recomputeAndPushLatencyCompensation();
@@ -19444,7 +19509,7 @@ export class AudioEngine {
         this.postWorkletMessage({ type: 'cutecMr402Extension', extension: next });
       }
     }
-    this.postWorkletMessage({ type: 'pitch', value: pitchFraction });
+    this.postContinuousMessage('pitch', { type: 'pitch', value: pitchFraction });
     this.notifyAllListeners();
   }
 
