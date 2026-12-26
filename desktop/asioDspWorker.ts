@@ -480,11 +480,24 @@ function readCaptureBlock(frames: number): boolean {
   return true;
 }
 
+/** Bloques seguidos con cola de más antes de recortar (evita recortar por una carrera puntual). */
+const RENDER_EXCESS_TOLERANCE_BLOCKS = 32;
+let excessRenderBlocks = 0;
 function writeRenderBlock(frames: number): boolean {
   const w = Atomics.load(ctrl, SAB_CTRL.RENDER_WRITE_IDX) >>> 0;
   const r = Atomics.load(ctrl, SAB_CTRL.RENDER_READ_IDX) >>> 0;
   const freeFrames = (cap - ((w - r) >>> 0)) >>> 0;
   if (freeFrames < frames) {
+    Atomics.add(ctrl, SAB_CTRL.RENDER_OVERFLOW_DROPS, 1);
+    return false;
+  }
+
+  // La salida no se vacía sola: la placa consume un bloque por callback, así que todo bloque
+  // que quede encolado de más es retardo permanente. Se descarta para volver al mínimo.
+  const queued = (w - r) >>> 0;
+  excessRenderBlocks = queued >= frames * 2 ? excessRenderBlocks + 1 : 0;
+  if (queued >= frames * 3 || excessRenderBlocks >= RENDER_EXCESS_TOLERANCE_BLOCKS) {
+    excessRenderBlocks = 0;
     Atomics.add(ctrl, SAB_CTRL.RENDER_OVERFLOW_DROPS, 1);
     return false;
   }
