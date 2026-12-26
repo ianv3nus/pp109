@@ -12,8 +12,8 @@ Commit `105777a` de `ianv3nus/pp109` (23/12/2026), más estos cambios:
 
 - **Entradas con ASIO:** se abren hasta 6 entradas y cada canal escucha la entrada elegida.
 - **Cabezal y cinta:** nunca en tiempo real. Se imprimen en cada toma al parar de grabar
-  (grabación y reproducción), de nuevo en la pista destino de un bounce, y otra pasada en el
-  mixdown (sobre una copia).
+  (grabación y reproducción) y de nuevo en la pista destino de un bounce. El mixdown no agrega
+  color: en la vida real lo pondría el aparato y la cinta donde se graba la mezcla.
 - **Proyecto:** al abrir, el escritorio pregunta en qué carpeta guardar; la sesión y el audio van solo ahí.
 - **Panel:** botón verde de placa en línea (conectar/desconectar), aspecto original al abrir
   (ECO opcional), sectores grabados en la línea de tiempo y clip que se borra con un clic.

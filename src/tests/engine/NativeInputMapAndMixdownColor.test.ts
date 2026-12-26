@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { SparseTapeMedium, createCassetteState } from '../../cassette/Cassette';
-import { createColoredTapeForMixdown } from '../../engine/teacMixdownColor';
 import { WorkletProcessorCore } from '../../engine/WorkletProcessorCore';
 import { createMachineTapePrintChannel } from '../../machines/MachineTapeContract';
 import { TEAC_144_HARDWARE_CONFIG as cfg } from '../../machines/teac144/Teac144Config';
@@ -29,18 +27,5 @@ describe('color del TEAC 144', () => {
   it('no altera la señal en tiempo real', () => {
     const { src, dst } = run(false);
     expect(dst).toEqual(src);
-  });
-
-  it('colorea una copia para el mixdown y deja intacta la cinta', () => {
-    const tape = new SparseTapeMedium(10, 1, 48000, 4);
-    tape.writeBlock(0, 0, tone(4800));
-    const colored = createColoredTapeForMixdown(tape, cfg, createCassetteState({ id: 't', label: 't', hardwareConfig: cfg }));
-    const original = new Float32Array(4800);
-    const printed = new Float32Array(4800);
-    tape.readBlock(0, 0, original);
-    colored.readBlock(0, 0, printed);
-    expect(original).toEqual(tone(4800));
-    expect(printed).not.toEqual(original);
-    expect(colored.totalSamplesPerTrack).toBe(tape.totalSamplesPerTrack);
   });
 });
