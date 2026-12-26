@@ -154,6 +154,11 @@ export interface ComputeLatencyPlanInput {
   nativeStreamLatency?: NativeStreamLatencyInput | null;
 }
 
+/**
+ * Bloques que separan una entrada de su salida en el puente ASIO (cola que fija el worker DSP).
+ * Se suma a las latencias del driver para monitoreo y para alinear lo que se graba encima.
+ */
+export const NATIVE_PIPELINE_QUEUE_BLOCKS = 2;
 const STREAMING_CUBIC_FILTER_GROUP_DELAY_SAMPLES = 3;
 const WORKLET_SRC_INPUT_RING_PREFILL_SAMPLES = 2;
 
@@ -343,7 +348,7 @@ export function computeAudioLatencyPlan(input: ComputeLatencyPlanInput): Compute
   const ctxActive = nativeActive || Boolean(ctxLike && ctxLike.state !== 'closed');
 
   const rawBaseLatencySec = nativeInfo
-    ? nativeInfo.bufferFrames / deviceRate
+    ? (NATIVE_PIPELINE_QUEUE_BLOCKS * nativeInfo.bufferFrames) / deviceRate
     : ctxActive
       ? finiteNonNegative(ctxLike?.baseLatency)
       : null;

@@ -483,8 +483,9 @@ function readCaptureBlock(frames: number): boolean {
 /** Bloques seguidos con cola de más antes de recortar (evita recortar por una carrera puntual). */
 const RENDER_EXCESS_TOLERANCE_BLOCKS = 32;
 let excessRenderBlocks = 0;
+let deficitRenderBlocks = 0;
 function writeRenderBlock(frames: number): boolean {
-  const w = Atomics.load(ctrl, SAB_CTRL.RENDER_WRITE_IDX) >>> 0;
+  let w = Atomics.load(ctrl, SAB_CTRL.RENDER_WRITE_IDX) >>> 0;
   const r = Atomics.load(ctrl, SAB_CTRL.RENDER_READ_IDX) >>> 0;
   const freeFrames = (cap - ((w - r) >>> 0)) >>> 0;
   if (freeFrames < frames) {
@@ -500,6 +501,16 @@ function writeRenderBlock(frames: number): boolean {
     excessRenderBlocks = 0;
     Atomics.add(ctrl, SAB_CTRL.RENDER_OVERFLOW_DROPS, 1);
     return false;
+  }
+  // Tampoco puede quedar corta: la grabación compensa exactamente dos bloques.
+  deficitRenderBlocks = queued < frames ? deficitRenderBlocks + 1 : 0;
+  const padFrames = deficitRenderBlocks >= RENDER_EXCESS_TOLERANCE_BLOCKS ? frames : 0;
+  if (padFrames > 0) {
+    deficitRenderBlocks = 0;
+    for (let ch = 0; ch < Math.min(outCh, 2); ch++) {
+      for (let i = 0; i < padFrames; i++) renderData[ch * cap + ((w + i) & mask)] = 0;
+    }
+    w = (w + padFrames) >>> 0;
   }
 
   const start = w & mask;
