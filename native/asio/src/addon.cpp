@@ -1,6 +1,16 @@
 #define NAPI_VERSION 8
 #include <node_api.h>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include "asio_host.hpp"
 
 #include <cstdint>
@@ -414,7 +424,36 @@ napi_value fnGetStatus(napi_env env, napi_callback_info /*info*/) {
   return buildStatusObject(env, s.host->getStatus());
 }
 
+/**
+ * El hilo que llama a waitForCaptureBlock es el que procesa el audio. Se registra una vez en
+ * MMCSS "Pro Audio" (como los DAW) para que la interfaz y el guardado no le quiten la CPU.
+ */
+void promoteCallingThreadToProAudio() noexcept {
+#ifdef _WIN32
+  static thread_local bool promoted = false;
+  if (promoted) return;
+  promoted = true;
+  using SetCharacteristicsFn = HANDLE(WINAPI*)(LPCWSTR, LPDWORD);
+  using SetPriorityFn = BOOL(WINAPI*)(HANDLE, int);
+  HMODULE avrt = LoadLibraryW(L"avrt.dll");
+  if (avrt) {
+    auto setCharacteristics = reinterpret_cast<SetCharacteristicsFn>(
+        reinterpret_cast<void*>(GetProcAddress(avrt, "AvSetMmThreadCharacteristicsW")));
+    auto setPriority = reinterpret_cast<SetPriorityFn>(
+        reinterpret_cast<void*>(GetProcAddress(avrt, "AvSetMmThreadPriority")));
+    DWORD taskIndex = 0;
+    HANDLE task = setCharacteristics ? setCharacteristics(L"Pro Audio", &taskIndex) : nullptr;
+    if (task) {
+      if (setPriority) setPriority(task, 2); // AVRT_PRIORITY_CRITICAL
+      return;
+    }
+  }
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+#endif
+}
+
 napi_value fnWaitForCaptureBlock(napi_env env, napi_callback_info info) {
+  promoteCallingThreadToProAudio();
   std::size_t argc = 2;
   napi_value args[2] = {};
   napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
