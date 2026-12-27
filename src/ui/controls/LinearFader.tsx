@@ -48,6 +48,8 @@ interface LinearFaderProps {
   orientation?: 'vertical' | 'horizontal';
   snapValue?: number;
   scaleMarks?: readonly LinearFaderScaleMark[];
+  /** Ganancia lineal real del control, para mostrar sus dB. */
+  gainLaw?: (position: number) => number;
   formatValue?: (val: number) => string;
   formatEditValue?: (val: number) => string;
   parseValue?: (raw: string) => number | null;
@@ -233,6 +235,7 @@ export const LinearFader: React.FC<LinearFaderProps> = React.memo(({
   orientation = 'vertical',
   snapValue,
   scaleMarks,
+  gainLaw,
   formatValue,
   formatEditValue,
   parseValue,
@@ -472,7 +475,7 @@ export const LinearFader: React.FC<LinearFaderProps> = React.memo(({
   const dbText =
     value <= 0.01
       ? '-∞ dB'
-      : `${(20 * Math.log10(Math.pow(value / 0.7, 1.8))).toFixed(1)} dB`;
+      : `${(20 * Math.log10(gainLaw ? gainLaw(value) : Math.pow(value / 0.7, 1.8))).toFixed(1)} dB`;
   const primaryText =
     visualStyle?.labelColor ?? (isMaster ? 'var(--case-ink)' : 'var(--case-face-ink)');
   const mutedText =

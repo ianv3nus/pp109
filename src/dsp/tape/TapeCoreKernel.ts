@@ -1333,7 +1333,7 @@ export class Tascam244DspKernel {
     this.aux = new AuxSystem(sampleRate);
     this.aux2 = new AuxSystem(sampleRate);
     this.tapeCue = new TapeCueMixer(sampleRate);
-    this.master = new MasterSection(sampleRate);
+    this.master = new MasterSection(sampleRate, hardwareConfig.identity.machineId);
     this.monitoring = new MonitoringEngine(sampleRate);
 
     if (!this.isDedicatedEngine) {

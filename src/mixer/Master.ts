@@ -3,6 +3,8 @@
  * Controls main L/R level affecting Line Out, REMIX monitoring,
  * and main-bus recording level.
  */
+import type { MachineId } from '../machines/Machine';
+import { TEAC144_MASTER_UNITY, teac144MasterGain } from './teac144Taper';
 import { scaleExpAlphaFrom48k } from '../audio/AudioStandard';
 
 export class MasterSection {
@@ -12,7 +14,20 @@ export class MasterSection {
   private cachedMasterGain = 1.0;
   private readonly outScratch = { masterL: 0, masterR: 0, masterGain: 1.0 };
 
-  constructor(sampleRate = 48000) {
+  private readonly machineId?: MachineId;
+
+  private faderLaw(position: number): number {
+    if (this.machineId === 'teac-144') return teac144MasterGain(position);
+    return position <= 0.005 ? 0 : Math.pow(position / 0.7, 1.8);
+  }
+
+  constructor(sampleRate = 48000, machineId?: MachineId) {
+    this.machineId = machineId;
+    // La ganancia inicial (1.0) corresponde a la posición nominal hasta el primer ajuste.
+    if (machineId === 'teac-144') {
+      this.masterFader = TEAC144_MASTER_UNITY;
+      this.smoothedMasterFader = TEAC144_MASTER_UNITY;
+    }
     this.smoothCoeff = scaleExpAlphaFrom48k(0.015, sampleRate);
   }
 
@@ -21,7 +36,7 @@ export class MasterSection {
     if (immediate) {
       this.smoothedMasterFader = this.masterFader;
       this.cachedMasterGain =
-        this.smoothedMasterFader <= 0.005 ? 0 : Math.pow(this.smoothedMasterFader / 0.7, 1.8);
+        this.faderLaw(this.smoothedMasterFader);
     }
   }
 
@@ -46,7 +61,7 @@ export class MasterSection {
         this.smoothedMasterFader += diff * this.smoothCoeff;
       }
       this.cachedMasterGain =
-        this.smoothedMasterFader <= 0.005 ? 0 : Math.pow(this.smoothedMasterFader / 0.7, 1.8);
+        this.faderLaw(this.smoothedMasterFader);
     }
 
     const g = this.cachedMasterGain;

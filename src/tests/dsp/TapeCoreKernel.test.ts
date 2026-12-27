@@ -1,3 +1,4 @@
+import { teac144ChannelPositionFor as chf, teac144MasterPositionFor as mst } from '../helpers/teac144Levels';
 import { describe, expect, it } from 'vitest';
 import { SparseTapeMedium } from '../../cassette/Cassette';
 import { getCassettePhysicalLengthMeters, TASCAM_244_CASSETTE_FORMAT } from '../../cassette/CassetteFormat';
@@ -18,7 +19,7 @@ function makeChannel(id: 1 | 2 | 3 | 4, overrides: Partial<ChannelMixerState> = 
     auxMode: 'off',
     auxGain: 0,
     auxPan: 0,
-    fader: 0.7,
+    fader: chf(0.7),
     pan: 0,
     busLAssign: 'off',
     busRAssign: 'off',

@@ -1,3 +1,4 @@
+import { teac144ChannelPositionFor as chf, teac144MasterPositionFor as mst } from '../helpers/teac144Levels';
 import { describe, expect, it } from 'vitest';
 import {
   WorkletOutboundMessage,
@@ -19,7 +20,7 @@ function buildInitStatePayload(sampleRate: SessionSampleRate) {
           ...ch,
           inputSelect: 'mic-line' as const,
           trimDb: 0,
-          fader: 0.78,
+          fader: chf(0.78),
           pan: 0,
           busLAssign: 1 as const,
           busRAssign: 2 as const,
@@ -37,7 +38,7 @@ function buildInitStatePayload(sampleRate: SessionSampleRate) {
     recordingMode: 'sync' as const,
     monitoringMode: 'remix' as const,
     dbxEnabled: false,
-    masterFader: 0.85,
+    masterFader: mst(0.85),
     auxReturnGain: 0,
     auxLoopback: false,
     phonesLevel: 0.65,

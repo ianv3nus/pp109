@@ -16,6 +16,8 @@ import {
   parsePercentToUnit,
 } from '../controls/InlineNumericValue';
 import { LinearFader } from '../controls/LinearFader';
+import { TEAC144_MASTER_UNITY, teac144MasterGain } from '../../mixer/teac144Taper';
+import { TEAC144_MASTER_SCALE_MARKS } from '../controls/teac144ScaleMarks';
 import { RotaryKnob } from '../controls/RotaryKnob';
 import { useCoalescedRangeDragProps } from '../controls/UiDragCoalesceContext';
 import { MasterOutputLedMeter } from '../meters/MasterOutputLedMeter';
@@ -159,6 +161,7 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
     'mono';
   const hasAccessJacks = hardwareConfig.controls.hasDirectAccessJacks;
   const isTascam246 = hardwareConfig.identity.machineId === 'tascam-246';
+  const isTeac144 = hardwareConfig.identity.machineId === 'teac-144';
   const isFostex250 = Boolean(
     hardwareConfig.controls.hasMonmixBus && hardwareConfig.controls.hasDualAuxIn
   );
@@ -501,7 +504,10 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
             <LinearFader
               label={isFostex250 ? 'MASTER 1-2' : 'MASTER L/R'}
               value={masterFader}
-              defaultValue={0.7}
+              defaultValue={isTeac144 ? TEAC144_MASTER_UNITY : 0.7}
+              {...(isTeac144
+                ? { snapValue: TEAC144_MASTER_UNITY, scaleMarks: TEAC144_MASTER_SCALE_MARKS, gainLaw: teac144MasterGain }
+                : {})}
               variant="master"
               compact
               onChange={onChangeMasterFader}

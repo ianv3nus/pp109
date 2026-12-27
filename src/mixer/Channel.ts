@@ -1,3 +1,4 @@
+import { teac144ChannelGain, teac144PanLeft, teac144PanRight } from './teac144Taper';
 import type { ChannelEqualizer } from '../dsp/equalizers/ChannelEqualizer';
 import { createChannelEqualizer } from '../dsp/equalizers/ChannelEqualizerFactory';
 import {
@@ -136,6 +137,23 @@ export class MixerChannel {
 
     this.state = { ...initialState };
     this.applyState(initialState, true);
+  }
+
+  private faderLaw(position: number): number {
+    if (this.baseMachineId === 'teac-144') return teac144ChannelGain(position);
+    return position <= 0.005 ? 0 : Math.pow(position / 0.7, 1.8);
+  }
+
+  /** cachedPanCos = ganancia izquierda, cachedPanSin = ganancia derecha. */
+  private updatePanGains(): void {
+    if (this.baseMachineId === 'teac-144') {
+      this.cachedPanCos = teac144PanLeft(this.smoothedPan);
+      this.cachedPanSin = teac144PanRight(this.smoothedPan);
+      return;
+    }
+    const panAngle = ((this.smoothedPan + 1) * Math.PI) / 4;
+    this.cachedPanCos = Math.cos(panAngle);
+    this.cachedPanSin = Math.sin(panAngle);
   }
 
   private createEqualizerInstance(eqConfig?: EqualizerHardwareConfig): ChannelEqualizer {
@@ -315,10 +333,8 @@ export class MixerChannel {
       this.smoothedAux2Pan = next.aux2Pan ?? 0;
       this.smoothedLineBGain = next.lineBGain ?? 0;
       this.cachedFaderGain =
-        this.smoothedFader <= 0.005 ? 0 : Math.pow(this.smoothedFader / 0.7, 1.8);
-      const panAngle = ((this.smoothedPan + 1) * Math.PI) / 4;
-      this.cachedPanCos = Math.cos(panAngle);
-      this.cachedPanSin = Math.sin(panAngle);
+        this.faderLaw(this.smoothedFader);
+      this.updatePanGains();
       const auxAngle = ((this.smoothedAuxPan + 1) * Math.PI) / 4;
       this.cachedAuxCos = Math.cos(auxAngle);
       this.cachedAuxSin = Math.sin(auxAngle);
@@ -619,7 +635,7 @@ export class MixerChannel {
           anySmootherPending = true;
         }
         this.cachedFaderGain =
-          this.smoothedFader <= 0.005 ? 0 : Math.pow(this.smoothedFader / 0.7, 1.8);
+          this.faderLaw(this.smoothedFader);
       }
 
       if (this.smoothedPan !== this.state.pan) {
@@ -630,9 +646,7 @@ export class MixerChannel {
           this.smoothedPan += diff * 0.015;
           anySmootherPending = true;
         }
-        const panAngle = ((this.smoothedPan + 1) * Math.PI) / 4;
-        this.cachedPanCos = Math.cos(panAngle);
-        this.cachedPanSin = Math.sin(panAngle);
+        this.updatePanGains();
       }
 
       if (this.smoothedAuxGain !== this.state.auxGain) {

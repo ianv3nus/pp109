@@ -1,3 +1,4 @@
+import { teac144ChannelPositionFor as chf, teac144MasterPositionFor as mst } from '../helpers/teac144Levels';
 import { describe, expect, it } from 'vitest';
 import { PROJECT_SAMPLE_RATE } from '../../audio/AudioStandard';
 import { SparseTapeMedium } from '../../cassette/Cassette';
@@ -39,7 +40,7 @@ function makeTeacChannel(
     auxMode: 'off',
     auxGain: 0,
     auxPan: 0,
-    fader: 0.7,
+    fader: chf(0.7),
     pan: 0,
     busLAssign: 'off',
     busRAssign: 'off',
@@ -354,14 +355,14 @@ describe('C.A.S.E. Etapa 2: Cabezal TEAC 144 (P/N 60574550) aislado e integrado'
         makeTeacChannel(1, {
           inputSelect: 'mic-line',
           trimDb: 0,
-          fader: 0.7,
+          fader: chf(0.7),
           pan: -1,
           busLAssign: 1,
           recArmed: true,
         }),
         true
       );
-      kernel.setMasterFader(0.7, true);
+      kernel.setMasterFader(mst(0.7), true);
       tr.pressRecord();
 
       const totalRec = 28000;
@@ -390,7 +391,7 @@ describe('C.A.S.E. Etapa 2: Cabezal TEAC 144 (P/N 60574550) aislado e integrado'
         0,
         makeTeacChannel(1, {
           inputSelect: 'tape',
-          fader: 0.7,
+          fader: chf(0.7),
           pan: -1,
           busLAssign: 'off',
           recArmed: false,
@@ -540,7 +541,7 @@ describe('C.A.S.E. Etapa 2: Cabezal TEAC 144 (P/N 60574550) aislado e integrado'
       {
         ...session.mixer.channels[0],
         inputSelect: 'tape',
-        fader: 0.7,
+        fader: chf(0.7),
         tapeCueGain: 0.7,
         monmixLevel: 0.7,
       },

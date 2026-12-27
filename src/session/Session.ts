@@ -1,3 +1,4 @@
+import { TEAC144_CHANNEL_UNITY, TEAC144_MASTER_UNITY } from '../mixer/teac144Taper';
 import {
   ImmutableSourceAssetMetadata,
   MAX_PHYSICAL_AUDIO_CHANNELS,
@@ -216,10 +217,12 @@ export interface CaseSession {
 export type Tascam244Session = CaseSession;
 
 export function getNominalChannelFaderForMachine(machineId: MachineId): number {
+  if (machineId === 'teac-144') return TEAC144_CHANNEL_UNITY;
   return machineId === 'yamaha-mt44' || machineId === 'clarion-5500' ? 0.75 : 0.7;
 }
 
 export function getNominalMasterFaderForMachine(machineId: MachineId): number {
+  if (machineId === 'teac-144') return TEAC144_MASTER_UNITY;
   if (machineId === 'yamaha-mt44' || machineId === 'cutec-mr402') return 0.75;
   if (machineId === 'clarion-5500') return 0.8;
   return 0.7;
@@ -647,7 +650,7 @@ export function normalizeLoadedSession(
   const normalizedMasterFader =
     typeof rawMasterFader === 'number' && Number.isFinite(rawMasterFader)
       ? Math.max(0, Math.min(1, rawMasterFader))
-      : 0.7;
+      : getNominalMasterFaderForMachine(hw.identity.machineId);
 
   const is246Controls =
     Boolean(hw.controls.hasDualTapeSpeed) ||

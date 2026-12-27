@@ -1,3 +1,4 @@
+import { teac144ChannelPositionFor as chf, teac144MasterPositionFor as mst } from '../helpers/teac144Levels';
 import { describe, expect, it } from 'vitest';
 import { PROJECT_SAMPLE_RATE } from '../../audio/AudioStandard';
 import { SparseTapeMedium } from '../../cassette/Cassette';
@@ -30,7 +31,7 @@ function makeChan(id: 1 | 2 | 3 | 4, overrides: Partial<ChannelMixerState> = {})
     auxMode: 'off',
     auxGain: 0,
     auxPan: 0,
-    fader: 0.7,
+    fader: chf(0.7),
     pan: 0,
     busLAssign: 'off',
     busRAssign: 'off',
@@ -165,7 +166,7 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
       const tape = new SparseTapeMedium(lenMeters, TEAC_144_HARDWARE_CONFIG.tapeSpeed.nominalSpeedMetersPerSec, sr);
       const tr = new TransportEngine(lenMeters, TEAC_144_HARDWARE_CONFIG.transport);
       const k = new Tascam244DspKernel(sr, tape, tr, TEAC_144_HARDWARE_CONFIG);
-      k.setChannelState(0, makeChan(1, { inputSelect: 'mic-line', trimDb, fader: 0.7 }), true);
+      k.setChannelState(0, makeChan(1, { inputSelect: 'mic-line', trimDb, fader: chf(0.7) }), true);
       const sig = adcAmp > 0 ? makeSine(zero.length, sr, 1000, adcAmp) : zero;
       renderKernelOffline({ kernel: k, totalSamples: zero.length, blockSize: 256, inputs: [sig, zero, zero, zero] });
       return k.getTelemetrySnapshot().channelMeters[0].input;
@@ -226,7 +227,7 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
 
     k.setDbxEnabled(false);
     k.setRecordingMode('sync');
-    k.setMasterFader(0.7, true);
+    k.setMasterFader(mst(0.7), true);
     k.setAvailablePhysicalInputs(4);
 
     // CH 1: MIC/LINE con señal fuerte, ruteado CRUZADO a PISTA 2 vía BUS R -> P2 (no graba Pista 1)
@@ -245,15 +246,15 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
         trimDb: 6,
         eqMidHighFreqHz: 10000,
         eqMidHighGainDb: 8,
-        fader: 0.7,
+        fader: chf(0.7),
         pan: 1, // Todo a BUS R -> Pista 2
         busRAssign: 2,
       }),
       true
     );
     k.setChannelState(1, makeChan(2, { inputSelect: 'off' }), true);
-    k.setChannelState(2, makeChan(3, { inputSelect: 'line', fader: 0.7 }), true);
-    k.setChannelState(3, makeChan(4, { inputSelect: 'tape', fader: 0.7 }), true);
+    k.setChannelState(2, makeChan(3, { inputSelect: 'line', fader: chf(0.7) }), true);
+    k.setChannelState(3, makeChan(4, { inputSelect: 'tape', fader: chf(0.7) }), true);
 
     const in1 = makeSine(n, sr, 3000, 0.5);
     const in2 = new Float32Array(n);
@@ -300,7 +301,7 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
       expect(k.isDbxEnabled()).toBe(!is144);
 
       k.setRecordingMode('sync');
-      k.setMasterFader(0.7, true);
+      k.setMasterFader(mst(0.7), true);
       k.setAvailablePhysicalInputs(2);
 
       // Grabar tono nominal 0 VU en Pista 1 vía BUS L
@@ -311,7 +312,7 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
           trimDb: 0,
           eqLowMidFreqHz: is144 ? 100 : 250,
           eqMidHighFreqHz: is144 ? 10000 : 3000,
-          fader: 0.7,
+          fader: chf(0.7),
           pan: -1,
           busLAssign: 1,
         }),
@@ -342,7 +343,7 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
         eqLowMidFreqHz: is144 ? 100 : 120,
         eqLowMidGainDb: 8,
         eqMidHighFreqHz: is144 ? 10000 : 3000,
-        fader: 0.7,
+        fader: chf(0.7),
         pan: -1,
         busLAssign: 1,
       });
@@ -356,7 +357,7 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
       tr.pressStop();
       tr.restoreSnapshot({ ...tr.getSnapshot(), state: 'STOP', positionMeters: 0 });
       k.resetAllDspStates();
-      k.setChannelState(0, makeChan(1, { inputSelect: 'tape', fader: 0.7 }), true);
+      k.setChannelState(0, makeChan(1, { inputSelect: 'tape', fader: chf(0.7) }), true);
 
       tr.pressPlay();
       renderKernelOffline({ kernel: k, totalSamples: n, blockSize: 256, inputs: [zero, zero, zero, zero] });
@@ -402,7 +403,7 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
     expect(k144.getRecordingMode()).toBe('sync');
     k144.setAvailablePhysicalInputs(4);
     for (let ch = 0; ch < 4; ch++) {
-      k144.setChannelState(ch, makeChan((ch + 1) as 1 | 2 | 3 | 4, { inputSelect: 'line', fader: 0.7 }), true);
+      k144.setChannelState(ch, makeChan((ch + 1) as 1 | 2 | 3 | 4, { inputSelect: 'line', fader: chf(0.7) }), true);
     }
     expect(k144.getTelemetrySnapshot().channelOverloadLeds.every((led) => led === false)).toBe(true);
   });
@@ -418,9 +419,9 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
       const tape = new SparseTapeMedium(lenMeters, TEAC_144_HARDWARE_CONFIG.tapeSpeed.nominalSpeedMetersPerSec, sr);
       const tr = new TransportEngine(lenMeters, TEAC_144_HARDWARE_CONFIG.transport);
       const k = new Tascam244DspKernel(sr, tape, tr, TEAC_144_HARDWARE_CONFIG);
-      k.setMasterFader(0.75, true);
+      k.setMasterFader(mst(0.75), true);
       k.setPhonesLevel(0.8, true);
-      k.setChannelState(0, makeChan(1, { inputSelect: 'mic-line', trimDb: 6, fader: 0.7, busLAssign: 1 }), true);
+      k.setChannelState(0, makeChan(1, { inputSelect: 'mic-line', trimDb: 6, fader: chf(0.7), busLAssign: 1 }), true);
       tr.pressRecord();
       const rendered = renderKernelOffline({ kernel: k, totalSamples: n, blockSize: 128, inputs: [in0, zero, zero, zero] });
       const snap = k.getTelemetrySnapshot();
@@ -454,7 +455,7 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
       const k = new Tascam244DspKernel(sr, tape, tr, model);
 
       k.setRecordingMode('sync');
-      k.setMasterFader(0.75, true);
+      k.setMasterFader(mst(0.75), true);
       k.setAvailablePhysicalInputs(2);
       k.setChannelState(1, makeChan(2, { inputSelect: 'off' }), true);
       k.setChannelState(2, makeChan(3, { inputSelect: 'off' }), true);
@@ -467,7 +468,7 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
       // 1) Sin armar grabación: INPUT activo pero RECORD debe permanecer en 0
       k.setChannelState(
         0,
-        makeChan(1, { inputSelect: 'line', fader: 0.75, pan: -1, busLAssign: 'off', recArmed: false }),
+        makeChan(1, { inputSelect: 'line', fader: chf(0.75), pan: -1, busLAssign: 'off', recArmed: false }),
         true
       );
       renderKernelOffline({ kernel: k, totalSamples: n, blockSize: 256, inputs: [sig, zero, zero, zero] });
@@ -479,7 +480,7 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
         0,
         makeChan(1, {
           inputSelect: 'line',
-          fader: 0.8,
+          fader: chf(0.8),
           pan: -1,
           busLAssign: 1,
           recArmed: true,
@@ -503,7 +504,7 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
         0,
         makeChan(1, {
           inputSelect: 'line',
-          fader: 0.35,
+          fader: chf(0.35),
           pan: -1,
           busLAssign: 1,
           recArmed: true,
@@ -558,8 +559,8 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
       const tape = new SparseTapeMedium(lenMeters, TEAC_144_HARDWARE_CONFIG.tapeSpeed.nominalSpeedMetersPerSec, sr);
       const tr = new TransportEngine(lenMeters, TEAC_144_HARDWARE_CONFIG.transport);
       const k = new Tascam244DspKernel(sr, tape, tr, TEAC_144_HARDWARE_CONFIG);
-      k.setMasterFader(0.75, true);
-      k.setChannelState(0, makeChan(1, { inputSelect: 'line', fader: 0.75, pan: -1, busLAssign: 1, recArmed: true }), true);
+      k.setMasterFader(mst(0.75), true);
+      k.setChannelState(0, makeChan(1, { inputSelect: 'line', fader: chf(0.75), pan: -1, busLAssign: 1, recArmed: true }), true);
       const nBlock = 4096;
       const tone = makeSine(nBlock, sr, 440, 0.6);
       const zero = new Float32Array(nBlock);
@@ -601,10 +602,10 @@ describe('Etapa de medición: 3 medidores independientes, calibración VU/dBFS/P
     const tr = new TransportEngine(lenMeters, TEAC_144_HARDWARE_CONFIG.transport);
     const k = new Tascam244DspKernel(sr, tape, tr, TEAC_144_HARDWARE_CONFIG);
 
-    k.setMasterFader(0.85, true);
+    k.setMasterFader(mst(0.85), true);
     k.setChannelState(
       0,
-      makeChan(1, { inputSelect: 'mic-line', trimDb: 24, fader: 0.85, pan: -1 }),
+      makeChan(1, { inputSelect: 'mic-line', trimDb: 24, fader: chf(0.85), pan: -1 }),
       true
     );
     k.setChannelState(1, makeChan(2, { inputSelect: 'off' }), true);

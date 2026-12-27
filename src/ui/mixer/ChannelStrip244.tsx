@@ -39,6 +39,8 @@ import {
   parsePercentToUnit,
 } from '../controls/InlineNumericValue';
 import { LinearFader } from '../controls/LinearFader';
+import { TEAC144_CHANNEL_UNITY, teac144ChannelGain } from '../../mixer/teac144Taper';
+import { TEAC144_CHANNEL_SCALE_MARKS } from '../controls/teac144ScaleMarks';
 import { RotaryKnob } from '../controls/RotaryKnob';
 import { ChannelInputLedMeter } from '../meters/ChannelInputLedMeter';
 import { ChannelInputSignalDot } from '../meters/ChannelInputSignalDot';
@@ -2056,7 +2058,10 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
           <LinearFader
             label={`CH ${state.id}`}
             value={state.fader}
-            defaultValue={0.7}
+            defaultValue={hostMachineId === 'teac-144' ? TEAC144_CHANNEL_UNITY : 0.7}
+            {...(hostMachineId === 'teac-144'
+              ? { snapValue: TEAC144_CHANNEL_UNITY, scaleMarks: TEAC144_CHANNEL_SCALE_MARKS, gainLaw: teac144ChannelGain }
+              : {})}
             compact
             onChange={(v) => patch({ fader: v })}
             onTouchChange={(touched) => onAutomationTouch?.(`ch:${state.id}:fader`, touched)}
