@@ -222,6 +222,8 @@ export interface ProjectOpenInspection {
 }
 
 export interface ProjectDirectoryAdapter {
+  /** Nombre del archivo dentro de Session/. Sin definir: Proyecto.case. */
+  sessionFileName?: string;
   readonly kind: 'browser-fsa' | 'desktop-fs' | 'memory';
   readonly name: string;
   readText(relativePath: string): Promise<string | null>;
@@ -271,8 +273,9 @@ function splitRelativePath(relativePath: string): { dirs: string[]; fileName: st
 
 interface DesktopProjectFilesBridge {
   chooseDirectory(): Promise<{ token: string; displayPath: string } | null>;
+  createProject?(): Promise<{ token: string; displayPath: string; sessionFileName: string } | null>;
   chooseProjectFile?(): Promise<
-    { token: string; displayPath: string } | { portableName: string; portableText: string } | null
+    { token: string; displayPath: string; sessionFileName: string } | { portableName: string; portableText: string } | null
   >;
   readText(token: string, relativePath: string): Promise<string | null>;
   readBinary(token: string, relativePath: string): Promise<Uint8Array | null>;
@@ -299,9 +302,11 @@ export function isFileSystemDirectoryPickerSupported(): boolean {
 function createDesktopDirectoryAdapter(
   bridge: DesktopProjectFilesBridge,
   token: string,
-  displayPath: string
+  displayPath: string,
+  sessionFileName?: string
 ): ProjectDirectoryAdapter {
   return {
+    sessionFileName,
     kind: 'desktop-fs',
     name: displayPath,
     readText: (relativePath) => bridge.readText(token, relativePath),
@@ -320,7 +325,8 @@ function createDesktopDirectoryAdapter(
 
 /** Impide pisar el proyecto de otra carpeta: guardar ahí borraría sus pistas. */
 export async function assertDirectoryHasNoProject(adapter: ProjectDirectoryAdapter): Promise<void> {
-  if (await adapter.exists('Session/Proyecto.case')) {
+  const files = await adapter.listFiles('Session');
+  if (files.some((name) => /\.case$/i.test(name))) {
     throw new Error(
       'Esa carpeta ya tiene un proyecto guardado y no se sobrescribe. Para cargarlo usá "Abrir"; para guardar el actual elegí una carpeta vacía.'
     );
@@ -333,7 +339,33 @@ export async function pickProjectToOpen(): Promise<ProjectDirectoryAdapter | { p
   if (!bridge?.chooseProjectFile) return pickProjectDirectoryWithBrowserUi();
   const selected = await bridge.chooseProjectFile();
   if (!selected || 'portableText' in selected) return selected;
-  return createDesktopDirectoryAdapter(bridge, selected.token, selected.displayPath);
+  return createDesktopDirectoryAdapter(bridge, selected.token, selected.displayPath, selected.sessionFileName);
+}
+
+/** Ruta del archivo de sesión dentro de la carpeta del proyecto. */
+export function sessionFilePath(adapter: ProjectDirectoryAdapter): string {
+  return `Session/${adapter.sessionFileName ?? 'Proyecto.case'}`;
+}
+
+/** Nombre de archivo válido en Windows a partir del nombre del proyecto. */
+export function sessionFileNameFor(projectName: string): string {
+  const clean = projectName.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/[. ]+$/, '').trim();
+  return `${clean || 'Proyecto'}.case`;
+}
+
+/** En escritorio se escribe el nombre del proyecto; en navegador se elige una carpeta. */
+export async function pickNewProject(): Promise<{ adapter: ProjectDirectoryAdapter; name?: string } | null> {
+  const bridge = getDesktopProjectFilesBridge();
+  if (!bridge?.createProject) {
+    const adapter = await pickProjectDirectoryWithBrowserUi();
+    return adapter ? { adapter } : null;
+  }
+  const created = await bridge.createProject();
+  if (!created) return null;
+  return {
+    adapter: createDesktopDirectoryAdapter(bridge, created.token, created.displayPath, created.sessionFileName),
+    name: created.sessionFileName.replace(/\.case$/i, ''),
+  };
 }
 
 export async function pickProjectDirectoryWithBrowserUi(): Promise<ProjectDirectoryAdapter | null> {
@@ -1366,7 +1398,7 @@ export async function saveProjectToDirectory(
       }
     }
   }
-  await adapter.writeText('Session/Proyecto.case', JSON.stringify(manifest, null, 2));
+  await adapter.writeText(sessionFilePath(adapter), JSON.stringify(manifest, null, 2));
 
   if (payload.incrementalCache) {
     if (manifest.lastBackupId) {
@@ -1443,18 +1475,18 @@ export async function openProjectFromDirectory(
   inspection: ProjectOpenInspection;
   trackBuffers: Array<Float32Array | null>;
 }> {
-  const rawManifest = await adapter.readText('Session/Proyecto.case');
+  const rawManifest = await adapter.readText(sessionFilePath(adapter));
   if (!rawManifest) {
-    throw new Error('No se encontró el archivo Session/Proyecto.case en la carpeta seleccionada.');
+    throw new Error(`No se encontró el archivo ${sessionFilePath(adapter)} en la carpeta seleccionada.`);
   }
   let parsed: CaseProjectManifest;
   try {
     parsed = JSON.parse(rawManifest) as CaseProjectManifest;
   } catch {
-    throw new Error('El archivo Session/Proyecto.case está dañado o no es JSON válido.');
+    throw new Error(`El archivo ${sessionFilePath(adapter)} está dañado o no es JSON válido.`);
   }
   if (!parsed || parsed.packageType !== 'case-project-manifest' || !parsed.session || !parsed.cassette) {
-    throw new Error('Formato de proyecto C.A.S.E. inválido en Session/Proyecto.case.');
+    throw new Error(`Formato de proyecto C.A.S.E. inválido en ${sessionFilePath(adapter)}.`);
   }
 
   const normalizedSession = normalizeLoadedSession(parsed.session);

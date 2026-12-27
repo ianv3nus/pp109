@@ -12,6 +12,8 @@ import {
   openProjectFromDirectory,
   assertDirectoryHasNoProject,
   pickProjectToOpen,
+  pickNewProject,
+  sessionFileNameFor,
   parsePortableProjectBundle,
   pickProjectDirectoryWithBrowserUi,
   ProjectAutosaveCoordinator,
@@ -581,10 +583,14 @@ export const App: React.FC = () => {
         async ({ capturedRevision, options: runOpts, incrementalCache, isCurrentEpoch }) => {
           const proj = activeProjectRef.current;
           let dirAdapter = projectDirectoryAdapterRef.current;
+          let chosenName: string | undefined;
           if (runOpts.pickDirectoryIfUnlinked && !dirAdapter) {
-            dirAdapter = await pickProjectDirectoryWithBrowserUi();
+            const picked = await pickNewProject();
             if (!isCurrentEpoch()) return;
-            if (!dirAdapter) throw new Error('Guardado cancelado: no se seleccionó una carpeta de proyecto.');
+            // Cancelar la ventana de guardado no es un error.
+            if (!picked) return;
+            dirAdapter = picked.adapter;
+            chosenName = picked.name;
             await assertDirectoryHasNoProject(dirAdapter);
             projectDirectoryAdapterRef.current = dirAdapter;
           }
@@ -595,7 +601,7 @@ export const App: React.FC = () => {
 
           const payload = {
             projectId: proj.projectId,
-            name: proj.name,
+            name: chosenName ?? proj.name,
             machineId: snap.machineProfile.machineId,
             sampleRate: resolveSessionSampleRate(snap.session.sampleRate),
             storageMode: dirAdapter ? ('directory' as const) : ('indexeddb' as const),
@@ -638,6 +644,7 @@ export const App: React.FC = () => {
 
           setActiveProject((prev) => ({
             ...prev,
+            name: chosenName ?? prev.name,
             storageMode: dirAdapter ? 'directory' : 'indexeddb',
             directoryName: dirAdapter?.name ?? prev.directoryName,
             dirty: dirtyAfterWrite,
@@ -736,9 +743,8 @@ export const App: React.FC = () => {
       let chosenDir: ProjectDirectoryAdapter | null = null;
       chosenDir = await pickProjectDirectoryWithBrowserUi();
       if (!chosenDir) throw new Error('Creación cancelada: no se seleccionó una carpeta de proyecto. No se creó ni guardó la sesión.');
-      if (await chosenDir.exists('Session/Proyecto.case')) {
-        throw new Error('Esa carpeta ya tiene un proyecto guardado. Elegí otra carpeta, o usá "Abrir proyecto".');
-      }
+      await assertDirectoryHasNoProject(chosenDir);
+      chosenDir.sessionFileName = sessionFileNameFor(params.name);
       projectDirectoryAdapterRef.current = chosenDir;
 
       await engine.createNewProjectSession({
@@ -887,13 +893,19 @@ export const App: React.FC = () => {
 
   /** "Guardar como": una carpeta nueva pasa a ser la del proyecto activo. */
   const handleSaveProjectAs = useCallback(async () => {
-    const target = await pickProjectDirectoryWithBrowserUi();
-    if (!target) return;
+    const picked = await pickNewProject();
+    if (!picked) return;
+    const target = picked.adapter;
     await assertDirectoryHasNoProject(target);
     const nextId = `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     autosaveCoordinator.resetForProject(nextId, false);
     projectDirectoryAdapterRef.current = target;
-    const next = { ...activeProjectRef.current, projectId: nextId, directoryName: target.name };
+    const next = {
+      ...activeProjectRef.current,
+      projectId: nextId,
+      name: picked.name ?? activeProjectRef.current.name,
+      directoryName: target.name,
+    };
     activeProjectRef.current = next;
     setActiveProject(next);
     await handleSaveCurrentProject({ createBackup: false, reason: 'manual' });

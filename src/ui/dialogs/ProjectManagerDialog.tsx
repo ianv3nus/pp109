@@ -153,7 +153,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
               Gestión de Proyectos C.A.S.E.
             </h2>
             <p style={{ color: 'var(--case-ink-muted)' }} className="text-[11px] font-mono">
-              Estructura del proyecto: Session/Proyecto.case + WAV de las pistas que contienen audio (PCM 24-bit). Sin respaldos ni WAV vacíos.
+              Estructura del proyecto: Session/(nombre del proyecto).case + WAV de las pistas que contienen audio (PCM 24-bit). Sin respaldos ni WAV vacíos.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -475,7 +475,7 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
                     onClick={() =>
                       void runAction(
                         () => onSaveCurrentProject({ createBackup: false, pickDirectoryIfUnlinked: true }),
-                        'Proyecto guardado en la carpeta elegida (Session/Proyecto.case y pistas WAV activas).'
+                        'Proyecto guardado en la carpeta elegida (archivo .case y pistas WAV activas).'
                       )
                     }
                     className="case-drawn-btn px-2.5 py-1 text-xs font-mono font-bold cursor-pointer disabled:opacity-50"
