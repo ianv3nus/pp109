@@ -21383,11 +21383,18 @@ export class AudioEngine {
       }
     );
 
+    // Una pista guardada por el programa ya está al nivel de la cinta: se copia tal cual.
+    // Regrabarla como señal de línea la bajaba unos 20 dB.
+    const isSavedTrack = /^Track_0[1-4]( \(\d+\))?\.wav$/i.test(label);
     const printBuf = new Float32Array(clippedMono.length);
-    for (let i = 0; i < clippedMono.length; i++) {
-      const internal = clippedMono[i] * NOMINAL_0VU_INTERNAL;
-      const enc = encoder ? encoder.processSample(internal) : internal;
-      printBuf[i] = printChannel.processSample(enc);
+    if (isSavedTrack) {
+      printBuf.set(clippedMono);
+    } else {
+      for (let i = 0; i < clippedMono.length; i++) {
+        const internal = clippedMono[i] * NOMINAL_0VU_INTERNAL;
+        const enc = encoder ? encoder.processSample(internal) : internal;
+        printBuf[i] = printChannel.processSample(enc);
+      }
     }
     this.tape.writeBlock(trackIndex, 0, printBuf, clippedMono.length);
 

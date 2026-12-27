@@ -177,24 +177,6 @@ export const ProjectManagerDialog: React.FC<ProjectManagerDialogProps> = ({
             </button>
             <button
               type="button"
-              data-testid="project-tab-open"
-              aria-pressed={mode === 'open'}
-              onClick={() => setMode('open')}
-              style={
-                mode === 'open'
-                  ? {
-                      backgroundColor: 'var(--case-accent-2)',
-                      color: 'var(--case-accent-2-ink)',
-                      borderColor: 'var(--case-accent-2)',
-                    }
-                  : undefined
-              }
-              className="case-drawn-btn px-2.5 py-1 text-xs font-mono font-bold cursor-pointer"
-            >
-              Abrir / Guardar / Respaldos
-            </button>
-            <button
-              type="button"
               onClick={onClose}
               className="case-drawn-btn px-2.5 py-1 text-xs font-mono cursor-pointer"
             >

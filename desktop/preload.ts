@@ -16,6 +16,9 @@ export interface Teac144DesktopBridge {
   readonly getRuntimeInfo: () => Promise<Teac144DesktopRuntimeInfo>;
   readonly projectFiles: {
     chooseDirectory: () => Promise<{ token: string; displayPath: string } | null>;
+    chooseProjectFile: () => Promise<
+      { token: string; displayPath: string } | { portableName: string; portableText: string } | null
+    >;
     readText: (token: string, relativePath: string) => Promise<string | null>;
     readBinary: (token: string, relativePath: string) => Promise<Uint8Array | null>;
     writeText: (token: string, relativePath: string, content: string) => Promise<void>;
@@ -34,6 +37,9 @@ const desktopBridge: Teac144DesktopBridge = Object.freeze({
     ipcRenderer.invoke('teac144:get-runtime-info') as Promise<Teac144DesktopRuntimeInfo>,
   projectFiles: Object.freeze({
     chooseDirectory: () => ipcRenderer.invoke('teac144:project:choose-directory') as Promise<{ token: string; displayPath: string } | null>,
+    chooseProjectFile: () => ipcRenderer.invoke('teac144:project:choose-project-file') as Promise<
+      { token: string; displayPath: string } | { portableName: string; portableText: string } | null
+    >,
     readText: (token: string, relativePath: string) => ipcRenderer.invoke('teac144:project:read-text', { token, relativePath }) as Promise<string | null>,
     readBinary: (token: string, relativePath: string) => ipcRenderer.invoke('teac144:project:read-binary', { token, relativePath }) as Promise<Uint8Array | null>,
     writeText: (token: string, relativePath: string, content: string) => ipcRenderer.invoke('teac144:project:write-text', { token, relativePath, content }) as Promise<void>,

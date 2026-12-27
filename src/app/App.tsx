@@ -10,6 +10,8 @@ import {
   deleteLocalProjectRecord,
   getLocalProjectRecord,
   openProjectFromDirectory,
+  assertDirectoryHasNoProject,
+  pickProjectToOpen,
   parsePortableProjectBundle,
   pickProjectDirectoryWithBrowserUi,
   ProjectAutosaveCoordinator,
@@ -583,6 +585,7 @@ export const App: React.FC = () => {
             dirAdapter = await pickProjectDirectoryWithBrowserUi();
             if (!isCurrentEpoch()) return;
             if (!dirAdapter) throw new Error('Guardado cancelado: no se seleccionó una carpeta de proyecto.');
+            await assertDirectoryHasNoProject(dirAdapter);
             projectDirectoryAdapterRef.current = dirAdapter;
           }
 
@@ -795,6 +798,7 @@ export const App: React.FC = () => {
       };
       const targetDir = await pickProjectDirectoryWithBrowserUi();
       if (!targetDir) throw new Error('Copia cancelada: no se seleccionó una carpeta de destino.');
+      await assertDirectoryHasNoProject(targetDir);
       await saveProjectCopyToDirectory(targetDir, { ...basePayload, createBackup: false, newName });
       await refreshLocalProjects();
     },
@@ -802,17 +806,23 @@ export const App: React.FC = () => {
   );
 
   const handleOpenProjectFromDirectory = useCallback(async () => {
-    const adapter = await pickProjectDirectoryWithBrowserUi();
-    if (!adapter) throw new Error('Apertura cancelada: no se seleccionó una carpeta de proyecto.');
+    const picked = await pickProjectToOpen();
+    if (!picked) return;
+    if ('portableText' in picked) {
+      await importPortableRef.current?.(new File([picked.portableText], picked.portableName));
+      return;
+    }
+    const adapter = picked;
     await engine.ensureAudioInputDevices().catch(() => {});
     const { inspection, trackBuffers } = await openProjectFromDirectory(
       adapter,
       engine.listAudioInputDevices()
     );
-    await engine.openProjectState({
+    const opened = await engine.openProjectState({
       manifest: inspection.manifest,
       trackBuffers,
     });
+    if (!opened.ok) throw new Error(opened.warnings.join(' ') || 'No se pudo abrir el proyecto.');
     projectDirectoryAdapterRef.current = adapter;
     autosaveCoordinator.resetForProject(inspection.manifest.projectId, false);
     autosaveCoordinator.incrementalCache.lastBackupId = inspection.manifest.lastBackupId;
@@ -834,6 +844,8 @@ export const App: React.FC = () => {
     activeProjectRef.current = nextProjState;
     setSnapshot((prev) => reconcileUiSnapshot(prev, engine.getSnapshot()));
   }, [autosaveCoordinator, engine]);
+
+  const importPortableRef = useRef<((file: File) => Promise<void>) | null>(null);
 
   const handleImportPortableProject = useCallback(
     async (file: File) => {
@@ -870,6 +882,27 @@ export const App: React.FC = () => {
     },
     [autosaveCoordinator, engine]
   );
+
+  importPortableRef.current = handleImportPortableProject;
+
+  /** "Guardar como": una carpeta nueva pasa a ser la del proyecto activo. */
+  const handleSaveProjectAs = useCallback(async () => {
+    const target = await pickProjectDirectoryWithBrowserUi();
+    if (!target) return;
+    await assertDirectoryHasNoProject(target);
+    const nextId = `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    autosaveCoordinator.resetForProject(nextId, false);
+    projectDirectoryAdapterRef.current = target;
+    const next = { ...activeProjectRef.current, projectId: nextId, directoryName: target.name };
+    activeProjectRef.current = next;
+    setActiveProject(next);
+    await handleSaveCurrentProject({ createBackup: false, reason: 'manual' });
+  }, [autosaveCoordinator, handleSaveCurrentProject]);
+
+  const reportProjectError = useCallback((err: unknown) => {
+    const message = err instanceof Error ? err.message : 'No se pudo completar la operación del proyecto.';
+    window.alert(message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+  }, []);
 
   const handleExportPortableProject = useCallback(async () => {
     const proj = activeProjectRef.current;
@@ -3292,23 +3325,24 @@ export const App: React.FC = () => {
             }}
             className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Nuevo proyecto
+            Nuevo
           </button>
           <button
             type="button"
             data-testid="open-existing-project-btn"
-            onClick={() => {
-              setProjectDialogMode('open');
-              setOpenDialog('projects');
-            }}
+            onClick={() => void handleOpenProjectFromDirectory().catch(reportProjectError)}
             className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Abrir proyecto
+            Abrir
           </button>
           <button
             type="button"
             data-testid="quick-save-project-btn"
-            onClick={() => void handleSaveCurrentProject({ createBackup: false })}
+            onClick={() =>
+              void handleSaveCurrentProject({ createBackup: false, pickDirectoryIfUnlinked: true }).catch(
+                reportProjectError
+              )
+            }
             title={
               activeProject.dirty
                 ? 'Hay cambios sin guardar en el proyecto actual'
@@ -3317,6 +3351,14 @@ export const App: React.FC = () => {
             className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
           >
             Guardar{activeProject.dirty ? ' *' : ''}
+          </button>
+          <button
+            type="button"
+            data-testid="save-project-as-btn"
+            onClick={() => void handleSaveProjectAs().catch(reportProjectError)}
+            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Guardar como
           </button>
           <button
             type="button"
@@ -3424,10 +3466,7 @@ export const App: React.FC = () => {
         </button>
         <button
           type="button"
-          onClick={() => {
-            setProjectDialogMode('open');
-            setOpenDialog('projects');
-          }}
+          onClick={() => void handleOpenProjectFromDirectory().catch(reportProjectError)}
           className="hover:underline whitespace-nowrap shrink-0 cursor-pointer"
         >
           Abrir

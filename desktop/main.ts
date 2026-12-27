@@ -377,6 +377,31 @@ function registerIpcHandlers(): void {
     projectDirectoryTokens.set(token, rootPath);
     return { token, displayPath: rootPath };
   });
+  ipcMain.handle('teac144:project:choose-project-file', async () => {
+    const options = {
+      title: 'Abrir proyecto: elegí Proyecto.case (está en la carpeta Session del proyecto)',
+      properties: ['openFile'] as Array<'openFile'>,
+      filters: [{ name: 'Proyecto TEAC 144', extensions: ['case', 'json'] }],
+    };
+    const result =
+      mainWindow && !mainWindow.isDestroyed()
+        ? await dialog.showOpenDialog(mainWindow, options)
+        : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths[0]) return null;
+    const filePath = path.resolve(result.filePaths[0]);
+    const fileName = path.basename(filePath);
+    if (/\.caseproj\.json$/i.test(fileName)) {
+      return { portableName: fileName, portableText: await fs.promises.readFile(filePath, 'utf8') };
+    }
+    const sessionDir = path.dirname(filePath);
+    if (fileName.toLowerCase() !== 'proyecto.case' || path.basename(sessionDir).toLowerCase() !== 'session') {
+      throw new Error('Elegí el archivo Proyecto.case que está dentro de la carpeta Session del proyecto.');
+    }
+    const rootPath = path.dirname(sessionDir);
+    const token = randomUUID();
+    projectDirectoryTokens.set(token, rootPath);
+    return { token, displayPath: rootPath };
+  });
   ipcMain.handle('teac144:project:read-text', async (_event, args: { token: string; relativePath: string }) => {
     try { return await fs.promises.readFile(resolveProjectDirectoryPath(args.token, args.relativePath), 'utf8'); }
     catch (err) { if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null; throw err; }

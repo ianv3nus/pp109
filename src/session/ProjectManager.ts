@@ -271,6 +271,9 @@ function splitRelativePath(relativePath: string): { dirs: string[]; fileName: st
 
 interface DesktopProjectFilesBridge {
   chooseDirectory(): Promise<{ token: string; displayPath: string } | null>;
+  chooseProjectFile?(): Promise<
+    { token: string; displayPath: string } | { portableName: string; portableText: string } | null
+  >;
   readText(token: string, relativePath: string): Promise<string | null>;
   readBinary(token: string, relativePath: string): Promise<Uint8Array | null>;
   writeText(token: string, relativePath: string, content: string): Promise<void>;
@@ -313,6 +316,24 @@ function createDesktopDirectoryAdapter(
     listFiles: (relativePath) => bridge.listFiles(token, relativePath),
     exists: (relativePath) => bridge.exists(token, relativePath),
   };
+}
+
+/** Impide pisar el proyecto de otra carpeta: guardar ahí borraría sus pistas. */
+export async function assertDirectoryHasNoProject(adapter: ProjectDirectoryAdapter): Promise<void> {
+  if (await adapter.exists('Session/Proyecto.case')) {
+    throw new Error(
+      'Esa carpeta ya tiene un proyecto guardado y no se sobrescribe. Para cargarlo usá "Abrir"; para guardar el actual elegí una carpeta vacía.'
+    );
+  }
+}
+
+/** En escritorio se elige el archivo del proyecto; en navegador, su carpeta. */
+export async function pickProjectToOpen(): Promise<ProjectDirectoryAdapter | { portableName: string; portableText: string } | null> {
+  const bridge = getDesktopProjectFilesBridge();
+  if (!bridge?.chooseProjectFile) return pickProjectDirectoryWithBrowserUi();
+  const selected = await bridge.chooseProjectFile();
+  if (!selected || 'portableText' in selected) return selected;
+  return createDesktopDirectoryAdapter(bridge, selected.token, selected.displayPath);
 }
 
 export async function pickProjectDirectoryWithBrowserUi(): Promise<ProjectDirectoryAdapter | null> {
