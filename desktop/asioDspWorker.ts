@@ -496,14 +496,15 @@ function writeRenderBlock(frames: number): boolean {
   // La salida no se vacía sola: la placa consume un bloque por callback, así que todo bloque
   // que quede encolado de más es retardo permanente. Se descarta para volver al mínimo.
   const queued = (w - r) >>> 0;
-  excessRenderBlocks = queued >= frames * 2 ? excessRenderBlocks + 1 : 0;
-  if (queued >= frames * 3 || excessRenderBlocks >= RENDER_EXCESS_TOLERANCE_BLOCKS) {
+  excessRenderBlocks = queued >= frames * 3 ? excessRenderBlocks + 1 : 0;
+  if (queued >= frames * 4 || excessRenderBlocks >= RENDER_EXCESS_TOLERANCE_BLOCKS) {
     excessRenderBlocks = 0;
     Atomics.add(ctrl, SAB_CTRL.RENDER_OVERFLOW_DROPS, 1);
     return false;
   }
-  // Tampoco puede quedar corta: la grabación compensa exactamente dos bloques.
-  deficitRenderBlocks = queued < frames ? deficitRenderBlocks + 1 : 0;
+  // Tampoco puede quedar corta: el bloque de reserva absorbe los tirones al mover controles
+  // y la grabación compensa exactamente tres bloques (NATIVE_PIPELINE_QUEUE_BLOCKS).
+  deficitRenderBlocks = queued < frames * 2 ? deficitRenderBlocks + 1 : 0;
   const padFrames = deficitRenderBlocks >= RENDER_EXCESS_TOLERANCE_BLOCKS ? frames : 0;
   if (padFrames > 0) {
     deficitRenderBlocks = 0;
