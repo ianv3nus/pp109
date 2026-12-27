@@ -267,7 +267,7 @@ export const VuMeter: React.FC<VuMeterProps> = React.memo(({
         {showNumericReadout && (
           <span
             style={{ color: 'var(--case-ink-muted)' }}
-            className="w-full text-center text-[6.5px] font-mono tabular-nums whitespace-nowrap overflow-hidden text-ellipsis leading-tight"
+            className="w-full h-[9px] shrink-0 [contain:strict] text-center text-[6.5px] font-mono tabular-nums whitespace-nowrap overflow-hidden text-ellipsis leading-tight"
             title={`${formatMeterDb(vuDb)} VU · PK ${formatMeterDb(peakDbfs)} dBFS`}
           >
             {formatMeterDb(vuDb)}VU·PK{formatMeterDb(peakDbfs)}
@@ -280,8 +280,6 @@ export const VuMeter: React.FC<VuMeterProps> = React.memo(({
   const angle = vuLinearToNeedleAngle(level);
   const peakMarkerAngle =
     peakLevel !== undefined && peakLevel > 0.002 ? vuLinearToNeedleAngle(peakLevel) : null;
-  const peakMarkerRad =
-    peakMarkerAngle !== null ? ((peakMarkerAngle - 90) * Math.PI) / 180 : null;
 
   return (
     <div
@@ -305,30 +303,47 @@ export const VuMeter: React.FC<VuMeterProps> = React.memo(({
           <svg viewBox="0 0 120 76" className="w-full h-full">
             <VuDialStaticBackground stageTag={stageTag} />
 
-            {peakMarkerRad !== null && (
-              <circle
-                cx={(60 + Math.cos(peakMarkerRad) * 54).toFixed(2)}
-                cy={(74 + Math.sin(peakMarkerRad) * 54).toFixed(2)}
-                r="2.1"
-                fill="var(--case-vu-red)"
-                opacity="0.9"
-              />
-            )}
+          </svg>
 
-            <g transform={`rotate(${angle.toFixed(2)}, 60, 74)`}>
-              <line
-                x1="60"
-                y1="74"
-                x2="60"
-                y2="16"
-                stroke="var(--case-vu-ink)"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-            </g>
+          {/* Marca de pico: también gira en su propia capa. */}
+          {peakMarkerAngle !== null && (
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                transform: `rotate(${peakMarkerAngle.toFixed(1)}deg)`,
+                transformOrigin: '50% 97.368%',
+                willChange: 'transform',
+              }}
+            >
+              <svg viewBox="0 0 120 76" className="w-full h-full">
+                <circle cx="60" cy="20" r="2.1" fill="var(--case-vu-red)" opacity="0.9" />
+              </svg>
+            </div>
+          )}
 
+          {/* La aguja es una capa aparte que solo gira: moverla no vuelve a dibujar el cuadrante. */}
+          <div
+            data-testid="vu-needle"
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              transform: `rotate(${angle.toFixed(2)}deg)`,
+              transformOrigin: '50% 97.368%',
+              willChange: 'transform',
+            }}
+          >
+          <svg viewBox="0 0 120 76" className="w-full h-full">
+            <line
+              x1="60"
+              y1="74"
+              x2="60"
+              y2="16"
+              stroke="var(--case-vu-ink)"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
             <VuDialPivotCap />
           </svg>
+          </div>
 
           <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
             <span
@@ -358,7 +373,7 @@ export const VuMeter: React.FC<VuMeterProps> = React.memo(({
       {showNumericReadout && (
         <span
           style={{ color: 'var(--case-ink-muted)' }}
-          className="w-full text-center text-[6.5px] font-mono tabular-nums whitespace-nowrap overflow-hidden text-ellipsis leading-tight"
+          className="w-full h-[9px] shrink-0 [contain:strict] text-center text-[6.5px] font-mono tabular-nums whitespace-nowrap overflow-hidden text-ellipsis leading-tight"
           title={`${formatMeterDb(vuDb)} VU · PK ${formatMeterDb(peakDbfs)} dBFS`}
         >
           {formatMeterDb(vuDb)}VU·PK{formatMeterDb(peakDbfs)}

@@ -5,16 +5,16 @@ type TelemetryListener = (live: EngineLiveTelemetry) => void;
 
 /**
  * Target visual update cadences for the renderer (audio engine & DSP rates stay untouched):
- * - Meters: ~16.7 FPS (15–20 FPS target) | Eco: 10 FPS
+ * - Meters: 10 FPS | Eco: ~6 FPS
  * - Timeline playhead: ~11.8 FPS (10–15 FPS target) | Eco: ~6.7 FPS
  * - Cassette reels: ~13.3 FPS (12–15 FPS target) | Eco: static (0 FPS / no rAF)
  * - Counter: checked at 10 FPS max, committed only when formatted text changes
  */
-export const UI_METERS_INTERVAL_MS = 60;
+export const UI_METERS_INTERVAL_MS = 100;
 export const UI_TIMELINE_INTERVAL_MS = 85;
 export const UI_REELS_INTERVAL_MS = 75;
 export const UI_COUNTER_INTERVAL_MS = 100;
-export const UI_LOW_POWER_METERS_INTERVAL_MS = 100;
+export const UI_LOW_POWER_METERS_INTERVAL_MS = 160;
 export const UI_LOW_POWER_TIMELINE_INTERVAL_MS = 150;
 
 export const LOW_POWER_STORAGE_KEY = 'teac144:ui-low-power';

@@ -464,6 +464,20 @@ export class BaxandallEq144 implements ChannelEqualizer {
     return this.stage1.isIdentityAndZeroState() && this.stage2.isIdentityAndZeroState();
   }
 
+  public isSteady(): boolean {
+    return this.stage1.isSteady() && this.stage2.isSteady();
+  }
+
+  public saveState(out: Float64Array): void {
+    this.stage1.saveState(out, 0);
+    this.stage2.saveState(out, 2);
+  }
+
+  public restoreState(from: Float64Array): void {
+    this.stage1.restoreState(from, 0);
+    this.stage2.restoreState(from, 2);
+  }
+
   public processSample(x: number): number {
     if (!Number.isFinite(x)) return 0;
     const y = this.stage2.processSample(this.stage1.processSample(x));

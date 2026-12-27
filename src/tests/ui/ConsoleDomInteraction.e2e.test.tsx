@@ -136,17 +136,17 @@ describe('Step 5 — Pruebas DOM/E2E reales de consola, FX multi-slot, cintas y 
       <VuMeter label="CANAL 1" level={0} peak={false} stageTag="IN" />
     );
 
-    const getNeedleGroup = () => container.querySelector('g[transform^="rotate("]') as SVGGElement;
+    const getNeedleGroup = () => container.querySelector('[data-testid="vu-needle"]') as HTMLElement;
     expect(getNeedleGroup()).not.toBeNull();
-    expect(getNeedleGroup().getAttribute('transform')).toBe('rotate(-45.00, 60, 74)');
+    expect(getNeedleGroup().style.transform).toBe('rotate(-45deg)');
     expect(getNeedleGroup().style.transition).toBe('');
 
     // 0 VU nominal -> +18 deg
     rerender(<VuMeter label="CANAL 1" level={1.0} peak={false} stageTag="IN" />);
-    expect(getNeedleGroup().getAttribute('transform')).toBe('rotate(18.00, 60, 74)');
+    expect(getNeedleGroup().style.transform).toBe('rotate(18deg)');
 
     // Sobrecarga +6 VU -> tope mecánico +44 deg y LED PEAK encendido
     rerender(<VuMeter label="CANAL 1" level={2.5} peak={true} stageTag="IN" />);
-    expect(getNeedleGroup().getAttribute('transform')).toBe('rotate(44.00, 60, 74)');
+    expect(getNeedleGroup().style.transform).toBe('rotate(44deg)');
   });
 });

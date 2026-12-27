@@ -101,8 +101,8 @@ describe('Renderer visual throttling, Eco mode & lifecycle', () => {
     const timelineFps = 1000 / UI_TIMELINE_INTERVAL_MS;
     const reelsFps = 1000 / UI_REELS_INTERVAL_MS;
 
-    expect(metersFps).toBeGreaterThanOrEqual(15);
-    expect(metersFps).toBeLessThanOrEqual(20);
+    expect(metersFps).toBeGreaterThanOrEqual(10);
+    expect(metersFps).toBeLessThanOrEqual(12);
     expect(timelineFps).toBeGreaterThanOrEqual(10);
     expect(timelineFps).toBeLessThanOrEqual(15);
     expect(reelsFps).toBeGreaterThanOrEqual(12);
@@ -821,7 +821,7 @@ describe('Renderer visual throttling, Eco mode & lifecycle', () => {
       setLowPowerVisualMode(false);
     });
     expect(screen.queryByTestId('vu-meter-eco')).toBeNull();
-    const svgNeedle = vuContainer.querySelector('svg g[transform^="rotate("]');
+    const svgNeedle = vuContainer.querySelector('[data-testid="vu-needle"]');
     expect(svgNeedle).not.toBeNull();
     unmountVu();
 

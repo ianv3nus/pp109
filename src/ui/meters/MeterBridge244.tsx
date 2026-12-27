@@ -202,7 +202,7 @@ const StageBarRow: React.FC<StageBarRowProps> = React.memo(({
             ? 'rgba(224, 122, 31, 0.14)'
             : 'rgba(0, 0, 0, 0.22)',
       }}
-      className={`w-full flex items-center gap-1 px-1 py-[1.5px] border text-left cursor-pointer ${
+      className={`w-full flex items-center gap-1 px-1 py-[1.5px] border text-left cursor-pointer [contain:layout_style_paint] ${
         lowPowerMode ? '' : 'rounded-[2px]'
       }`}
     >
@@ -282,7 +282,7 @@ const StageBarRow: React.FC<StageBarRowProps> = React.memo(({
             ? 'var(--case-accent)'
             : 'var(--case-ink)',
         }}
-        className="w-[26px] text-[6.5px] shrink-0 text-right font-mono font-bold tabular-nums leading-none"
+        className="w-[26px] h-[7px] [contain:strict] whitespace-nowrap text-[6.5px] shrink-0 text-right font-mono font-bold tabular-nums leading-none"
       >
         {formatMeterDb(vuDb)}
       </span>
@@ -522,7 +522,7 @@ const LiveBridgeChannelColumn: React.FC<LiveBridgeChannelColumnProps> = React.me
     : `${trackLabelPrefix} ${idx + 1} · ${selectedStage.badge}`;
 
   return (
-    <div className="flex flex-col items-center gap-[1.5px] min-w-0">
+    <div className="flex flex-col items-center gap-[1.5px] min-w-0 [contain:layout_style]">
       <VuMeter
         label={vuTitleLabel}
         stageTag={selectedStage.badge}
@@ -539,7 +539,7 @@ const LiveBridgeChannelColumn: React.FC<LiveBridgeChannelColumnProps> = React.me
             ? 'var(--case-danger)'
             : 'var(--case-ink-muted)',
         }}
-        className="w-full max-w-full truncate text-center text-[6px] font-mono tabular-nums whitespace-nowrap leading-none"
+        className="w-full h-[7px] shrink-0 [contain:strict] truncate text-center text-[6px] font-mono tabular-nums whitespace-nowrap leading-none"
         title={`PK ${formatMeterDb(activePeakDbfs)} dBFS · ${formatMeterDb(vuRatioToVuDb(activeMeter.vu))} VU`}
       >
         PK {formatMeterDb(activePeakDbfs)} · {formatMeterDb(vuRatioToVuDb(activeMeter.vu))} VU

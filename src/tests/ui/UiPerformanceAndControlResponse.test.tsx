@@ -387,10 +387,10 @@ describe('C.A.S.E. Phase 2 — UI performance, drag decoupling, on-demand FX cat
     expect(appCommits - commitsBeforeDrag).toBeLessThanOrEqual(3);
 
     // Ninguna aguja VU en DOM debe conservar transition: transform 55ms linear
-    const vuNeedleGroups = Array.from(container.querySelectorAll('g[transform^="rotate("]'));
+    const vuNeedleGroups = Array.from(container.querySelectorAll('[data-testid="vu-needle"]'));
     expect(vuNeedleGroups.length).toBeGreaterThan(0);
     for (const g of vuNeedleGroups) {
-      expect((g as SVGGElement).style.transition).toBe('');
+      expect((g as HTMLElement).style.transition).toBe('');
     }
   });
 });

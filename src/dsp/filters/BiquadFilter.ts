@@ -46,6 +46,20 @@ export class BiquadFilter {
     return this.coeffsSettled && this.isIdentity && this.z1 === 0 && this.z2 === 0;
   }
 
+  public isSteady(): boolean {
+    return this.coeffsSettled;
+  }
+
+  public saveState(out: Float64Array, offset: number): void {
+    out[offset] = this.z1;
+    out[offset + 1] = this.z2;
+  }
+
+  public restoreState(from: Float64Array, offset: number): void {
+    this.z1 = from[offset];
+    this.z2 = from[offset + 1];
+  }
+
   public resetState(): void {
     this.z1 = 0;
     this.z2 = 0;

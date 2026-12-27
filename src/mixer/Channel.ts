@@ -515,6 +515,26 @@ export class MixerChannel {
     return this.eq.isIdentityAndZeroState ? this.eq.isIdentityAndZeroState() : false;
   }
 
+  /** El ecualizador hace algo y puede procesarse por bloques (coeficientes quietos). */
+  public canProcessEqBlock(): boolean {
+    return Boolean(this.eq.saveState && this.eq.restoreState && this.eq.isSteady?.());
+  }
+
+  /** Aplica solo el ecualizador a un bloque, guardando antes su estado por si hay que deshacer. */
+  public processEqBlock(
+    input: ArrayLike<number>,
+    out: Float64Array,
+    count: number,
+    savedState: Float64Array
+  ): void {
+    this.eq.saveState!(savedState);
+    for (let i = 0; i < count; i++) out[i] = this.eq.processSample(input[i]);
+  }
+
+  public restoreEqState(savedState: Float64Array): void {
+    this.eq.restoreState!(savedState);
+  }
+
   public processSample(
     rawInput: number,
     routingEngine?: UniversalRoutingEngine,

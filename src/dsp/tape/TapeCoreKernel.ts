@@ -749,6 +749,8 @@ export class Tascam244DspKernel {
   private previewTapeStages: [MagneticTapeStage, MagneticTapeStage, MagneticTapeStage, MagneticTapeStage] | null = null;
 
   private readonly channelStates: ChannelMixerState[];
+  private readonly blkEqTracks = Array.from({ length: 4 }, () => new Float64Array(MAX_SCRATCH_SAMPLES));
+  private readonly eqUndoState = Array.from({ length: 4 }, () => new Float64Array(4));
   private recordingMode: RecordingMode;
   private availablePhysicalInputs = 4;
   private dbxEnabled: boolean;
@@ -4082,7 +4084,7 @@ export class Tascam244DspKernel {
             st.auxMode !== 'off' ||
             this.routingEngine.getChannelInsertMask(ch) !== 0 ||
             !chObj.getAreSmoothersSettled() ||
-            !chObj.isEqIdentityAndZeroState()
+            (!chObj.isEqIdentityAndZeroState() && !chObj.canProcessEqBlock())
           ) {
             canUseBlockMixer = false;
             break;
@@ -4117,12 +4119,26 @@ export class Tascam244DspKernel {
           const ovThresh = this.buses.getOverloadThresh();
           const dbfs = METER_CALIBRATION.digital0DbfsInternal;
 
+          // Con ecualizador, la pista pasa primero por él en un buffer aparte.
+          let eqMask = 0;
+          for (let ch = 0; ch < 4; ch++) {
+            const chObj = this.channels[ch];
+            if (this.channelStates[ch].inputSelect === 'tape' && !chObj.isEqIdentityAndZeroState()) {
+              chObj.processEqBlock(this.blkPlayTracks[ch], this.blkEqTracks[ch], count, this.eqUndoState[ch]);
+              eqMask |= 1 << ch;
+            }
+          }
+          const src0 = eqMask & 1 ? this.blkEqTracks[0] : bpT0;
+          const src1 = eqMask & 2 ? this.blkEqTracks[1] : bpT1;
+          const src2 = eqMask & 4 ? this.blkEqTracks[2] : bpT2;
+          const src3 = eqMask & 8 ? this.blkEqTracks[3] : bpT3;
+
           let anyHotBus = false;
           for (let i = 0; i < count; i++) {
-            const s0 = bpT0[i];
-            const s1 = bpT1[i];
-            const s2 = bpT2[i];
-            const s3 = bpT3[i];
+            const s0 = src0[i];
+            const s1 = src1[i];
+            const s2 = src2[i];
+            const s3 = src3[i];
             const bL = s0 * l0 + s1 * l1 + s2 * l2 + s3 * l3;
             const bR = s0 * r0 + s1 * r1 + s2 * r2 + s3 * r3;
             if (bL > railKnee || bL < -railKnee || bR > railKnee || bR < -railKnee || bL >= ovThresh || bL <= -ovThresh || bR >= ovThresh || bR <= -ovThresh) {
@@ -4142,6 +4158,13 @@ export class Tascam244DspKernel {
             if (lineOutL) {
               lineOutL[i] = rmL * lineOutScale;
               lineOutR![i] = rmR * lineOutScale;
+            }
+          }
+
+          // Los buses saturan: el camino muestra a muestra repite el bloque desde el mismo estado.
+          if (anyHotBus) {
+            for (let ch = 0; ch < 4; ch++) {
+              if (eqMask & (1 << ch)) this.channels[ch].restoreEqState(this.eqUndoState[ch]);
             }
           }
 

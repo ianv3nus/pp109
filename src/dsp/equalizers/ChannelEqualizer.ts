@@ -22,4 +22,8 @@ export interface ChannelEqualizer {
   reset(): void;
   processSample(x: number): number;
   isIdentityAndZeroState?(): boolean;
+  /** Los tres permiten procesar un bloque por adelantado y deshacerlo si hay que repetirlo. */
+  isSteady?(): boolean;
+  saveState?(out: Float64Array): void;
+  restoreState?(from: Float64Array): void;
 }
