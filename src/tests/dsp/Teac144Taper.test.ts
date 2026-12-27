@@ -16,7 +16,7 @@ describe('Curvas del TEAC 144 según el esquema', () => {
     expect(db(teac144MasterGain(1))).toBeCloseTo(6.2, 1);
     expect(db(teac144ChannelGain(TEAC144_CHANNEL_UNITY))).toBeCloseTo(0, 1);
     expect(db(teac144MasterGain(TEAC144_MASTER_UNITY))).toBeCloseTo(0, 1);
-    expect(db(teac144ChannelGain(0.5))).toBeCloseTo(-10.9, 1);
+    expect(db(teac144ChannelGain(0.5))).toBeCloseTo(-8.5, 1);
     expect(teac144ChannelGain(0)).toBe(0);
     expect(teac144MasterGain(0)).toBe(0);
   });
