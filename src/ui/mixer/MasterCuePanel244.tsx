@@ -1,3 +1,5 @@
+import { OnDemandProcessorSelect } from '../controls/OnDemandProcessorSelect';
+import { MASTER_FX_EFFECTS, NO_EFFECT_OPTION, slotMenuItems } from '../../dsp/effects/teac144SlotMenu';
 import React, { useEffect, useRef } from 'react';
 import {
   type UniversalProcessorType,
@@ -86,6 +88,8 @@ const MONITOR_MODES: Array<{ value: MonitoringMode; label: string }> = [
   { value: 'aux', label: 'AUX' },
 ];
 
+
+const MASTER_FX_ITEMS = slotMenuItems(MASTER_FX_EFFECTS);
 
 export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
   monitoringMode,
@@ -179,7 +183,7 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
     {
       busId: 'fx-bus-1',
       retId: 'return-1',
-      title: 'FX A (ESTÉREO)',
+      title: 'FX 1',
       testKey: 'fxa',
       slot: masterFxA,
       slots: masterFxASlots?.length ? masterFxASlots : masterFxA ? [masterFxA] : [],
@@ -189,7 +193,7 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
     {
       busId: 'fx-bus-2',
       retId: 'return-2',
-      title: 'FX B (ESTÉREO)',
+      title: 'FX 2',
       testKey: 'fxb',
       slot: masterFxB,
       slots: masterFxBSlots?.length ? masterFxBSlots : masterFxB ? [masterFxB] : [],
@@ -207,7 +211,9 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
             : 'grid grid-cols-1 sm:grid-cols-2 gap-1'
         }
       >
-        {masterFxRows.map(({ busId, retId, title, testKey, ret }) => {
+        {masterFxRows.map(({ busId, retId, title, testKey, ret, slot, chainBypassed }) => {
+          const type = slot?.processorType ?? 'bypass';
+          const active = type !== 'bypass' && !slot?.bypassed && !chainBypassed;
           return (
             <div
               key={busId}
@@ -220,14 +226,44 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
                   style={{ color: 'var(--case-ink)' }}
                   className="text-[7px] font-display font-bold tracking-wider whitespace-nowrap leading-none shrink-0"
                 >
-                  {title.replace(' (ESTÉREO)', '')}
+                  {title}
                 </span>
-                <span
-                  style={{ color: 'var(--case-ink-muted)' }}
-                  className="text-[6.5px] font-mono leading-none opacity-75"
-                >
-                  Directo
-                </span>
+                <OnDemandProcessorSelect
+                  aria-label={`Efecto estéreo ${title}`}
+                  data-testid={`master-${testKey}-select`}
+                  value={type}
+                  items={MASTER_FX_ITEMS}
+                  extraLeadingOptions={NO_EFFECT_OPTION}
+                  onChange={(e) => onChangeMasterFxProcessor?.(busId, e.target.value as UniversalProcessorType)}
+                  className={`case-select ${active ? '' : 'case-select-bypass'} flex-1 min-w-0 px-0.5 py-0 text-[7px] font-mono cursor-pointer leading-tight`}
+                />
+                {type !== 'bypass' && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid={`master-${testKey}-edit-btn`}
+                      onClick={() => onEditMasterFx?.(busId)}
+                      title="Ajustar el efecto"
+                      className="case-drawn-btn px-0.5 py-0 text-[6.5px] font-mono font-bold cursor-pointer leading-tight shrink-0"
+                    >
+                      Ed.
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`master-${testKey}-bypass-btn`}
+                      aria-pressed={active}
+                      onClick={() => onToggleMasterFxBypass?.(busId)}
+                      style={
+                        active
+                          ? { backgroundColor: 'var(--case-ok)', color: 'var(--case-ok-ink)', borderColor: 'var(--case-border)' }
+                          : undefined
+                      }
+                      className={`${active ? 'border rounded-[2px]' : 'case-drawn-btn'} px-0.5 py-0 text-[6.5px] font-mono font-bold cursor-pointer leading-tight shrink-0`}
+                    >
+                      {active ? 'ON' : 'BYP'}
+                    </button>
+                  </>
+                )}
               </div>
 
               {ret && onUpdateMasterFxReturn && (

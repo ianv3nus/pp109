@@ -1,0 +1,59 @@
+/** Efectos que se ofrecen en la interfaz. El catálogo tiene más; aquí se elige cuáles se ven. */
+
+/** Slot mono de cada canal: después del previo y antes del ecualizador. */
+export const CHANNEL_SLOT_EFFECTS = [
+  'geloso-g257-tube-amp',
+  'studio-compressor',
+  'boss-dm2',
+  'boss-sd1',
+  'zvex-woolly-mammoth',
+  'mxr-micro-amp',
+] as const;
+
+/** Envíos FX 1 y FX 2 del máster: solo efectos estéreo. */
+export const MASTER_FX_EFFECTS = [
+  'boss-rv3',
+  'ehx-holy-grail',
+  'yamaha-spx90',
+  'alesis-midiverb2',
+  'line6-dl4',
+  'boss-ch1',
+  'boss-pn2',
+  'parametric-bus-eq',
+  'stereo-imager',
+  'haas-spatializer',
+] as const;
+
+/** Nombres cortos para que entren en las columnas del mezclador. */
+export const SLOT_EFFECT_NAMES: Record<string, string> = {
+  'geloso-g257-tube-amp': 'Geloso Amp Mod',
+  'studio-compressor': 'Compresor VCA',
+  'boss-dm2': 'BOSS DM-2 Delay',
+  'boss-sd1': 'BOSS SD-1 Drive',
+  'zvex-woolly-mammoth': 'Woolly Mammoth',
+  'mxr-micro-amp': 'MXR Micro Amp',
+  'boss-rv3': 'BOSS RV-3 Reverb',
+  'ehx-holy-grail': 'Holy Grail Reverb',
+  'yamaha-spx90': 'Yamaha SPX90',
+  'alesis-midiverb2': 'Midiverb II',
+  'line6-dl4': 'Line 6 DL4',
+  'boss-ch1': 'BOSS CH-1 Chorus',
+  'boss-pn2': 'BOSS PN-2 Tremolo',
+  'parametric-bus-eq': 'EQ estéreo',
+  'stereo-imager': 'Imagen M/S',
+  'haas-spatializer': 'Espacial Haas',
+};
+
+export const slotMenuItems = (types: readonly string[]) =>
+  types.map((type) => ({ type, name: SLOT_EFFECT_NAMES[type] ?? type }));
+
+/** ¿Ese efecto se puede elegir en ese slot? (canal: `slot-chN-access`; máster: FX 1 y FX 2). */
+export function isEffectOfferedInSlot(slotId: string, type: string): boolean {
+  if (/^slot-ch\d+-access$/.test(slotId)) return (CHANNEL_SLOT_EFFECTS as readonly string[]).includes(type);
+  if (slotId === 'slot-fx1-reverb' || slotId === 'slot-fx2-delay') {
+    return (MASTER_FX_EFFECTS as readonly string[]).includes(type);
+  }
+  return false;
+}
+
+export const NO_EFFECT_OPTION = [{ value: 'bypass', label: 'Sin efecto' }];

@@ -1280,6 +1280,9 @@ export class UniversalRoutingEngine {
 
   // Parallel latency delay compensators
   private readonly mainBusCompensator = new StereoDelayCompensator();
+  private readonly slotReplay: (Float64Array | null)[] = new Array(12).fill(null);
+  private readonly slotReplayPos = new Int32Array(12);
+  private readonly slotReplayCount = new Int32Array(12);
   private readonly busCompensators = new Map<string, StereoDelayCompensator>();
   private readonly returnCompensators = new Map<string, StereoDelayCompensator>();
   private maxMasterBranchLatency = 0;
@@ -3871,7 +3874,25 @@ export class UniversalRoutingEngine {
     return this.lastChPostFx1[chIdx0To3];
   }
 
+  /**
+   * El camino de reproducción por bloques ya pasó el bloque por el efecto del canal pero debe
+   * repetirlo muestra a muestra: se entregan esos resultados sin avanzar de nuevo el efecto.
+   */
+  public replayChannelSlotBlock(chIdx: number, processed: Float64Array, count: number): void {
+    this.slotReplay[chIdx] = processed;
+    this.slotReplayPos[chIdx] = 0;
+    this.slotReplayCount[chIdx] = count;
+  }
+
   public processChannelPoint(chIdx0To3: number, loc0To6: number, sample: number): number {
+    if (loc0To6 === 1) {
+      const replay = this.slotReplay[chIdx0To3];
+      if (replay) {
+        const pos = this.slotReplayPos[chIdx0To3]++;
+        if (pos + 1 >= this.slotReplayCount[chIdx0To3]) this.slotReplay[chIdx0To3] = null;
+        return replay[pos];
+      }
+    }
     if (loc0To6 === 3) {
       return this.processChannelPostEq(chIdx0To3, sample);
     }

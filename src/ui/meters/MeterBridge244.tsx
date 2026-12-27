@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { DspLoadMeter } from './DspLoadMeter';
 import {
   ChannelMeterStageId,
   ChannelTripleMeterTelemetry,
@@ -1547,6 +1548,7 @@ export const MeterBridge244: React.FC<MeterBridge244Props> = React.memo(({
             {availablePhysicalInputs}{' '}
             {availablePhysicalInputs === 1 ? 'entrada física' : 'entradas físicas'}
           </span>
+          <DspLoadMeter />
         </div>
 
         {hasTestSynthChannel && (

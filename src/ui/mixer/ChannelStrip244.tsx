@@ -1,4 +1,6 @@
 import React, { useMemo, useRef } from 'react';
+import { OnDemandProcessorSelect } from '../controls/OnDemandProcessorSelect';
+import { CHANNEL_SLOT_EFFECTS, NO_EFFECT_OPTION, slotMenuItems } from '../../dsp/effects/teac144SlotMenu';
 import {
   type UniversalProcessorType,
 } from '../../dsp/effects/UniversalProcessorCatalog';
@@ -121,6 +123,8 @@ const FOSTEX_INPUT_OPTIONS: Array<{ value: ChannelMixerState['inputSelect']; lab
   { value: 'tape', label: 'TAPE' },
 ];
 
+const CHANNEL_SLOT_ITEMS = slotMenuItems(CHANNEL_SLOT_EFFECTS);
+
 const AUX_MODES: Array<{ value: ChannelMixerState['auxMode']; label: string }> = [
   { value: 'pre', label: 'PRE' },
   { value: 'off', label: 'OFF' },
@@ -196,6 +200,8 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
     }
     return list;
   }, [postEqInsertSlots, state.id]);
+  const slotType = resolvedInputSlot?.processorType ?? 'bypass';
+  const slotActive = slotType !== 'bypass' && !resolvedInputSlot?.bypassed;
   const fileRef = useRef<HTMLInputElement>(null);
   const patch = (partial: Partial<ChannelMixerState>) => onChange({ ...state, ...partial });
 
@@ -988,23 +994,51 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
         </div>
       </div>
 
-      {/* ACCESS / PATCH EXT: Direct bypass only (external C.A.S.E. effects removed) */}
+      {/* Slot mono: después del previo y antes del ecualizador */}
       <div
         style={{ borderColor: 'var(--case-face-divider)' }}
-        className="w-full border-b flex items-center justify-between gap-[2px] py-0"
+        className="w-full border-b flex items-center gap-[2px] py-0"
       >
-        <span
-          style={{ color: 'var(--case-face-ink-muted)' }}
-          className="text-[5.5px] font-display font-bold tracking-tight leading-none truncate"
-        >
-          {hardwareConfig.controls.hasDirectAccessJacks ? 'ACCESS INS' : 'PATCH EXT'}
-        </span>
-        <span
-          style={{ color: 'var(--case-face-ink-muted)' }}
-          className="text-[6.5px] font-mono leading-none opacity-75"
-        >
-          Directo
-        </span>
+        <OnDemandProcessorSelect
+          aria-label={`Efecto del canal ${state.id}`}
+          data-testid={`channel-${state.id}-insert-select`}
+          title="Efecto mono del canal: después del previo y antes del ecualizador"
+          value={slotType}
+          items={CHANNEL_SLOT_ITEMS}
+          extraLeadingOptions={NO_EFFECT_OPTION}
+          onChange={(e) =>
+            resolvedInputSlot &&
+            onSelectChannelSlotProcessor?.(resolvedInputSlot.id, e.target.value as UniversalProcessorType)
+          }
+          className={`case-select ${slotActive ? '' : 'case-select-bypass'} flex-1 min-w-0 px-0.5 py-0 text-[7px] font-mono cursor-pointer leading-tight`}
+        />
+        {slotType !== 'bypass' && resolvedInputSlot && (
+          <>
+            <button
+              type="button"
+              data-testid={`channel-${state.id}-insert-edit`}
+              onClick={() => onEditInsertSlot?.(resolvedInputSlot.id)}
+              title="Ajustar el efecto"
+              className="case-drawn-btn px-0.5 py-0 text-[6.5px] font-mono font-bold cursor-pointer leading-tight shrink-0"
+            >
+              Ed.
+            </button>
+            <button
+              type="button"
+              data-testid={`channel-${state.id}-insert-bypass`}
+              aria-pressed={slotActive}
+              onClick={() => onToggleInsertBypass?.(resolvedInputSlot.id)}
+              style={
+                slotActive
+                  ? { backgroundColor: 'var(--case-ok)', color: 'var(--case-ok-ink)', borderColor: 'var(--case-border)' }
+                  : undefined
+              }
+              className={`${slotActive ? 'border rounded-[2px]' : 'case-drawn-btn'} px-0.5 py-0 text-[6.5px] font-mono font-bold cursor-pointer leading-tight shrink-0`}
+            >
+              {slotActive ? 'ON' : 'BYP'}
+            </button>
+          </>
+        )}
       </div>
 
       {/* AUTHENTIC MODEL EQ SECTION */}
@@ -1520,7 +1554,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
         )}
       </div>
 
-      {/* TWO INDEPENDENT POST-FADER FX SENDS (FX A & FX B) WITH PRE FX / POST FX1 / POST FX2 TAP */}
+      {/* Envíos post-fader a FX 1 y FX 2 del máster */}
       <div
         style={{
           borderColor: 'var(--case-face-divider)',
@@ -1536,7 +1570,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
             [
               {
                 key: 'fx-bus-1' as const,
-                label: 'FX A',
+                label: 'FX 1',
                 send: fxSendA,
                 cap: (hostMachineId === 'tascam-244' || hostMachineId === 'tascam-246'
                   ? 'green'
@@ -1544,7 +1578,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
               },
               {
                 key: 'fx-bus-2' as const,
-                label: 'FX B',
+                label: 'FX 2',
                 send: fxSendB,
                 cap: (hostMachineId === 'tascam-244'
                   ? 'green'
@@ -1554,13 +1588,6 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
               },
             ] as const
           ).map((item) => {
-            const tapValue: 'pre-insert' | 'post-fx1' | 'post-fx2' =
-              item.send.insertTap === 'pre-insert'
-                ? 'pre-insert'
-                : item.send.insertTap === 'post-fx1'
-                ? 'post-fx1'
-                : 'post-fx2';
-            const testKey = item.key === 'fx-bus-1' ? 'fxa' : 'fxb';
             return (
               <div key={item.key} className="flex flex-col items-center gap-[1px]">
                 <RotaryKnob
@@ -1583,22 +1610,6 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
                     )
                   }
                 />
-                <select
-                  aria-label={`Toma ${item.label} canal ${state.id}`}
-                  data-testid={`channel-${state.id}-${testKey}-tap-select`}
-                  value={tapValue}
-                  onChange={(e) =>
-                    onFxSendChange?.(item.key, {
-                      insertTap: e.target.value as SendInsertTap,
-                    })
-                  }
-                  title="Envío post-fader · PRE FX: antes de inserts · POST FX1: tras Insert Post EQ 1 · POST FX2: tras Insert Post EQ 2"
-                  className="case-select w-full px-0.5 py-0 text-[6.5px] font-mono font-bold cursor-pointer leading-tight text-center"
-                >
-                  <option value="pre-insert">PRE FX</option>
-                  <option value="post-fx1">POST FX1</option>
-                  <option value="post-fx2">POST FX2</option>
-                </select>
               </div>
             );
           })}

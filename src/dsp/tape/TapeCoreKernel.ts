@@ -750,6 +750,7 @@ export class Tascam244DspKernel {
 
   private readonly channelStates: ChannelMixerState[];
   private readonly blkEqTracks = Array.from({ length: 4 }, () => new Float64Array(MAX_SCRATCH_SAMPLES));
+  private readonly blkSlotTracks = Array.from({ length: 4 }, () => new Float64Array(MAX_SCRATCH_SAMPLES));
   private readonly eqUndoState = Array.from({ length: 4 }, () => new Float64Array(4));
   private recordingMode: RecordingMode;
   private availablePhysicalInputs = 4;
@@ -4082,7 +4083,8 @@ export class Tascam244DspKernel {
           if (
             (st.inputSelect !== 'tape' && st.inputSelect !== 'off') ||
             st.auxMode !== 'off' ||
-            this.routingEngine.getChannelInsertMask(ch) !== 0 ||
+            // El efecto del canal (tras el previo) se procesa por bloque; otros puntos no.
+            (this.routingEngine.getChannelInsertMask(ch) & ~2) !== 0 ||
             !chObj.getAreSmoothersSettled() ||
             (!chObj.isEqIdentityAndZeroState() && !chObj.canProcessEqBlock())
           ) {
@@ -4121,17 +4123,30 @@ export class Tascam244DspKernel {
 
           // Con ecualizador, la pista pasa primero por él en un buffer aparte.
           let eqMask = 0;
+          let slotMask = 0;
+          for (let ch = 0; ch < 4; ch++) {
+            if (
+              this.channelStates[ch].inputSelect === 'tape' &&
+              this.routingEngine.getChannelInsertMask(ch) === 2
+            ) {
+              const dry = this.blkPlayTracks[ch];
+              const wet = this.blkSlotTracks[ch];
+              for (let i = 0; i < count; i++) wet[i] = this.routingEngine.processChannelPoint(ch, 1, dry[i]);
+              slotMask |= 1 << ch;
+            }
+          }
           for (let ch = 0; ch < 4; ch++) {
             const chObj = this.channels[ch];
             if (this.channelStates[ch].inputSelect === 'tape' && !chObj.isEqIdentityAndZeroState()) {
-              chObj.processEqBlock(this.blkPlayTracks[ch], this.blkEqTracks[ch], count, this.eqUndoState[ch]);
+              const eqIn = slotMask & (1 << ch) ? this.blkSlotTracks[ch] : this.blkPlayTracks[ch];
+              chObj.processEqBlock(eqIn, this.blkEqTracks[ch], count, this.eqUndoState[ch]);
               eqMask |= 1 << ch;
             }
           }
-          const src0 = eqMask & 1 ? this.blkEqTracks[0] : bpT0;
-          const src1 = eqMask & 2 ? this.blkEqTracks[1] : bpT1;
-          const src2 = eqMask & 4 ? this.blkEqTracks[2] : bpT2;
-          const src3 = eqMask & 8 ? this.blkEqTracks[3] : bpT3;
+          const src0 = eqMask & 1 ? this.blkEqTracks[0] : slotMask & 1 ? this.blkSlotTracks[0] : bpT0;
+          const src1 = eqMask & 2 ? this.blkEqTracks[1] : slotMask & 2 ? this.blkSlotTracks[1] : bpT1;
+          const src2 = eqMask & 4 ? this.blkEqTracks[2] : slotMask & 4 ? this.blkSlotTracks[2] : bpT2;
+          const src3 = eqMask & 8 ? this.blkEqTracks[3] : slotMask & 8 ? this.blkSlotTracks[3] : bpT3;
 
           let anyHotBus = false;
           for (let i = 0; i < count; i++) {
@@ -4165,6 +4180,7 @@ export class Tascam244DspKernel {
           if (anyHotBus) {
             for (let ch = 0; ch < 4; ch++) {
               if (eqMask & (1 << ch)) this.channels[ch].restoreEqState(this.eqUndoState[ch]);
+              if (slotMask & (1 << ch)) this.routingEngine.replayChannelSlotBlock(ch, this.blkSlotTracks[ch], count);
             }
           }
 

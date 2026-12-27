@@ -65,6 +65,7 @@ import {
   SignalChannelFormat,
   UniversalRoutingGraphConfig,
 } from '../routing/UniversalRoutingTypes';
+import type { ProcessorEditModalTarget } from '../ui/routing/ProcessorEditModal';
 import { ensureThreeChannelInsertSlots } from '../routing/UniversalRoutingEngine';
 import { TAPE_PROFILES, TapeFormulationId } from '../dsp/tape/TapeProfiles';
 import { CassetteBay244 } from '../ui/cassette/CassetteBay244';
@@ -145,6 +146,9 @@ const MixdownDialog = React.lazy(() =>
 );
 const TechnicalAuditDialog = React.lazy(() =>
   import('../ui/dialogs/TechnicalAuditDialog').then((m) => ({ default: m.TechnicalAuditDialog }))
+);
+const ProcessorEditModal = React.lazy(() =>
+  import('../ui/routing/ProcessorEditModal').then((m) => ({ default: m.ProcessorEditModal }))
 );
 const UniversalRoutingDialog = React.lazy(() =>
   import('../ui/dialogs/UniversalRoutingDialog').then((m) => ({ default: m.UniversalRoutingDialog }))
@@ -328,6 +332,7 @@ export const App: React.FC = () => {
     pendingAction: 'record' | 'ready' | 'punch';
   }>({ open: false, message: '', pendingAction: 'record' });
 
+  const [fxEditor, setFxEditor] = useState<ProcessorEditModalTarget | null>(null);
   const [openDialog, setOpenDialog] = useState<
     | null
     | 'cassettes'
@@ -2296,6 +2301,10 @@ export const App: React.FC = () => {
         slot.params = getDefaultParamsForRoute(processorType, 'parallel-fx');
       }
 
+      // El retorno arranca cerrado: al elegir un efecto se abre para que se escuche.
+      const ret = next.returns.find((r) => r.sourceBusId === busId);
+      if (ret && ret.volume <= 0) ret.volume = 1;
+
       engine.updateUniversalRouting(next);
       refreshSnapshot();
     },
@@ -2325,10 +2334,14 @@ export const App: React.FC = () => {
   );
 
   const handleEditMasterFx = useCallback(
-    (_busId: 'fx-bus-1' | 'fx-bus-2') => {
-      // External FX editor removed.
+    (busId: 'fx-bus-1' | 'fx-bus-2') => {
+      const routing = engine.getSnapshot().universalRouting;
+      const slotId = routing.buses.find((b) => b.id === busId)?.insertSlotIds[0];
+      if (slotId) {
+        setFxEditor({ slotId, routeLabel: busId === 'fx-bus-1' ? 'FX 1' : 'FX 2', routeKind: 'parallel-fx' });
+      }
     },
-    []
+    [engine]
   );
 
   const handleSelectMasterInsertProcessor = useCallback(
@@ -2430,9 +2443,8 @@ export const App: React.FC = () => {
         onReorderInsert: (slotId: string, delta: -1 | 1) =>
           handleReorderChannelInsert(idx, slotId, delta),
         onRemoveInsert: (slotId: string) => handleRemoveChannelInsert(idx, slotId),
-        onEditInsertSlot: (_slotId: string) => {
-          // External FX editor removed.
-        },
+        onEditInsertSlot: (slotId: string) =>
+          setFxEditor({ slotId, routeLabel: `Canal ${idx + 1}`, routeKind: 'insert' }),
         onFxSendChange: (
           busId: 'fx-bus-1' | 'fx-bus-2',
           patch: { gain?: number; insertTap?: SendInsertTap }
@@ -4296,6 +4308,22 @@ export const App: React.FC = () => {
       </main>
 
       {/* Secondary Modals */}
+      {fxEditor && (
+        <React.Suspense fallback={null}>
+          <ProcessorEditModal
+            open
+            target={fxEditor}
+            slot={snapshot.universalRouting.processorSlots.find((s) => s.id === fxEditor.slotId) ?? null}
+            onUpdateSlotParams={(slotId, params, bypassed) => {
+              engine.updateUniversalSlotParams(slotId, params, bypassed);
+              refreshSnapshot();
+            }}
+            onAutomationTouch={handleAutomationTouch}
+            onClose={() => setFxEditor(null)}
+          />
+        </React.Suspense>
+      )}
+
       <CaseErrorBoundary
         variant="panel"
         title="No se pudo abrir el diálogo solicitado"

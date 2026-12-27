@@ -1,3 +1,4 @@
+import { isEffectOfferedInSlot } from '../dsp/effects/teac144SlotMenu';
 import { TEAC144_CHANNEL_UNITY, TEAC144_MASTER_UNITY } from '../mixer/teac144Taper';
 import {
   ImmutableSourceAssetMetadata,
@@ -740,7 +741,8 @@ export function normalizeLoadedSession(
   delete normalizedUniversalRouting.reelTapeGroups;
   for (let i = 0; i < normalizedUniversalRouting.processorSlots.length; i++) {
     const slot = normalizedUniversalRouting.processorSlots[i];
-    if (slot.processorType !== 'bypass') {
+    // Solo se conservan los efectos que la interfaz ofrece en cada slot.
+    if (slot.processorType !== 'bypass' && !isEffectOfferedInSlot(slot.id, slot.processorType)) {
       slot.processorType = 'bypass';
       slot.label = 'Sin efecto (Bypass)';
       slot.bypassed = true;
