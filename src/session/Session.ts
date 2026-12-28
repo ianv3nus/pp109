@@ -387,7 +387,7 @@ export function createInitialSessionForMachine(params: {
       : {}),
     auxReturnGain: 0,
     auxLoopback: false,
-    phonesLevel: 0,
+    phonesLevel: 0.85,
     universalRouting: createDefaultUniversalRoutingConfig(hw.capabilities),
     sourceAssets: {},
     history: [],
@@ -739,6 +739,21 @@ export function normalizeLoadedSession(
     hw.capabilities
   );
   delete normalizedUniversalRouting.reelTapeGroups;
+  if (requestedId === 'teac-144') {
+    cloned.monitoringMode = 'remix';
+    if (cloned.automation) {
+      // Nunca abrir grabando, ni con curvas de controles que ya no existen.
+      const removed = /aux|phones/i;
+      cloned.automation = {
+        ...cloned.automation,
+        globalMode: cloned.automation.globalMode === 'off' ? 'off' : 'read',
+        channelConfigs: {},
+        lanes: (cloned.automation.lanes ?? [])
+          .filter((l) => !removed.test(l.target))
+          .map((l) => ({ ...l, mode: 'inherit' as const })),
+      };
+    }
+  }
   for (let i = 0; i < normalizedUniversalRouting.processorSlots.length; i++) {
     const slot = normalizedUniversalRouting.processorSlots[i];
     // Solo se conservan los efectos que la interfaz ofrece en cada slot.
@@ -751,6 +766,9 @@ export function normalizeLoadedSession(
     delete slot.reelTapeIndependentBackup;
     delete slot.signalMode;
   }
+
+  // TEAC 144 sin sección AUX ni perilla de auriculares: nada puede quedar oculto y activo.
+  const isTeac = requestedId === 'teac-144';
 
   const normalizedSessionBase: Tascam244Session = {
     ...cloned,
@@ -768,17 +786,20 @@ export function normalizeLoadedSession(
       outMeters: normalizedOut,
     },
     auxReturnGain:
-      typeof cloned.auxReturnGain === 'number' && Number.isFinite(cloned.auxReturnGain)
+      !isTeac && typeof cloned.auxReturnGain === 'number' && Number.isFinite(cloned.auxReturnGain)
         ? Math.max(0, Math.min(1, cloned.auxReturnGain))
         : 0,
-    auxLoopback: Boolean(cloned.auxLoopback),
-    phonesLevel:
-      typeof cloned.phonesLevel === 'number' && Number.isFinite(cloned.phonesLevel)
+    auxLoopback: !isTeac && Boolean(cloned.auxLoopback),
+    phonesLevel: isTeac
+      ? 0.85
+      : typeof cloned.phonesLevel === 'number' && Number.isFinite(cloned.phonesLevel)
         ? Math.max(0, Math.min(1, cloned.phonesLevel))
         : 0,
     mixer: {
       ...cloned.mixer,
-      channels: normalizedChannels,
+      channels: isTeac
+        ? normalizedChannels.map((c) => ({ ...c, auxMode: 'off' as const, auxGain: 0 }))
+        : normalizedChannels,
       masterFader: normalizedMasterFader,
       dbxGlobalEnabled: validDbx,
       ...(hw.identity.machineId === 'teac-144' &&

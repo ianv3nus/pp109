@@ -71,6 +71,7 @@ import { TAPE_PROFILES, TapeFormulationId } from '../dsp/tape/TapeProfiles';
 import { CassetteBay244 } from '../ui/cassette/CassetteBay244';
 import { StartupProjectDialog } from '../ui/dialogs/StartupProjectDialog';
 import { UiDragCoalesceProvider } from '../ui/controls/UiDragCoalesceContext';
+import { SimpleAutomationDialog } from '../ui/automation/SimpleAutomationDialog';
 import { MeterBridge244 } from '../ui/meters/MeterBridge244';
 import { ChannelStrip244 } from '../ui/mixer/ChannelStrip244';
 import { MasterCuePanel244 } from '../ui/mixer/MasterCuePanel244';
@@ -131,9 +132,6 @@ import { getSafeLocalStorage } from '../utils/safeBrowserStorage';
 
 const BounceDialog = React.lazy(() =>
   import('../ui/dialogs/BounceDialog').then((m) => ({ default: m.BounceDialog }))
-);
-const CaseAutomationDialog = React.lazy(() =>
-  import('../ui/automation/CaseAutomationDialog').then((m) => ({ default: m.CaseAutomationDialog }))
 );
 const CassetteSessionDialog = React.lazy(() =>
   import('../ui/dialogs/CassetteSessionDialog').then((m) => ({ default: m.CassetteSessionDialog }))
@@ -1680,8 +1678,8 @@ export const App: React.FC = () => {
 
   const channelFxSendsRef = useRef<
     Array<{
-      fxA: { gain: number; insertTap: SendInsertTap };
-      fxB: { gain: number; insertTap: SendInsertTap };
+      fxA: { gain: number; insertTap: SendInsertTap; preFader: boolean };
+      fxB: { gain: number; insertTap: SendInsertTap; preFader: boolean };
     }>
   >([]);
   const channelFxSends = useMemo(() => {
@@ -1703,6 +1701,8 @@ export const App: React.FC = () => {
           : 'post-fx2';
       const gainA = connA?.enabled ? connA.params.gain : 0;
       const tapA = normalizeTap(connA?.params.insertTap);
+      const preA = Boolean(connA?.params.preFader);
+      const preB = Boolean(connB?.params.preFader);
       const gainB = connB?.enabled ? connB.params.gain : 0;
       const tapB = normalizeTap(connB?.params.insertTap);
       const prevItem = prevSends[idx];
@@ -1710,6 +1710,8 @@ export const App: React.FC = () => {
         prevItem &&
         prevItem.fxA.gain === gainA &&
         prevItem.fxA.insertTap === tapA &&
+        prevItem.fxA.preFader === preA &&
+        prevItem.fxB.preFader === preB &&
         prevItem.fxB.gain === gainB &&
         prevItem.fxB.insertTap === tapB
       ) {
@@ -1717,8 +1719,8 @@ export const App: React.FC = () => {
       }
       changed = true;
       return {
-        fxA: { gain: gainA, insertTap: tapA },
-        fxB: { gain: gainB, insertTap: tapB },
+        fxA: { gain: gainA, insertTap: tapA, preFader: preA },
+        fxB: { gain: gainB, insertTap: tapB, preFader: preB },
       };
     });
     if (!changed) return prevSends;
@@ -2182,7 +2184,7 @@ export const App: React.FC = () => {
     (
       channelIndex: number,
       busId: 'fx-bus-1' | 'fx-bus-2',
-      patch: { gain?: number; insertTap?: SendInsertTap }
+      patch: { gain?: number; insertTap?: SendInsertTap; preFader?: boolean }
     ) => {
       const chNum = channelIndex + 1;
       const srcId = `ch-${chNum}`;
@@ -2195,7 +2197,7 @@ export const App: React.FC = () => {
         engine.updateUniversalConnectionParams(existing.id, {
           enabled: nextGain > 0.005,
           gain: nextGain,
-          preFader: false,
+          preFader: patch.preFader ?? Boolean(existing.params.preFader),
           ...(patch.insertTap !== undefined ? { insertTap: patch.insertTap } : {}),
         });
         refreshSnapshot();
@@ -2217,7 +2219,7 @@ export const App: React.FC = () => {
         params: {
           gain,
           pan: 0,
-          preFader: false,
+          preFader: patch.preFader ?? false,
           insertTap: patch.insertTap ?? 'post-fx2',
         },
       });
@@ -2427,8 +2429,8 @@ export const App: React.FC = () => {
     refreshSnapshot();
   }, [engine, refreshSnapshot]);
 
-  const handleEditMasterInsertSlot = useCallback((_slotId: string, _slotIndex: number) => {
-    // External FX editor removed.
+  const handleEditMasterInsertSlot = useCallback((slotId: string, slotIndex: number) => {
+    setFxEditor({ slotId, routeLabel: `INSERT MASTER ${slotIndex + 1}`, routeKind: 'insert' });
   }, []);
 
   const channelHandlers = useMemo(
@@ -2447,7 +2449,7 @@ export const App: React.FC = () => {
           setFxEditor({ slotId, routeLabel: `Canal ${idx + 1}`, routeKind: 'insert' }),
         onFxSendChange: (
           busId: 'fx-bus-1' | 'fx-bus-2',
-          patch: { gain?: number; insertTap?: SendInsertTap }
+          patch: { gain?: number; insertTap?: SendInsertTap; preFader?: boolean }
         ) => handleChannelFxSendChange(idx, busId, patch),
         onChange: (next: ChannelMixerState) => {
           engine.updateChannel(idx, next);
@@ -3558,7 +3560,7 @@ export const App: React.FC = () => {
             style={{ color: 'var(--case-ink-muted)' }}
             className="whitespace-nowrap"
           >
-            {snapshot.signalArchitecture.mixerChannels} CH MIX · {snapshot.signalArchitecture.recorderTracks} PISTAS REC · {snapshot.signalArchitecture.auxSends} AUX
+            {snapshot.signalArchitecture.mixerChannels} CH MIX · {snapshot.signalArchitecture.recorderTracks} PISTAS REC · 2 FX
           </span>
           <span
             data-testid="workspace-compat-summary"
@@ -3708,48 +3710,45 @@ export const App: React.FC = () => {
               REC MIXDOWN
             </button>
           )}
-          <button
-            type="button"
-            data-testid="workspace-auto-toggle-btn"
-            aria-pressed={snapshot.automation.enabled}
-            onClick={() => {
-              engine.setAutomationEnabled(!snapshot.automation.enabled);
-              refreshSnapshot();
-            }}
-            style={
-              snapshot.automation.enabled
-                ? {
-                    backgroundColor: 'var(--case-ok)',
-                    color: 'var(--case-ok-ink)',
-                    borderColor: 'var(--case-border)',
-                  }
-                : undefined
-            }
-            className="case-drawn-btn px-1.5 py-0 text-[9.5px] font-mono font-bold cursor-pointer whitespace-nowrap leading-tight"
-          >
-            AUTO {snapshot.automation.enabled ? 'ON' : 'OFF'}
-          </button>
-
+          <span style={{ color: 'var(--case-ink-muted)' }} className="text-[9.5px] font-mono font-bold whitespace-nowrap">
+            AUTOMATIZACIÓN
+          </span>
           <div className="case-well flex items-center gap-0.5 p-[1px]">
-            {(['off', 'read', 'write', 'touch', 'latch'] as const).map((m) => {
-              const active = snapshot.automation.globalMode === m;
+            {(
+              [
+                { id: 'off', label: 'APAGADA', title: 'Los controles quedan donde los dejes' },
+                { id: 'read', label: 'REPRODUCIR', title: 'Repite los movimientos grabados' },
+                { id: 'write', label: '● GRABAR MOVIMIENTOS', title: 'Con la cinta andando, lo que muevas queda grabado' },
+              ] as const
+            ).map((m) => {
+              const current =
+                !snapshot.automation.enabled || snapshot.automation.globalMode === 'off'
+                  ? 'off'
+                  : snapshot.automation.globalMode === 'read'
+                  ? 'read'
+                  : 'write';
+              const active = current === m.id;
               return (
                 <button
-                  key={m}
+                  key={m.id}
                   type="button"
-                  data-testid={`workspace-auto-mode-${m}`}
+                  data-testid={`auto-simple-${m.id}`}
+                  aria-pressed={active}
+                  title={m.title}
                   onClick={() => {
-                    engine.setAutomationMode(m);
+                    engine.setSimpleAutomationMode(m.id);
                     refreshSnapshot();
                   }}
                   style={
                     active
-                      ? { backgroundColor: 'var(--case-accent)', color: 'var(--case-accent-ink)' }
+                      ? m.id === 'write'
+                        ? { backgroundColor: 'var(--case-danger)', color: 'var(--case-danger-ink)' }
+                        : { backgroundColor: 'var(--case-accent)', color: 'var(--case-accent-ink)' }
                       : { color: 'var(--case-well-muted)' }
                   }
-                  className="px-1 py-0 text-[8.5px] font-mono font-bold rounded-[1px] cursor-pointer uppercase leading-tight"
+                  className="px-2 py-0 text-[9px] font-mono font-bold rounded-[1px] cursor-pointer whitespace-nowrap leading-tight"
                 >
-                  {m}
+                  {m.label}
                 </button>
               );
             })}
@@ -3759,9 +3758,9 @@ export const App: React.FC = () => {
             type="button"
             data-testid="workspace-open-auto-btn"
             onClick={() => setOpenDialog('automation')}
-            className="case-drawn-btn-accent px-1.5 py-0 text-[9.5px] font-mono font-bold cursor-pointer whitespace-nowrap leading-tight"
+            className="case-drawn-btn px-1.5 py-0 text-[9.5px] font-mono font-bold cursor-pointer whitespace-nowrap leading-tight"
           >
-            Automatización ({automationActiveCount})
+            Ver / borrar ({automationActiveCount})
           </button>
         </div>
       </div>
@@ -4565,55 +4564,17 @@ export const App: React.FC = () => {
         )}
 
         {openDialog === 'automation' && (
-          <CaseAutomationDialog
-            open
-            automation={snapshot.automation}
-            session={session}
-            cassette={cassette}
-            hardwareConfig={hardwareConfig}
-            subscribeLiveTelemetry={subscribeLiveTelemetry}
-            getAudioClockPositionMeters={() => engine.getAudioClockPositionMeters()}
-            onClose={() => setOpenDialog(null)}
-            onSetAutomationEnabled={(enabled) => {
-              engine.setAutomationEnabled(enabled);
-              refreshSnapshot();
-            }}
-            onSetAutomationMode={(mode) => {
-              engine.setAutomationMode(mode);
-              refreshSnapshot();
-            }}
-            onSetTouchReturnSeconds={(sec) => {
-              engine.setAutomationTouchReturnSeconds(sec);
-              refreshSnapshot();
-            }}
-            onSetChannelConfig={(chNum, patch) => {
-              engine.setAutomationChannelConfig(chNum, patch);
-              refreshSnapshot();
-            }}
-            onSetAutomationTouch={(target, touched) => {
-              engine.setAutomationTouch(target, touched);
-              refreshSnapshot();
-            }}
-            onUpsertAutomationPoint={(target, posMeters, val) => {
-              engine.upsertAutomationPoint(target, posMeters, val);
-              refreshSnapshot();
-            }}
-            onRemoveAutomationPoint={(target, pointId) => {
-              engine.removeAutomationPoint(target, pointId);
-              refreshSnapshot();
-            }}
-            onClearAutomationLane={(target) => {
+          <SimpleAutomationDialog
+            lanes={snapshot.automation.lanes}
+            onRemove={(target) => {
               engine.clearAutomationLane(target);
               refreshSnapshot();
             }}
-            onSetAutomationLaneConfig={(target, patch) => {
-              engine.setAutomationLaneConfig(target, patch);
+            onRemoveAll={() => {
+              for (const lane of engine.getAutomationState().lanes) engine.clearAutomationLane(lane.target);
               refreshSnapshot();
             }}
-            onReplaceAutomationState={(nextState) => {
-              engine.replaceAutomationState(nextState);
-              refreshSnapshot();
-            }}
+            onClose={() => setOpenDialog(null)}
           />
         )}
 

@@ -24,6 +24,9 @@ export const MASTER_FX_EFFECTS = [
   'haas-spatializer',
 ] as const;
 
+/** Inserts estéreo del master (L/R): los mismos efectos estéreo más el limitador. */
+export const MASTER_INSERT_EFFECTS = [...MASTER_FX_EFFECTS, 'brickwall-limiter'] as const;
+
 /** Nombres cortos para que entren en las columnas del mezclador. */
 export const SLOT_EFFECT_NAMES: Record<string, string> = {
   'geloso-g257-tube-amp': 'Geloso Amp Mod',
@@ -42,6 +45,7 @@ export const SLOT_EFFECT_NAMES: Record<string, string> = {
   'parametric-bus-eq': 'EQ estéreo',
   'stereo-imager': 'Imagen M/S',
   'haas-spatializer': 'Espacial Haas',
+  'brickwall-limiter': 'Limitador estéreo',
 };
 
 export const slotMenuItems = (types: readonly string[]) =>
@@ -53,6 +57,7 @@ export function isEffectOfferedInSlot(slotId: string, type: string): boolean {
   if (slotId === 'slot-fx1-reverb' || slotId === 'slot-fx2-delay') {
     return (MASTER_FX_EFFECTS as readonly string[]).includes(type);
   }
+  if (/^slot-master-/.test(slotId)) return (MASTER_INSERT_EFFECTS as readonly string[]).includes(type);
   return false;
 }
 

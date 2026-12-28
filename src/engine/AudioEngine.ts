@@ -802,7 +802,8 @@ export class AudioEngine {
   private activeRecordNrMode: 'dolby-b' | 'off' | undefined = undefined;
   private auxReturnGainState = 0;
   private auxLoopbackState = false;
-  private phonesLevelState = 0;
+  // Sin perilla de auriculares: la salida de monitor queda en ganancia unitaria (0,85).
+  private phonesLevelState = 0.85;
   private accessInsertsState: UniversalProcessorType[] = [
     'bypass',
     'bypass',
@@ -831,8 +832,10 @@ export class AudioEngine {
   private lastTelemetryTransportState: TransportSnapshot['state'] = 'STOP';
   private readonly activeLatchedSegments = new Map<
     AutomationTargetKey,
-    { startMeters: number; value: number }
+    { startMeters: number; value: number; lastMeters: number }
   >();
+  /** Valor que tenía cada control justo antes de tocarlo (para que no cambie antes de tiempo). */
+  private readonly automationValueBeforeTouch = new Map<AutomationTargetKey, number>();
   private readonly workletSyncTrackers: {
     primary: {
       contiguousSeq: number;
@@ -11763,6 +11766,18 @@ export class AudioEngine {
     return finalState;
   }
 
+  /** Los tres modos que ofrece la interfaz. Anula ajustes por canal o por curva de proyectos viejos. */
+  public setSimpleAutomationMode(mode: 'off' | 'read' | 'write'): void {
+    this.setAutomationEnabled(mode !== 'off');
+    this.setAutomationMode(mode === 'write' ? 'latch' : 'read');
+    const state = this.getAutomationState();
+    this.replaceAutomationState({
+      ...state,
+      channelConfigs: {},
+      lanes: state.lanes.map((l) => ({ ...l, mode: 'inherit' as const })),
+    });
+  }
+
   public setAutomationTouchReturnSeconds(seconds: number): CaseAutomationState {
     const clamped = clampTouchReturnSeconds(seconds);
     const next: CaseAutomationState = {
@@ -11828,6 +11843,10 @@ export class AudioEngine {
     const isPlaying = tState === 'PLAY' || tState === 'RECORD';
 
     if (touched) {
+      this.automationValueBeforeTouch.set(
+        target,
+        extractCurrentTargetValueFromSession(target, this.session, this.hardwareConfig)
+      );
       touchedMap[target] = true;
       delete glidesMap[target];
     } else {
@@ -11892,7 +11911,8 @@ export class AudioEngine {
       }
       const { enabled, mode } = getEffectiveAutomationMode(cur, target);
       if (enabled && mode === 'latch') {
-        const startPos = Math.min(seg.startMeters, positionMeters);
+        // Se conserva el recorrido grabado; desde el último movimiento hasta acá queda el último valor.
+        const startPos = Math.min(seg.lastMeters, positionMeters);
         if (positionMeters > startPos + 0.004) {
           cur = deleteAutomationSegment(cur, target, startPos + 0.002, positionMeters - 0.002);
         }
@@ -12072,7 +12092,11 @@ export class AudioEngine {
     );
   }
 
-  private recordAutomationChangeIfArmed(target: AutomationTargetKey, value: number): void {
+  private recordAutomationChangeIfArmed(
+    target: AutomationTargetKey,
+    value: number,
+    valueBefore?: number
+  ): void {
     if (!Number.isFinite(value)) return;
     const state = this.getAutomationState();
     if (!state.enabled) return;
@@ -12096,8 +12120,24 @@ export class AudioEngine {
       }
       if (effMode === 'latch') {
         const existingSeg = this.activeLatchedSegments.get(target);
+        if (existingSeg && posMeters >= existingSeg.lastMeters) {
+          // Lo que hubiera grabado antes en el tramo recorrido se reemplaza.
+          if (posMeters > existingSeg.lastMeters + 0.004) {
+            baseState = deleteAutomationSegment(baseState, target, existingSeg.lastMeters + 0.002, posMeters - 0.002);
+          }
+          // Si el control estuvo quieto, se mantiene el valor en vez de deslizarse hacia el nuevo.
+          if (posMeters > existingSeg.lastMeters + 0.012) {
+            baseState = upsertAutomationPoint(baseState, target, posMeters - 0.004, existingSeg.value, 0.001, undefined, this.getAutomationContext());
+          }
+        } else {
+          const prior = valueBefore ?? this.automationValueBeforeTouch.get(target);
+          if (prior !== undefined && Number.isFinite(prior) && !lane?.points.length && posMeters > 0.004) {
+            baseState = upsertAutomationPoint(baseState, target, posMeters - 0.004, prior, 0.001, undefined, this.getAutomationContext());
+          }
+        }
         this.activeLatchedSegments.set(target, {
           startMeters: existingSeg ? existingSeg.startMeters : posMeters,
+          lastMeters: posMeters,
           value,
         });
         baseState = {
@@ -12113,7 +12153,8 @@ export class AudioEngine {
         target,
         posMeters,
         value,
-        AUTOMATION_WRITE_MERGE_TOLERANCE_METERS,
+        // En latch cada punto cuenta (≈20 ms): con la tolerancia ancha un movimiento continuo se pisaba solo.
+        effMode === 'latch' ? 0.001 : AUTOMATION_WRITE_MERGE_TOLERANCE_METERS,
         undefined,
         this.getAutomationContext()
       );
@@ -14095,7 +14136,7 @@ export class AudioEngine {
     this.session.cassetteId = this.cassette.id;
     this.auxReturnGainState = ws.auxReturnGain;
     this.auxLoopbackState = ws.auxLoopback;
-    this.phonesLevelState = ws.phonesLevel;
+    this.phonesLevelState = 0.85;
     this.availablePhysicalInputs = ws.availablePhysicalInputs;
     this.externalSourceMode = ws.externalSourceMode;
     this.immutableSources.clear();
@@ -14290,7 +14331,7 @@ export class AudioEngine {
     this.releaseLocalKernel();
     this.auxReturnGainState = 0;
     this.auxLoopbackState = false;
-    this.phonesLevelState = 0;
+    this.phonesLevelState = 0.85;
     this.session = createInitialSessionForMachine({
       id: `sess-demo-${Date.now()}`,
       cassetteId: this.cassette.id,
@@ -14558,7 +14599,7 @@ export class AudioEngine {
     this.releaseLocalKernel();
     this.auxReturnGainState = 0;
     this.auxLoopbackState = false;
-    this.phonesLevelState = 0;
+    this.phonesLevelState = 0.85;
     this.session = createInitialSessionForMachine({
       id: `sess-${Date.now()}`,
       cassetteId: this.cassette.id,
@@ -15235,7 +15276,7 @@ export class AudioEngine {
     this.loopError = null;
     this.auxReturnGainState = 0;
     this.auxLoopbackState = false;
-    this.phonesLevelState = 0;
+    this.phonesLevelState = 0.85;
 
     this.session = createInitialSessionForMachine({
       id: `sess-${this.hardwareConfig.identity.machineId}-${nowId}`,
@@ -15957,16 +15998,16 @@ export class AudioEngine {
     const chNum = index + 1;
     if (prev) {
       if (Math.abs(next.fader - prev.fader) > 1e-5) {
-        this.recordAutomationChangeIfArmed(makeChannelAutomationTarget(chNum, 'fader'), next.fader);
+        this.recordAutomationChangeIfArmed(makeChannelAutomationTarget(chNum, 'fader'), next.fader, prev.fader);
       }
       if (Math.abs(next.pan - prev.pan) > 1e-5) {
-        this.recordAutomationChangeIfArmed(makeChannelAutomationTarget(chNum, 'pan'), next.pan);
+        this.recordAutomationChangeIfArmed(makeChannelAutomationTarget(chNum, 'pan'), next.pan, prev.pan);
       }
       if (Boolean(next.mute) !== Boolean(prev.mute)) {
-        this.recordAutomationChangeIfArmed(makeChannelAutomationTarget(chNum, 'mute'), next.mute ? 1 : 0);
+        this.recordAutomationChangeIfArmed(makeChannelAutomationTarget(chNum, 'mute'), next.mute ? 1 : 0, prev.mute ? 1 : 0);
       }
       if (Boolean(next.solo) !== Boolean(prev.solo)) {
-        this.recordAutomationChangeIfArmed(makeChannelAutomationTarget(chNum, 'solo'), next.solo ? 1 : 0);
+        this.recordAutomationChangeIfArmed(makeChannelAutomationTarget(chNum, 'solo'), next.solo ? 1 : 0, prev.solo ? 1 : 0);
       }
       if (Math.abs(next.trimDb - prev.trimDb) > 1e-4) {
         this.recordAutomationChangeIfArmed(makeChannelAutomationTarget(chNum, 'trimDb'), next.trimDb);
@@ -20749,7 +20790,18 @@ export class AudioEngine {
           }
           bounceKernel.setDolbyCServiceBypass(Boolean(this.session.mixer.dolbyCServiceBypass));
           bounceKernel.setMasterFader(this.session.mixer.masterFader, true);
-          bounceKernel.setUniversalRoutingConfig(this.ensureUniversalRouting(), true);
+          // Los inserts del master son de la escucha y el mixdown final: no se imprimen en el bounce,
+          // porque al reproducir la pista volverían a pasar por ellos.
+          const bounceRouting = this.ensureUniversalRouting();
+          bounceKernel.setUniversalRoutingConfig(
+            {
+              ...bounceRouting,
+              connections: bounceRouting.connections.map((c) =>
+                c.type === 'insert' && c.sourceNodeId === 'master:master-bus' ? { ...c, chainBypassed: true } : c
+              ),
+            },
+            true
+          );
           bounceKernel.setAutomationState(
             resolveAutomationStateForOfflinePlayback(this.getAutomationState())
           );

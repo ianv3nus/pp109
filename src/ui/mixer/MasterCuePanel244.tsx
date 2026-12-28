@@ -1,5 +1,5 @@
 import { OnDemandProcessorSelect } from '../controls/OnDemandProcessorSelect';
-import { MASTER_FX_EFFECTS, NO_EFFECT_OPTION, slotMenuItems } from '../../dsp/effects/teac144SlotMenu';
+import { MASTER_FX_EFFECTS, MASTER_INSERT_EFFECTS, NO_EFFECT_OPTION, slotMenuItems } from '../../dsp/effects/teac144SlotMenu';
 import React, { useEffect, useRef } from 'react';
 import {
   type UniversalProcessorType,
@@ -90,6 +90,7 @@ const MONITOR_MODES: Array<{ value: MonitoringMode; label: string }> = [
 
 
 const MASTER_FX_ITEMS = slotMenuItems(MASTER_FX_EFFECTS);
+const MASTER_INSERT_ITEMS = slotMenuItems(MASTER_INSERT_EFFECTS);
 
 export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
   monitoringMode,
@@ -342,6 +343,94 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
         })}
       </div>
     );
+
+  const renderInsertCards = () =>
+    (masterInsertSlots ?? []).slice(0, 2).map((slot, i) => {
+      const type = slot.processorType;
+      const active = type !== 'bypass' && !slot.bypassed && !masterInsertChainBypassed;
+      return (
+        <div key={slot.id} className="case-panel px-1.5 py-[2px] flex items-center gap-1 min-w-0">
+          <span style={{ color: 'var(--case-ink)' }} className="text-[7.5px] font-display font-bold whitespace-nowrap shrink-0">
+            INSERT {i + 1}
+          </span>
+          <OnDemandProcessorSelect
+            aria-label={`Insert estéreo master ${i + 1}`}
+            data-testid={`master-ins${i + 1}-select`}
+            value={type}
+            items={MASTER_INSERT_ITEMS}
+            extraLeadingOptions={NO_EFFECT_OPTION}
+            onChange={(e) => onSelectMasterInsertProcessor?.(slot.id, e.target.value as UniversalProcessorType)}
+            className={`case-select ${active ? '' : 'case-select-bypass'} flex-1 min-w-0 px-1 py-0 text-[8px] font-mono cursor-pointer`}
+          />
+          {type !== 'bypass' && (
+            <>
+              <button
+                type="button"
+                data-testid={`master-ins${i + 1}-edit-btn`}
+                onClick={() => onEditMasterInsertSlot?.(slot.id, i)}
+                className="case-drawn-btn px-1 text-[7px] font-mono font-bold cursor-pointer shrink-0"
+              >
+                Ed.
+              </button>
+              <button
+                type="button"
+                data-testid={`master-ins${i + 1}-bypass-btn`}
+                aria-pressed={active}
+                onClick={() => onToggleMasterInsertBypass?.(slot.id)}
+                style={active ? { backgroundColor: 'var(--case-ok)', color: 'var(--case-ok-ink)' } : undefined}
+                className={`${active ? 'border rounded-[2px]' : 'case-drawn-btn'} px-1 text-[7px] font-mono font-bold cursor-pointer shrink-0`}
+              >
+                {active ? 'ON' : 'BYP'}
+              </button>
+            </>
+          )}
+        </div>
+      );
+    });
+
+  if (isTeac144) {
+    // Misma disposición de siempre: los inserts ocupan el lugar de AUX y auriculares.
+    return (
+      <div
+        style={{ borderColor: 'var(--case-border)' }}
+        className="machine-bridge h-full rounded-[4px] border-[1.5px] px-1.5 py-[2px] flex flex-col justify-between gap-[2px]"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_136px] gap-1 items-stretch flex-1">
+          <div data-testid="master-inserts-panel" className="flex flex-col justify-center gap-1 min-w-0">
+            {renderInsertCards()}
+          </div>
+          <div className="case-panel px-1.5 py-[2px] flex items-start justify-center gap-1.5">
+            <div className="flex-1 min-w-[60px] flex justify-center">
+              <LinearFader
+                label="MASTER L/R"
+                value={masterFader}
+                defaultValue={TEAC144_MASTER_UNITY}
+                snapValue={TEAC144_MASTER_UNITY}
+                scaleMarks={TEAC144_MASTER_SCALE_MARKS}
+                gainLaw={teac144MasterGain}
+                variant="master"
+                compact
+                onChange={onChangeMasterFader}
+                onTouchChange={(touched) => onAutomationTouch?.('master:fader', touched)}
+              />
+            </div>
+            <MasterOutputLedMeter
+              initialMeters={masterMeters}
+              initialPreFaderMeters={masterPreFaderMeters}
+              subscribeLiveTelemetry={subscribeLiveTelemetry}
+            />
+          </div>
+        </div>
+        {renderFxCards(false)}
+        <div
+          style={{ borderColor: 'var(--case-border-muted)', color: 'var(--case-ink-muted)' }}
+          className="pt-[1px] border-t flex items-center justify-between gap-x-1 text-[6.5px] font-mono leading-none whitespace-nowrap overflow-hidden"
+        >
+          <span>MIC/LINE 1–4</span><span>·</span><span>DOLBY B</span><span>·</span><span>FX 1 / FX 2</span><span>·</span><span>LINE OUT L/R</span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

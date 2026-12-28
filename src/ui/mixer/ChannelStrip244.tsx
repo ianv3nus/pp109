@@ -50,6 +50,7 @@ import { ChannelInputSignalDot } from '../meters/ChannelInputSignalDot';
 export interface ChannelFxSendViewState {
   gain: number;
   insertTap: SendInsertTap;
+  preFader?: boolean;
 }
 
 interface ChannelStrip244Props {
@@ -92,7 +93,7 @@ interface ChannelStrip244Props {
   onEditInsertSlot?: (slotId: string) => void;
   onFxSendChange?: (
     busId: 'fx-bus-1' | 'fx-bus-2',
-    patch: { gain?: number; insertTap?: SendInsertTap }
+    patch: { gain?: number; preFader?: boolean; insertTap?: SendInsertTap }
   ) => void;
   onChange: (next: ChannelMixerState) => void;
   onAudioInputChange?: (deviceId: string, inputChannel: number) => void;
@@ -150,8 +151,8 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
   inputInsertSlot = null,
   postEqInsertSlots = [],
   insertSlots = [],
-  fxSendA = { gain: 0, insertTap: 'post-fx2' },
-  fxSendB = { gain: 0, insertTap: 'post-fx2' },
+  fxSendA = { gain: 0, insertTap: 'post-fx2', preFader: false },
+  fxSendB = { gain: 0, insertTap: 'post-fx2', preFader: false },
   overloadLedLit,
   isArmedForRec,
   isActivelyRecording,
@@ -1297,6 +1298,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
       {/* POST-EQ insert slots removed (direct pass-through only) */}
 
       {/* AUX (EFF) & MONMIX on Fostex 250 / AUX 1 & 2 on TASCAM-TEAC */}
+      {hostMachineId !== 'teac-144' && (
       <div
         style={{ borderColor: 'var(--case-face-divider)' }}
         className="w-full border-b flex flex-col items-center py-0 gap-0"
@@ -1553,8 +1555,9 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
           </>
         )}
       </div>
+      )}
 
-      {/* Envíos post-fader a FX 1 y FX 2 del máster */}
+      {/* Envíos a FX 1 y FX 2 del máster, cada uno PRE o POST fader */}
       <div
         style={{
           borderColor: 'var(--case-face-divider)',
@@ -1564,7 +1567,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
           isTascam246 ? 'px-0' : 'px-0.5'
         }`}
       >
-        <span className="sr-only">ENVÍOS FX (POST-FADER)</span>
+        <span className="sr-only">ENVÍOS FX</span>
         <div className="grid grid-cols-2 gap-1 w-full">
           {(
             [
@@ -1610,6 +1613,29 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
                     )
                   }
                 />
+                <div className="case-well flex gap-[1px] p-[1px] rounded-[2px]">
+                  {[false, true].map((pre) => {
+                    const active = Boolean(item.send.preFader) === pre;
+                    return (
+                      <button
+                        key={String(pre)}
+                        type="button"
+                        data-testid={`channel-${state.id}-${item.key}-${pre ? 'pre' : 'post'}`}
+                        aria-pressed={active}
+                        title={pre ? 'Envío antes del fader' : 'Envío después del fader'}
+                        onClick={() => onFxSendChange?.(item.key, { preFader: pre })}
+                        style={
+                          active
+                            ? { backgroundColor: 'var(--case-accent)', color: 'var(--case-accent-ink)' }
+                            : { color: 'var(--case-well-muted)' }
+                        }
+                        className="px-1 text-[7px] font-display font-bold rounded-[1px] cursor-pointer leading-tight"
+                      >
+                        {pre ? 'PRE' : 'POST'}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             );
           })}
