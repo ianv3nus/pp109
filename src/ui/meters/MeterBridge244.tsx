@@ -649,7 +649,7 @@ const LiveBridgeChannelColumn: React.FC<LiveBridgeChannelColumnProps> = React.me
           </div>
         </div>
       ) : (
-        <div className="w-full flex flex-col gap-[1px]">
+        <div className="case-ui-zoom w-full flex flex-col gap-[1px]">
           {STAGE_META.map((meta) => (
             <StageBarRow
               key={meta.id}
@@ -1246,7 +1246,7 @@ export const MeterBridge244: React.FC<MeterBridge244Props> = React.memo(({
       )}
 
       {/* Hardware Switches Bar: NR System, Recording Mode, BUS Overload LEDs */}
-      <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-1">
+      <div className="case-ui-zoom flex flex-wrap xl:flex-nowrap items-center justify-between gap-1">
         <div className="flex items-center gap-1 min-w-0">
           {showDbxSwitch ? (
             <div
@@ -1498,7 +1498,7 @@ export const MeterBridge244: React.FC<MeterBridge244Props> = React.memo(({
       {/* Physical Audio Interface Connection + Optional Test Synth Keys */}
       <div
         style={{ borderColor: 'var(--case-border-muted)' }}
-        className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-1 pt-[1px] border-t"
+        className="case-ui-zoom flex flex-wrap sm:flex-nowrap items-center justify-between gap-1 pt-[1px] border-t"
       >
         <div className="flex items-center gap-1.5 min-w-0">
           <button

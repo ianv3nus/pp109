@@ -643,7 +643,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
           borderColor: 'var(--case-face-divider)',
           backgroundColor: 'var(--case-face-tint)',
         }}
-        className={`w-full rounded-[3px] border flex flex-col py-[1px] mb-0 gap-[1px] ${
+        className={`case-row case-input-block w-full rounded-[3px] border flex flex-col py-[1px] mb-0 gap-[1px] ${
           isTascam246 ? 'px-[3px]' : 'px-1'
         }`}
       >
@@ -778,7 +778,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
         style={{ borderColor: 'var(--case-face-divider)' }}
         className="w-full border-y flex flex-col py-0 gap-0"
       >
-        <div className="w-full flex items-center gap-[2px]">
+        <div className="case-row w-full flex items-center gap-[2px]">
           <span
             style={{ color: 'var(--case-face-ink-muted)' }}
             title={
@@ -998,7 +998,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
       {/* Slot mono: después del previo y antes del ecualizador */}
       <div
         style={{ borderColor: 'var(--case-face-divider)' }}
-        className="w-full border-b flex items-center gap-[2px] py-0"
+        className="case-row w-full border-b flex items-center gap-[2px] py-0"
       >
         <OnDemandProcessorSelect
           aria-label={`Efecto del canal ${state.id}`}
@@ -1047,7 +1047,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
         style={{ borderColor: 'var(--case-face-divider)' }}
         className="w-full border-b flex flex-col py-0 gap-0"
       >
-        <div className="w-full flex items-center gap-[2px]">
+        <div className="case-row w-full flex items-center gap-[2px]">
           <span
             style={{ color: 'var(--case-face-ink-muted)' }}
             className="text-[6.5px] font-display font-bold tracking-wider shrink-0 leading-none"

@@ -1,4 +1,5 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { stereoToMono } from '../audio/stereoToMono';
 import {
   getSessionSampleRateInfo,
   resolveSessionSampleRate,
@@ -2471,7 +2472,9 @@ export const App: React.FC = () => {
             const decoded = await engine.decodeAudioFileForChannelImport(file);
             const sourceCh = (idx + 1) as 1 | 2 | 3 | 4;
             if (decoded.numberOfChannels <= 1) {
-              if (engine.hasChannelRecordedAudio(idx as 0 | 1 | 2 | 3)) {
+              // En el 144 siempre se pregunta, por la opción de color de cinta y cabezal.
+              const asksColor = engine.getSnapshot().hardwareConfig.identity.machineId === 'teac-144';
+              if (asksColor || engine.hasChannelRecordedAudio(idx as 0 | 1 | 2 | 3)) {
                 setImportDialogState({
                   mode: 'mono-overwrite',
                   targetChannel: sourceCh,
@@ -4360,15 +4363,36 @@ export const App: React.FC = () => {
                   : prev
               );
             }}
+            colorAvailable={hardwareConfig.identity.machineId === 'teac-144'}
+            onChangeApplyColor={(applyColor) =>
+              setImportDialogState((prev) => (prev ? { ...prev, applyColor } : prev))
+            }
+            onSelectStereoAction={(stereoAction) =>
+              setImportDialogState((prev) =>
+                prev && prev.mode === 'stereo' ? { ...prev, stereoAction } : prev
+              )
+            }
             onCancel={() => setImportDialogState(null)}
             onConfirm={() => {
               const current = importDialogState;
               if (!current) return;
-              if (current.mode === 'mono-overwrite') {
-                engine.importDecodedMonoToChannel(
-                  (current.targetChannel - 1) as 0 | 1 | 2 | 3,
-                  current.decoded
-                );
+              const action = current.mode === 'stereo' ? current.stereoAction ?? 'split' : null;
+              if (current.mode === 'mono-overwrite' || action !== 'split') {
+                const trackIndex = ((current.mode === 'stereo'
+                  ? current.leftChannel
+                  : current.targetChannel) - 1) as 0 | 1 | 2 | 3;
+                try {
+                  engine.importDecodedMonoToChannel(
+                    trackIndex,
+                    action && action !== 'split'
+                      ? stereoToMono(current.decoded, action)
+                      : current.decoded
+                  );
+                } catch (err) {
+                  setRecordingError(err instanceof Error ? err.message : 'No se pudo importar el audio.');
+                  return;
+                }
+                if (current.applyColor) engine.applyTeacColorToImport(trackIndex);
                 setImportDialogState(null);
                 refreshSnapshot();
                 return;
@@ -4381,6 +4405,10 @@ export const App: React.FC = () => {
               if (!res.ok) {
                 setRecordingError(res.error ?? 'Error al asignar canales estéreo.');
                 return;
+              }
+              if (current.applyColor) {
+                engine.applyTeacColorToImport((current.leftChannel - 1) as 0 | 1 | 2 | 3);
+                engine.applyTeacColorToImport((current.rightChannel - 1) as 0 | 1 | 2 | 3);
               }
               setImportDialogState(null);
               refreshSnapshot();

@@ -1672,17 +1672,20 @@
   --teac-kz: 1.3;    /* perillas de canal */
   --teac-fh: 114px;  /* faders de canal */
   --teac-mfh: 140px; /* fader master */
-  --teac-mz: 1;      /* inserts y FX del master */
+  --teac-mz: 1.15;   /* inserts y FX del master */
+  --teac-uz: 1.15;   /* botones, selectores y medidores a lo ancho */
+  --teac-sfs: 9px;   /* letra de selectores y botones del canal */
+  --teac-sh: 18px;   /* alto de selectores y botones del canal */
   --teac-cw: 235px;  /* casetera */
 }
 @media (min-height: 760px) {
-  .teac-layout { --teac-kz: 1.5; --teac-fh: 134px; --teac-mfh: 140px; --teac-mz: 1.1; --teac-cw: 270px; }
+  .teac-layout { --teac-kz: 1.5; --teac-fh: 134px; --teac-mfh: 140px; --teac-mz: 1.3; --teac-uz: 1.3; --teac-sfs: 9.5px; --teac-sh: 21px; --teac-cw: 270px; }
 }
 @media (min-height: 850px) {
-  .teac-layout { --teac-kz: 1.65; --teac-fh: 155px; --teac-mfh: 170px; --teac-mz: 1.2; --teac-cw: 310px; }
+  .teac-layout { --teac-kz: 1.65; --teac-fh: 155px; --teac-mfh: 170px; --teac-mz: 1.45; --teac-uz: 1.4; --teac-sfs: 10px; --teac-sh: 23px; --teac-cw: 310px; }
 }
 @media (min-height: 950px) {
-  .teac-layout { --teac-kz: 1.75; --teac-fh: 194px; --teac-mfh: 290px; --teac-mz: 1.4; --teac-cw: 440px; }
+  .teac-layout { --teac-kz: 1.75; --teac-fh: 194px; --teac-mfh: 290px; --teac-mz: 1.6; --teac-uz: 1.5; --teac-sfs: 10.5px; --teac-sh: 25px; --teac-cw: 440px; }
 }
 
 .teac-layout .case-strip .case-knob { zoom: var(--teac-kz); }
@@ -1718,3 +1721,15 @@
   .teac-layout .case-deck-grid { grid-template-columns: var(--teac-cw) 1fr; }
 }
 .teac-layout .case-cassette-svg { max-width: calc(var(--teac-cw) - 16px); }
+.teac-layout .case-ui-zoom { zoom: var(--teac-uz); }
+/* Botones de transporte más altos y fáciles de acertar */
+.teac-layout .case-transport button { padding-top: 2px; padding-bottom: 2px; }
+
+/* Canal: selectores y botones más altos y con letra más grande, sin comerse el ancho */
+.teac-layout .case-strip .case-row select,
+.teac-layout .case-strip .case-row button,
+.teac-layout .case-strip .case-row > span { font-size: var(--teac-sfs); height: var(--teac-sh); line-height: 1; }
+.teac-layout .case-strip .case-row > span { display: flex; align-items: center; }
+.teac-layout .case-strip .case-row select { flex: 1 1 0; width: 100%; min-width: 0; max-width: none; padding-left: 2px; padding-right: 0; }
+.teac-layout .case-strip .case-row button { padding-left: 2px; padding-right: 2px; }
+.teac-layout .case-strip .case-row > span:not(:first-child):last-child { display: none; } /* rótulo BAXANDALL */

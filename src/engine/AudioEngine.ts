@@ -15580,6 +15580,13 @@ export class AudioEngine {
     }
   }
 
+  /** Pasa un audio recién importado por el cabezal y la cinta del 144. */
+  public applyTeacColorToImport(trackIndex: 0 | 1 | 2 | 3): void {
+    for (const rec of this.session.tracks[trackIndex]?.recordings ?? []) {
+      this.queueTeacColor(trackIndex, rec.startPosition, rec.endPosition);
+    }
+  }
+
   private async runTeacColorQueue(): Promise<void> {
     const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     // El mensaje de STOP tiene que llegar al DSP antes de pedirle la cinta.

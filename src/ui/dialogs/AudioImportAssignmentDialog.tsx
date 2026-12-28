@@ -7,24 +7,40 @@ import {
   type SessionSampleRate,
 } from '../../audio/AudioStandard';
 
-export type ChannelAudioImportDialogState =
+export type StereoImportAction = 'split' | 'mono' | 'left' | 'right';
+
+export type ChannelAudioImportDialogState = { applyColor?: boolean } & (
   | {
       mode: 'stereo';
       leftChannel: 1 | 2 | 3 | 4;
       rightChannel: 1 | 2 | 3 | 4;
       decoded: DecodedAudioFile;
+      /** Qué hacer con el archivo estéreo; sin dato se divide en dos canales. */
+      stereoAction?: StereoImportAction;
     }
   | {
       mode: 'mono-overwrite';
       targetChannel: 1 | 2 | 3 | 4;
       decoded: DecodedAudioFile;
-    };
+    }
+);
+
+const STEREO_ACTIONS: ReadonlyArray<{ value: StereoImportAction; label: string }> = [
+  { value: 'split', label: 'Dividir en 2 canales' },
+  { value: 'mono', label: 'Convertir a mono (L+R)' },
+  { value: 'left', label: 'Solo L' },
+  { value: 'right', label: 'Solo R' },
+];
 
 interface AudioImportAssignmentDialogProps {
   state: ChannelAudioImportDialogState | null;
   targetSampleRate?: SessionSampleRate | number;
   tracksHasAudio: readonly [boolean, boolean, boolean, boolean];
   onSelectRightChannel: (rightChannel: 1 | 2 | 3 | 4) => void;
+  /** El color de cabezal y cinta solo existe en el TEAC 144. */
+  colorAvailable?: boolean;
+  onChangeApplyColor?: (applyColor: boolean) => void;
+  onSelectStereoAction?: (action: StereoImportAction) => void;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -45,6 +61,9 @@ export const AudioImportAssignmentDialog: React.FC<AudioImportAssignmentDialogPr
   targetSampleRate = PROJECT_SAMPLE_RATE,
   tracksHasAudio,
   onSelectRightChannel,
+  colorAvailable = false,
+  onChangeApplyColor,
+  onSelectStereoAction,
   onConfirm,
   onCancel,
 }) => {
@@ -63,7 +82,29 @@ export const AudioImportAssignmentDialog: React.FC<AudioImportAssignmentDialogPr
     decoded.sampleRate
   );
 
+  const colorOption = colorAvailable ? (
+    <label
+      style={{ borderColor: 'var(--case-border-muted)' }}
+      className="mt-3 flex items-start gap-2 px-2.5 py-2 border rounded-[3px] text-xs cursor-pointer"
+    >
+      <input
+        type="checkbox"
+        data-testid="audio-import-color-checkbox"
+        checked={Boolean(state.applyColor)}
+        onChange={(e) => onChangeApplyColor?.(e.target.checked)}
+        className="mt-0.5"
+      />
+      <span>
+        <strong>Aplicar el color de la cinta y el cabezal del 144</strong>
+        <span style={{ color: 'var(--case-ink-muted)' }} className="block text-[11px]">
+          Sin marcar, el audio se importa sin ese color.
+        </span>
+      </span>
+    </label>
+  ) : null;
+
   if (state.mode === 'mono-overwrite') {
+    const occupied = tracksHasAudio[state.targetChannel - 1];
     return (
       <div
         role="dialog"
@@ -73,15 +114,15 @@ export const AudioImportAssignmentDialog: React.FC<AudioImportAssignmentDialogPr
         className="fixed inset-0 z-50 flex items-center justify-center p-4"
       >
         <div
-          style={{ color: 'var(--case-ink)', borderColor: 'var(--case-danger)' }}
+          style={{ color: 'var(--case-ink)', borderColor: occupied ? 'var(--case-danger)' : undefined }}
           className="case-chassis w-full max-w-md p-5"
         >
           <h2
             id="audio-import-dialog-title"
-            style={{ color: 'var(--case-danger)' }}
+            style={{ color: occupied ? 'var(--case-danger)' : undefined }}
             className="text-base font-display font-bold"
           >
-            Reemplazar audio en CH {state.targetChannel}
+            {occupied ? 'Reemplazar audio en' : 'Importar audio en'} CH {state.targetChannel}
           </h2>
 
           <div
@@ -101,10 +142,14 @@ export const AudioImportAssignmentDialog: React.FC<AudioImportAssignmentDialogPr
             <span>{durationLabel}</span>
           </div>
 
-          <p className="mt-3 text-sm leading-relaxed">
-            El canal <strong>CH {state.targetChannel}</strong> ya contiene audio grabado. Si
-            continuás, su contenido anterior será reemplazado por este archivo.
-          </p>
+          {occupied && (
+            <p className="mt-3 text-sm leading-relaxed">
+              El canal <strong>CH {state.targetChannel}</strong> ya contiene audio grabado. Si
+              continuás, su contenido anterior será reemplazado por este archivo.
+            </p>
+          )}
+
+          {colorOption}
 
           <div className="mt-5 flex items-center justify-end gap-2">
             <button
@@ -119,14 +164,20 @@ export const AudioImportAssignmentDialog: React.FC<AudioImportAssignmentDialogPr
               type="button"
               data-testid="audio-import-confirm-btn"
               onClick={onConfirm}
-              style={{
-                backgroundColor: 'var(--case-danger)',
-                color: 'var(--case-danger-ink)',
-                borderColor: 'var(--case-border)',
-              }}
-              className="px-4 py-2 text-xs font-bold border-[1.5px] rounded-[3px] cursor-pointer"
+              style={
+                occupied
+                  ? {
+                      backgroundColor: 'var(--case-danger)',
+                      color: 'var(--case-danger-ink)',
+                      borderColor: 'var(--case-border)',
+                    }
+                  : undefined
+              }
+              className={`px-4 py-2 text-xs font-bold cursor-pointer ${
+                occupied ? 'border-[1.5px] rounded-[3px]' : 'case-drawn-btn-accent'
+              }`}
             >
-              Reemplazar audio
+              {occupied ? 'Reemplazar audio' : 'Importar'}
             </button>
           </div>
         </div>
@@ -134,13 +185,15 @@ export const AudioImportAssignmentDialog: React.FC<AudioImportAssignmentDialogPr
     );
   }
 
+  const stereoAction = state.stereoAction ?? 'split';
+  const isSplit = stereoAction === 'split';
   const leftOccupied = tracksHasAudio[state.leftChannel - 1];
-  const rightOccupied = tracksHasAudio[state.rightChannel - 1];
+  const rightOccupied = isSplit && tracksHasAudio[state.rightChannel - 1];
   const anyOverwrite = leftOccupied || rightOccupied;
-  const sameChannelInvalid = state.rightChannel === state.leftChannel;
+  const sameChannelInvalid = isSplit && state.rightChannel === state.leftChannel;
 
   const occupiedNames: string[] = [];
-  if (leftOccupied) occupiedNames.push(`CH ${state.leftChannel} (canal L)`);
+  if (leftOccupied) occupiedNames.push(isSplit ? `CH ${state.leftChannel} (canal L)` : `CH ${state.leftChannel}`);
   if (rightOccupied && state.rightChannel !== state.leftChannel) {
     occupiedNames.push(`CH ${state.rightChannel} (canal R)`);
   }
@@ -161,7 +214,7 @@ export const AudioImportAssignmentDialog: React.FC<AudioImportAssignmentDialogPr
           id="audio-import-dialog-title"
           className="text-base font-display font-bold"
         >
-          Importar archivo estéreo (L / R separados)
+          Importar archivo estéreo en CH {state.leftChannel}
         </h2>
 
         <div
@@ -181,6 +234,42 @@ export const AudioImportAssignmentDialog: React.FC<AudioImportAssignmentDialogPr
           <span>{durationLabel}</span>
         </div>
 
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {STEREO_ACTIONS.map((a) => (
+            <button
+              key={a.value}
+              type="button"
+              data-testid={`stereo-action-${a.value}`}
+              aria-pressed={stereoAction === a.value}
+              onClick={() => onSelectStereoAction?.(a.value)}
+              style={
+                stereoAction === a.value
+                  ? {
+                      backgroundColor: 'var(--case-accent)',
+                      color: 'var(--case-accent-ink)',
+                      borderColor: 'var(--case-border)',
+                    }
+                  : undefined
+              }
+              className={`px-2 py-1.5 text-xs font-bold cursor-pointer ${
+                stereoAction === a.value ? 'border-[1.5px] rounded-[3px]' : 'case-drawn-btn'
+              }`}
+            >
+              {a.label}
+            </button>
+          ))}
+        </div>
+
+        {!isSplit && (
+          <p className="mt-3 text-sm font-semibold leading-relaxed">
+            {stereoAction === 'mono'
+              ? `La mezcla de L y R se abrirá en CH ${state.leftChannel}.`
+              : `Solo el canal ${stereoAction === 'left' ? 'L' : 'R'} se abrirá en CH ${state.leftChannel}.`}
+          </p>
+        )}
+
+        {isSplit && (
+        <>
         <p className="mt-3 text-sm font-semibold leading-relaxed">
           El canal L se abrirá en CH {state.leftChannel}. ¿En qué canal querés abrir el canal R?
         </p>
@@ -249,6 +338,10 @@ export const AudioImportAssignmentDialog: React.FC<AudioImportAssignmentDialogPr
           <strong>CH {state.rightChannel}</strong> recibirá exclusivamente R (sin mezcla ni
           duplicación).
         </p>
+        </>
+        )}
+
+        {colorOption}
 
         {anyOverwrite && (
           <div

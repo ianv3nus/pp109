@@ -88,7 +88,7 @@ export const TransportPanel244: React.FC<TransportPanel244Props> = React.memo(({
   return (
     <div
       style={{ borderColor: 'var(--case-border)' }}
-      className="machine-bridge rounded-[4px] border-[1.5px] px-1.5 py-[2px] flex flex-col gap-[2px]"
+      className="case-ui-zoom case-transport machine-bridge rounded-[4px] border-[1.5px] px-1.5 py-[2px] flex flex-col gap-[2px]"
     >
       <div className="flex flex-wrap items-center justify-between gap-1">
         <div className="flex items-center gap-1.5">
