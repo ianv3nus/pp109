@@ -3237,7 +3237,7 @@ export const App: React.FC = () => {
     <UiDragCoalesceProvider value={uiDragCoalesceValue}>
     <div
       data-ui-eco={lowPowerVisualMode ? 'true' : 'false'}
-      className={`h-screen w-full overflow-hidden case-backdrop flex flex-col ${chassisThemeClass}`}
+      className={`h-screen w-full overflow-hidden case-backdrop flex flex-col ${isTeac144 ? 'teac-layout' : ''} ${chassisThemeClass}`}
     >
       {/* Unified Compact Header: C.A.S.E. v1.0 + Active Machine + Machine Switcher + Nav + CTA */}
       <header

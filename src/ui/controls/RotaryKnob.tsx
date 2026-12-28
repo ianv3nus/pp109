@@ -472,7 +472,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = React.memo(({
   };
 
   return (
-    <div className={`relative flex flex-col items-center select-none group ${disabled ? 'opacity-45' : ''}`}>
+    <div className={`case-knob relative flex flex-col items-center select-none group ${disabled ? 'opacity-45' : ''}`}>
       <div
         className="relative flex items-center justify-center"
         style={{ width: outerPx + padW, height: outerPx + padH }}

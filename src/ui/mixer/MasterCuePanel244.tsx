@@ -393,10 +393,10 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
     return (
       <div
         style={{ borderColor: 'var(--case-border)' }}
-        className="machine-bridge h-full rounded-[4px] border-[1.5px] px-1.5 py-[2px] flex flex-col justify-between gap-[2px]"
+        className="case-master machine-bridge h-full rounded-[4px] border-[1.5px] px-1.5 py-[2px] flex flex-col justify-between gap-[2px]"
       >
-        <div className="grid grid-cols-1 sm:grid-cols-[1fr_136px] gap-1 items-stretch flex-1">
-          <div data-testid="master-inserts-panel" className="flex flex-col justify-center gap-1 min-w-0">
+        <div className="case-master-top grid grid-cols-1 sm:grid-cols-[1fr_136px] gap-1 items-stretch flex-1">
+          <div data-testid="master-inserts-panel" className="case-master-inserts flex flex-col justify-center gap-1 min-w-0">
             {renderInsertCards()}
           </div>
           <div className="case-panel px-1.5 py-[2px] flex items-start justify-center gap-1.5">
@@ -421,7 +421,7 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
             />
           </div>
         </div>
-        {renderFxCards(false)}
+        <div className="case-master-fx">{renderFxCards(false)}</div>
         <div
           style={{ borderColor: 'var(--case-border-muted)', color: 'var(--case-ink-muted)' }}
           className="pt-[1px] border-t flex items-center justify-between gap-x-1 text-[6.5px] font-mono leading-none whitespace-nowrap overflow-hidden"

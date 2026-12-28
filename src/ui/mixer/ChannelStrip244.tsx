@@ -592,7 +592,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
         borderColor: 'var(--case-face-divider)',
         color: 'var(--case-face-ink)',
       }}
-      className={`flex flex-col items-center justify-between border-r last:border-r-0 py-0 ${
+      className={`case-strip flex flex-col items-center justify-between border-r last:border-r-0 py-0 ${
         isTascam246 ? 'px-[2px] min-w-[122px]' : 'px-1 min-w-[144px]'
       }`}
     >
@@ -859,7 +859,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
         </div>
 
         <div
-          className={`w-full flex items-center ${
+          className={`case-trim-row w-full flex items-center ${
             isTascam246 && isLineBChannel ? 'justify-between gap-0' : 'justify-around gap-0.5'
           }`}
         >
@@ -970,7 +970,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
                 >
                   <svg
                     viewBox="0 0 24 24"
-                    className="w-[15px] h-[15px]"
+                    className="case-folder-icon w-[15px] h-[15px]"
                     data-icon="windows-folder"
                     aria-hidden="true"
                   >
@@ -1193,7 +1193,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
             />
           </div>
         ) : isTwoBandShelving || isTwoBandBassTreble ? (
-          <div className="grid grid-cols-2 gap-0.5 place-items-center py-0">
+          <div className="case-eq-pair grid grid-cols-2 gap-0.5 place-items-center py-0">
             <RotaryKnob
               label="TREBLE 10k"
               value={Math.max(-eqGainLimit, Math.min(eqGainLimit, state.eqMidHighGainDb))}
@@ -1568,7 +1568,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
         }`}
       >
         <span className="sr-only">ENVÍOS FX</span>
-        <div className="grid grid-cols-2 gap-1 w-full">
+        <div className="case-fx-sends grid grid-cols-2 gap-1 w-full">
           {(
             [
               {
@@ -1592,7 +1592,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
             ] as const
           ).map((item) => {
             return (
-              <div key={item.key} className="flex flex-col items-center gap-[1px]">
+              <div key={item.key} className="case-fx-send flex flex-col items-center gap-[1px]">
                 <RotaryKnob
                   label={item.label}
                   value={item.send.gain}
@@ -1762,7 +1762,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
       ) : (
         <div
           style={{ borderColor: 'var(--case-face-divider)' }}
-          className={`w-full border-b grid grid-cols-[1fr_auto_1fr] items-center py-0 ${
+          className={`case-assign w-full border-b grid grid-cols-[1fr_auto_1fr] items-center py-0 ${
             isTascam246 ? 'gap-0.5' : 'gap-1'
           }`}
         >

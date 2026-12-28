@@ -703,13 +703,13 @@ export const LinearFader: React.FC<LinearFaderProps> = React.memo(({
       }`}
     >
       <div
-        className={`relative flex items-center justify-center w-full ${
+        className={`case-fader-outer relative flex items-center justify-center w-full ${
           outerHeightClass ?? 'px-1 py-2'
         }`}
       >
         <div
           style={innerHeightStyle}
-          className={`relative w-full flex items-center justify-center ${
+          className={`case-fader-inner relative w-full flex items-center justify-center ${
             innerHeightStyle ? '' : compact ? 'h-[98px]' : 'h-[126px]'
           }`}
         >

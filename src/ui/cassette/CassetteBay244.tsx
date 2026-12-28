@@ -349,7 +349,7 @@ const CassetteWellLiveVisual: React.FC<{
       >
         <svg
           viewBox="0 0 280 128"
-          className="w-full max-w-[196px] h-auto"
+          className="case-cassette-svg w-full max-w-[196px] h-auto"
           aria-label={`Cassette ${hardwareConfig.identity.shortName}`}
         >
           <rect
@@ -740,7 +740,7 @@ export const CassetteBay244: React.FC<CassetteBay244Props> = React.memo(({
         />
       )}
       {/* Top Row: Hand-drawn Cassette Well + Counter / Controls / Pitch */}
-      <div className="grid grid-cols-1 sm:grid-cols-[225px_1fr] gap-1 items-stretch">
+      <div className="grid grid-cols-1 sm:grid-cols-[225px_1fr] gap-1 items-stretch case-deck-grid">
         {/* Cassette Well */}
         <div
           className={`case-well hardware-well px-1 py-[2px] flex flex-col justify-between gap-[1px] relative ${
