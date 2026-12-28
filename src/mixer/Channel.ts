@@ -573,7 +573,7 @@ export class MixerChannel {
         ? routingEngine!.processChannelPoint(chIdx, 2, postAccess)
         : postAccess;
 
-    const eqOut = this.state.eqBypassed ? preEqSig : this.eq.processSample(preEqSig);
+    const eqOut = this.isEqIdentityAndZeroState() ? preEqSig : this.eq.processSample(preEqSig);
 
     const postEqSig =
       (chMask & 8) !== 0
@@ -752,7 +752,9 @@ export class MixerChannel {
                 : undefined
             );
           }
-          cleanEqOut = this.cleanRecordEq.processSample(preamped);
+          cleanEqOut = this.cleanRecordEq.isIdentityAndZeroState?.()
+            ? preamped
+            : this.cleanRecordEq.processSample(preamped);
         }
       }
       cleanDirectToTrack = cleanEqOut * faderGain;

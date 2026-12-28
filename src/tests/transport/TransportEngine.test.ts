@@ -48,6 +48,20 @@ describe('TransportEngine (TASCAM 244 13-state mechanical FSM)', () => {
     expect(stoppedSnap.headEngagement).toBe(0);
   });
 
+  it('zero pitch uses exact nominal transport speed without applying pitch scaling', () => {
+    const length = getCassettePhysicalLengthMeters('C-60');
+    const engine = new TransportEngine(length);
+    engine.setPitch(0);
+    engine.pressPlay();
+    expect(engine.getSnapshot().linearVelocityMetersPerSec).toBe(0.09525);
+
+    // Invalid control values normalize to the neutral/off state.
+    engine.setPitch(Number.NaN);
+    engine.pressStop();
+    engine.pressPlay();
+    expect(engine.getSnapshot().linearVelocityMetersPerSec).toBe(0.09525);
+  });
+
   it('modifies physical velocity continuously with Pitch ±15%', () => {
     const length = getCassettePhysicalLengthMeters('C-60');
     const engine = new TransportEngine(length);
@@ -60,6 +74,40 @@ describe('TransportEngine (TASCAM 244 13-state mechanical FSM)', () => {
     engine.setPitch(-0.15);
     stepForSeconds(engine, 0.05);
     expect(engine.getSnapshot().linearVelocityMetersPerSec).toBeCloseTo(0.09525 * 0.85, 3);
+  });
+
+  it('records at the selected pitch speed and preserves that speed relationship on playback', () => {
+    const length = getCassettePhysicalLengthMeters('C-60');
+    const engine = new TransportEngine(length);
+
+    engine.setPitch(0.15);
+    engine.pressRecordReady();
+    engine.pressPlay();
+    expect(engine.getSnapshot().state).toBe('RECORD');
+    expect(engine.getSnapshot().linearVelocityMetersPerSec).toBeCloseTo(0.09525 * 1.15, 5);
+
+    stepForSeconds(engine, 0.1);
+    expect(engine.getSnapshot().linearVelocityMetersPerSec).toBeCloseTo(0.09525 * 1.15, 3);
+
+    // Changing pitch during the recording changes tape transport speed,
+    // but the input signal itself is not pitch-processed by this control.
+    engine.setPitch(0);
+    stepForSeconds(engine, 0.1);
+    expect(engine.getSnapshot().linearVelocityMetersPerSec).toBeCloseTo(0.09525, 3);
+
+    engine.setPitch(0.15);
+    stepForSeconds(engine, 0.1);
+    expect(engine.getSnapshot().linearVelocityMetersPerSec).toBeCloseTo(0.09525 * 1.15, 3);
+
+    engine.punchOutToPlay();
+    stepForSeconds(engine, 0.05);
+    expect(engine.getSnapshot().state).toBe('PLAY');
+    expect(engine.getSnapshot().linearVelocityMetersPerSec).toBeCloseTo(0.09525 * 1.15, 3);
+
+    // Returning pitch to zero makes the already-recorded material play slower.
+    engine.setPitch(0);
+    stepForSeconds(engine, 0.05);
+    expect(engine.getSnapshot().linearVelocityMetersPerSec).toBeCloseTo(0.09525, 3);
   });
 
   it('accelerates during FF/REW, changes reel angular velocity, and physically seeks on ZERO RETURN', () => {

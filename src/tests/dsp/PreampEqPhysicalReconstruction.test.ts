@@ -185,6 +185,23 @@ describe('Fase 2 — Reconstrucción física DSP PRE/EQ TEAC 144 y TASCAM 244', 
     }
   });
 
+  it('EQ TEAC 144: 0/0 es bypass exacto incluso al nivel del techo del operacional', () => {
+    const eq = new BaxandallEq144(PROJECT_SAMPLE_RATE, TEAC_144_HARDWARE_CONFIG.equalizer);
+    eq.update(100, 8, 10000, -4, true);
+    expect(eq.isIdentityAndZeroState?.()).toBe(false);
+
+    // Volver ambos controles a cero debe desactivar el circuito inmediatamente.
+    eq.update(100, 0, 10000, 0, false);
+    expect(eq.isIdentityAndZeroState?.()).toBe(true);
+    for (const sample of [0, 0.25, -0.75, 2.2, -2.2]) {
+      expect(eq.processSample(sample)).toBe(sample);
+    }
+
+    // Cualquier ajuste, incluso pequeño y negativo, vuelve a activar el EQ.
+    eq.update(100, 0.001, 10000, 0, false);
+    expect(eq.isIdentityAndZeroState?.()).toBe(false);
+  });
+
   it('2. Barrido de frecuencia EQ TEAC 144 (Baxandall nodal U101): plano, extremos, intermedios e interacción Bass+Treble', () => {
     const freqs = [20, 50, 100, 300, 1000, 3000, 10000, 15000, 20000];
 
@@ -779,6 +796,9 @@ describe('Fase 2 — Reconstrucción física DSP PRE/EQ TEAC 144 y TASCAM 244', 
 
     const g144Line20k = measureFundamentalGainDb((x) => ch144Line.processSample(x).preFaderPreInsert, 20000, sr, 0.05);
     expect(Math.abs(g144Line20k)).toBeLessThan(1e-6);
+    // With both EQ gains at 0 dB, the complete channel EQ path is wire-transparent
+    // even above the modeled op-amp ceiling.
+    expect(ch144Line.processSample(2.2).postEqSample).toBe(2.2);
     expect(ch144Tape.processSample(hot22dB).preFaderPreInsert).toBe(hot22dB);
     expect(ch144Line.processSample(hot22dB).preFaderPreInsert).toBe(hot22dB);
 
