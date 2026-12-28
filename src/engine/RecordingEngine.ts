@@ -307,17 +307,6 @@ export class RecordingEngine {
       };
     }
 
-    // Target track must be free (no existing recordings) OR explicitly free of active source use
-    if (session.tracks[targetTrackIndex]?.recordings.length > 0) {
-      return {
-        valid: false,
-        error: `La Pista ${targetTrackIndex + 1} tiene grabaciones previas. En el flujo de ${this.hardwareConfig.identity.shortName} se rebota hacia una pista libre.`,
-        sourceTrackIndices: [],
-        targetTrackIndex,
-        busUsed: 'bus-l',
-      };
-    }
-
     // En Yamaha MT44 el patchbay PB44 permite rutear BUS L o BUS R a cualquiera de las 4 pistas;
     // en otros modelos Pistas impares = BUS L, Pistas pares = BUS R.
     const pb44Sel = (yamahaExt?.pb44 as { mixerOutSelectors?: string[] } | undefined)
@@ -362,7 +351,11 @@ export class RecordingEngine {
     );
 
     // Erase destination track region first via Ferrite erase model
-    params.tape.eraseRange(params.targetTrackIndex, 0, durationSamples, 0);
+    // El destino puede estar ocupado: se borra entero para que no queden restos de la toma anterior.
+    const target = params.session.tracks[params.targetTrackIndex];
+    const eraseSamples = target.recordings.length > 0 ? params.tape.totalSamplesPerTrack : durationSamples;
+    params.tape.eraseRange(params.targetTrackIndex, 0, eraseSamples, 0);
+    target.recordings = [];
     params.cassette.magneticState.cumulativeErasePasses += 1;
 
     // Render full magnetic playback -> mixer -> magnetic record signal chain

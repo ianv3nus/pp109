@@ -385,7 +385,7 @@ export const TEAC_144_HARDWARE_CONFIG: PortastudioHardwareConfig = {
     supportedModes: ['sync'],
     defaultMode: 'sync',
     maxSimultaneousRecordings: TEAC_144_CAPABILITIES.maxSimultaneousRecordings,
-    maxBouncesPerSession: 3,
+    maxBouncesPerSession: Number.MAX_SAFE_INTEGER,
     requireFourChannelPreErase: false,
     resolveRouting: resolveTeac144RecordingRouting,
   },

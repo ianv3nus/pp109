@@ -86,14 +86,14 @@ export const BounceDialog: React.FC<BounceDialogProps> = ({
             style={{ color: 'var(--case-ink-muted)' }}
             className="text-xs font-mono tabular-nums"
           >
-            Usos en sesión: {bounceCount} / {maxBounces}
+            Usos en sesión: {bounceCount}
           </span>
         </div>
 
         <p style={{ color: 'var(--case-ink-muted)' }} className="mt-3 text-xs leading-relaxed">
           {isCutecMr402
             ? 'Suma las pistas en estado SEND (con sus controles OUTPUT LEVEL) hacia la pista destino en RECORD mediante el bus SEND interno sin Dolby/dbx, aplicando compensación automática de agudos.'
-            : `Reproduce las pistas origen por el mixer, decodifica ${nrLabel}, suma en el bus analógico, vuelve a codificar (${nrLabel}) y graba físicamente en una pista libre.`}
+            : `Reproduce las pistas origen por el mixer, decodifica ${nrLabel}, suma en el bus analógico, vuelve a codificar (${nrLabel}) y graba físicamente en la pista destino.`}
         </p>
 
         {isCutecMr402 && (
@@ -191,7 +191,7 @@ export const BounceDialog: React.FC<BounceDialogProps> = ({
 
           <div>
             <span className="block text-[11px] font-display font-bold mb-2">
-              Pista destino (libre)
+              Pista destino
             </span>
             <div className="flex flex-col gap-1.5">
               {tracks.map((tr, idx) => {
@@ -201,36 +201,29 @@ export const BounceDialog: React.FC<BounceDialogProps> = ({
                   <button
                     key={tr.id}
                     type="button"
-                    disabled={!isFree}
                     onClick={() => {
                       setTargetTrack(idx as 0 | 1 | 2 | 3);
                       setSelectedSources((prev) => prev.filter((x) => x !== idx));
                     }}
-                    style={
-                      !isFree
-                        ? {
-                            backgroundColor: 'var(--case-btn-disabled-bg)',
-                            color: 'var(--case-btn-disabled-ink)',
-                            borderColor: 'var(--case-border-muted)',
-                          }
-                        : undefined
-                    }
                     className={`${
-                      !isFree
-                        ? 'border-[1.5px] rounded-[3px] cursor-not-allowed opacity-70'
-                        : selected
-                        ? 'case-drawn-btn-accent font-bold cursor-pointer'
-                        : 'case-drawn-btn cursor-pointer'
-                    } px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between`}
+                      selected ? 'case-drawn-btn-accent font-bold' : 'case-drawn-btn'
+                    } px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between cursor-pointer`}
                   >
                     <span>Pista {tr.id}</span>
-                    <span>{isFree ? 'Libre' : 'Ocupada'}</span>
+                    <span>{isFree ? 'Libre' : 'Ocupada · se regraba'}</span>
                   </button>
                 );
               })}
             </div>
           </div>
         </div>
+
+        {tracks[targetTrack].recordings.length > 0 && (
+          <p style={{ color: 'var(--case-accent)' }} className="mt-3 text-xs font-mono">
+            El bounce borra todo lo grabado en la Pista {targetTrack + 1} y lo reemplaza. No se puede
+            deshacer: guardá el proyecto antes si querés conservarlo.
+          </p>
+        )}
 
         {feedback && (
           <p

@@ -7438,6 +7438,8 @@ export class AudioEngine {
   }
 
   private async resumeAudioContextIfNeeded(ctx: AudioContext): Promise<void> {
+    // Con ASIO activo el audio del navegador queda dormido: despertarlo duplica el motor de audio.
+    if (this.nativeAudioEngaged) return;
     if ((ctx.state as string) === 'closed') return;
     if (ctx.state !== 'suspended' && (ctx.state as string) !== 'interrupted') {
       return;
@@ -16725,20 +16727,24 @@ export class AudioEngine {
     if (!prevSlot) return;
 
     const bypassChanged = bypassed !== undefined && bypassed !== prevSlot.bypassed;
-    if (!bypassChanged && Object.keys(params).length === 0) {
+    const paramsChanged = Object.keys(params).some(
+      (k) => Number.isFinite(params[k]) && prevSlot.params[k] !== params[k]
+    );
+    if (!bypassChanged && !paramsChanged) {
       return;
     }
 
     const nextBypassed = bypassed !== undefined ? bypassed : prevSlot.bypassed;
+    const nextParams = { ...prevSlot.params, ...params };
     const workingRouting: UniversalRoutingGraphConfig = {
       ...prevRouting,
       processorSlots: prevRouting.processorSlots.map((s) =>
-        s.id === slotId ? { ...s, bypassed: nextBypassed, params: {} } : s
+        s.id === slotId ? { ...s, bypassed: nextBypassed, params: nextParams } : s
       ),
     };
 
     if (this.kernel) {
-      this.kernel.routingEngine.updateSlotParameters(slotId, {}, nextBypassed, false);
+      this.kernel.routingEngine.updateSlotParameters(slotId, nextParams, nextBypassed, false);
     }
 
     this.commitGranularRoutingState(workingRouting, false);
@@ -16749,7 +16755,7 @@ export class AudioEngine {
     this.postWorkletMessage({
       type: 'routingSlotParams',
       slotId,
-      params: {},
+      params: nextParams,
       bypassed: nextBypassed,
     });
 
@@ -19315,7 +19321,7 @@ export class AudioEngine {
   public setPhonesLevel(value: number): void {
     const prevPhones = this.phonesLevelState;
     if (prevPhones === value && this.session.phonesLevel === value) {
-      if (this.ctx && this.ctx.state === 'suspended') {
+      if (this.ctx && this.ctx.state === 'suspended' && !this.nativeAudioEngaged) {
         void this.ctx.resume();
       }
       return;
@@ -19415,7 +19421,7 @@ export class AudioEngine {
     if (Math.abs(value - prevPhones) > 1e-5) {
       this.recordAutomationChangeIfArmed('master:phonesLevel', value);
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
+    if (this.ctx && this.ctx.state === 'suspended' && !this.nativeAudioEngaged) {
       void this.ctx.resume();
     }
     this.onUpdate?.();
