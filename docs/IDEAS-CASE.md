@@ -19,7 +19,7 @@ En cada paso: mismo audio antes y después, y las sesiones guardadas siguen abri
 - Cada cartucho trae las recomendadas por su manual; las experimentales (cromo, comunes) como subcartucho opcional.
 - Cambiar de cinta en la sesión activa: guardar cada toma limpia y regenerar el color desde ella, sin acumular.
 - C-90 frente a C-60: algo más de wow & flutter, print-through y menos margen. Sutil, sin glitches.
-- Estiramiento y degradación por cada reproducción: contar pasadas y aplicarlo fuera de tiempo real (al detener), desde la toma limpia, activable y reversible.
+- Descartado: estiramiento y degradación por reproducción. Es una contra del formato que no se quiere reproducir (se mencionó solo como contexto del origen del proyecto).
 
 ## Otras
 - Batería electrónica / caja de ritmos que escribe en una pista libre; modo en vivo más adelante.
