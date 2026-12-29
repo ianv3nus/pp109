@@ -198,6 +198,8 @@ export class SparseTapeMedium {
   private readonly trackRevisions: number[];
   private readonly chunkVersions: Array<Map<number, number>>;
   private dirtyTrackingPaused = false;
+  /** Copia de lo que había en cada bloque antes de la primera escritura, para deshacer una toma. */
+  private journal: Array<Map<number, Float32Array | null>> | null = null;
   private readonly spareChunks: Float32Array[] = [];
   private static readonly MAX_SPARE_CHUNKS = 8;
 
@@ -234,6 +236,48 @@ export class SparseTapeMedium {
 
     const totalSeconds = totalLengthMeters / Math.max(1e-6, nominalSpeedMetersPerSec);
     this.totalSamplesPerTrack = Math.floor(totalSeconds * this.sampleRate);
+  }
+
+  public beginJournal(): void {
+    this.journal = Array.from({ length: this.trackCount }, () => new Map<number, Float32Array | null>());
+  }
+
+  public discardJournal(): void {
+    this.journal = null;
+  }
+
+  private remember(trackIndex: number, chunkId: number): void {
+    const saved = this.journal![trackIndex];
+    if (saved.has(chunkId)) return;
+    const chunk = this.chunks[trackIndex].get(chunkId);
+    saved.set(chunkId, chunk ? chunk.slice() : null);
+  }
+
+  /** Devuelve la cinta a como estaba al abrir el registro e informa los bloques repuestos. */
+  public restoreJournal(): Array<{ trackIndex: number; startSample: number; data: Float32Array }> {
+    const restored: Array<{ trackIndex: number; startSample: number; data: Float32Array }> = [];
+    const journal = this.journal;
+    if (!journal) return restored;
+    this.journal = null;
+    journal.forEach((saved, t) => {
+      for (const [chunkId, prev] of saved) {
+        if (prev) this.chunks[t].set(chunkId, prev.slice());
+        else this.chunks[t].delete(chunkId);
+        this.bumpChunkVersion(t, chunkId);
+        this.recordDirtyRange(t, chunkId, 0, TAPE_CHUNK_SAMPLES, !prev);
+        const startSample = chunkId * TAPE_CHUNK_SAMPLES;
+        const length = Math.min(TAPE_CHUNK_SAMPLES, this.totalSamplesPerTrack - startSample);
+        if (length > 0) {
+          restored.push({ trackIndex: t, startSample, data: prev ? prev.slice(0, length) : new Float32Array(length) });
+        }
+      }
+      if (saved.size > 0) this.trackRevisions[t] += 1;
+      this.lastReadChunkId[t] = -1;
+      this.lastReadChunkRef[t] = null;
+      this.lastWriteChunkId[t] = -1;
+      this.lastWriteChunkRef[t] = null;
+    });
+    return restored;
   }
 
   public getTrackRevision(trackIndex: number): number {
@@ -548,6 +592,7 @@ export class SparseTapeMedium {
       return;
     }
     const chunkId = Math.floor(sampleIndex / TAPE_CHUNK_SAMPLES);
+    if (this.journal) this.remember(trackIndex, chunkId);
     let chunk: Float32Array | null;
     if (this.lastWriteChunkId[trackIndex] === chunkId && this.lastWriteChunkRef[trackIndex] !== null) {
       chunk = this.lastWriteChunkRef[trackIndex];
@@ -610,6 +655,7 @@ export class SparseTapeMedium {
         TAPE_CHUNK_SAMPLES - offsetInChunk,
         total - cur
       );
+      if (this.journal) this.remember(trackIndex, chunkId);
       let chunk = map.get(chunkId);
       if (!chunk) {
         let hasNonZero = false;
@@ -671,6 +717,7 @@ export class SparseTapeMedium {
     ) {
       for (let i = 0; i < TAPE_CHUNK_SAMPLES; i++) {
         if (data[i] !== 0) {
+          if (this.journal) this.remember(trackIndex, chunkId);
           map.set(chunkId, data);
           this.lastReadChunkId[trackIndex] = chunkId;
           this.lastReadChunkRef[trackIndex] = data;
@@ -699,6 +746,7 @@ export class SparseTapeMedium {
       const chunkId = Math.floor(cur / TAPE_CHUNK_SAMPLES);
       const offset = cur - chunkId * TAPE_CHUNK_SAMPLES;
       const sliceLen = Math.min(s1 - cur, TAPE_CHUNK_SAMPLES - offset);
+      if (this.journal) this.remember(trackIndex, chunkId);
       const chunk =
         this.lastReadChunkId[trackIndex] === chunkId
           ? this.lastReadChunkRef[trackIndex]
@@ -748,6 +796,7 @@ export class SparseTapeMedium {
   }
 
   public clear(): void {
+    this.journal = null;
     for (let t = 0; t < this.trackCount; t++) {
       const hadChunks = this.chunks[t].size > 0;
       if (hadChunks) {

@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { DesktopAsioManager } from './asioManager';
 import { AsioDiagnosticLogger } from './asioDiagnosticLogger';
 import { createPackFolder, getEffectPackSources, loadEffectPackFolder, readChosenPackFolder } from './effectPacks';
+import { createTakeRescue, type RescueMeta } from './takeRescue';
 import {
   createEmptyCommCounters,
   type ForensicProcessCpuSnapshot,
@@ -372,6 +373,17 @@ function registerIpcHandlers(): void {
   loadEffectPackFolder(effectPacksDir());
   ipcMain.on('teac144:packs:sources', (event) => {
     event.returnValue = getEffectPackSources();
+  });
+  const rescue = createTakeRescue(app.getPath('userData'));
+  ipcMain.handle('teac144:rescue:write', (_e, meta: RescueMeta, offset: number, data: Float32Array) =>
+    rescue.write(meta, offset, data)
+  );
+  ipcMain.handle('teac144:rescue:list', () => rescue.list());
+  ipcMain.handle('teac144:rescue:read', (_e, id: string) => rescue.read(id));
+  ipcMain.handle('teac144:rescue:remove', (_e, ids: string[]) => rescue.remove(ids));
+  ipcMain.on('teac144:recording-state', (event, recording: boolean) => {
+    if (recording) recordingWindows.add(event.sender.id);
+    else recordingWindows.delete(event.sender.id);
   });
   ipcMain.handle('teac144:packs:folder', () => effectPacksDir());
   ipcMain.handle('teac144:packs:open-folder', async () => {
@@ -889,6 +901,8 @@ function buildMainProcessCpuSnapshot(): ForensicProcessCpuSnapshot {
 
 let mainWindow: BrowserWindow | null = null;
 
+const recordingWindows = new Set<number>();
+
 function createMainWindow(): BrowserWindow {
   const devServerUrl = getDevServerUrl();
   const preloadPath = path.join(__dirname, 'preload.cjs');
@@ -937,6 +951,21 @@ function createMainWindow(): BrowserWindow {
       reason: details.reason,
       exitCode: details.exitCode,
     });
+  });
+
+  const contentsId = win.webContents.id;
+  win.on('close', (event) => {
+    if (!recordingWindows.has(contentsId)) return;
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      buttons: ['Seguir grabando', 'Cerrar igual'],
+      defaultId: 0,
+      cancelId: 0,
+      message: 'Estás grabando.',
+      detail: 'Si cerrás ahora, la toma se corta. Lo grabado queda en el respaldo para recuperarlo al volver a abrir.',
+    });
+    if (choice === 0) event.preventDefault();
+    else recordingWindows.delete(contentsId);
   });
 
   win.on('unresponsive', () => {

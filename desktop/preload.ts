@@ -20,6 +20,7 @@ export interface Teac144DesktopBridge {
     chooseFolder: () => Promise<string | null>;
     openFolder: () => Promise<string>;
   };
+  readonly studio: unknown;
   readonly projectFiles: {
     chooseDirectory: () => Promise<{ token: string; displayPath: string } | null>;
     createProject: () => Promise<{ token: string; displayPath: string; sessionFileName: string } | null>;
@@ -48,6 +49,14 @@ const desktopBridge: Teac144DesktopBridge = Object.freeze({
     getFolder: () => ipcRenderer.invoke('teac144:packs:folder') as Promise<string | null>,
     chooseFolder: () => ipcRenderer.invoke('teac144:packs:choose-folder') as Promise<string | null>,
     openFolder: () => ipcRenderer.invoke('teac144:packs:open-folder') as Promise<string>,
+  }),
+  studio: Object.freeze({
+    rescueWrite: (meta: unknown, offset: number, data: Float32Array) =>
+      ipcRenderer.invoke('teac144:rescue:write', meta, offset, data) as Promise<void>,
+    rescueList: () => ipcRenderer.invoke('teac144:rescue:list') as Promise<unknown[]>,
+    rescueRead: (id: string) => ipcRenderer.invoke('teac144:rescue:read', id) as Promise<Float32Array | null>,
+    rescueRemove: (ids: string[]) => ipcRenderer.invoke('teac144:rescue:remove', ids) as Promise<void>,
+    setRecording: (recording: boolean) => ipcRenderer.send('teac144:recording-state', recording),
   }),
   projectFiles: Object.freeze({
     chooseDirectory: () => ipcRenderer.invoke('teac144:project:choose-directory') as Promise<{ token: string; displayPath: string } | null>,

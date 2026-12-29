@@ -181,6 +181,8 @@ export interface LoopRangeState {
  * se almacenan en `machineExtensions` sin acoplar el núcleo a un único modelo histórico.
  */
 export interface CaseSession {
+  /** Marcas de la canción, en metros de cinta. */
+  markers?: Array<{ name: string; meters: number }>;
   id: string;
   machineId: MachineId;
   cassetteId: string;

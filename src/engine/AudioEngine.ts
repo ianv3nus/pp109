@@ -2481,6 +2481,11 @@ export class AudioEngine {
   }
 
   private handleWorkletOutboundMessage(msg: WorkletOutboundMessage): void {
+    if ((msg as { type?: string }).type === 'studioInput') {
+      const input = msg as unknown as { samples: Float32Array; sampleRate: number };
+      this.studioInputListener?.(input.samples, input.sampleRate);
+      return;
+    }
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'tapeSync') {
       // Allow pending tapeSync completion even if node is detaching, unless epoch mismatches
@@ -15556,7 +15561,16 @@ export class AudioEngine {
   private teacColorRunner: Promise<void> | null = null;
 
   private queueTeacColor(trackIndex: number, startMeters: number, endMeters: number, compSamples = 0): void {
-    if (!this.teacTapeColorEnabled || this.hardwareConfig.identity.machineId !== 'teac-144') return;
+    if (!this.teacTapeColorEnabled || this.hardwareConfig.identity.machineId !== 'teac-144') {
+      const from = Math.max(0, this.tapeSampleAt(startMeters) - compSamples);
+      const to = this.tapeSampleAt(endMeters) - compSamples;
+      void Promise.resolve()
+        .then(() => this.syncWorkletTapeToMain(false, 2000))
+        .then((synced) => {
+          if (synced) this.onRawTake?.(trackIndex, from, this.readTapeRange(trackIndex, from, to));
+        });
+      return;
+    }
     const speed =
       this.cassette.recordedSpeedMetersPerSec ??
       getPhysicalTapeGeometry(this.cassette.format).nominalSpeedCmPerSec / 100;
@@ -15607,6 +15621,10 @@ export class AudioEngine {
       if (job.tape !== this.tape) {
         this.teacColorQueue.shift();
         continue;
+      }
+      if (job.endSample > job.startSample) {
+        const from = Math.max(0, job.startSample);
+        this.onRawTake?.(job.trackIndex, from, this.readTapeRange(job.trackIndex, from, job.endSample));
       }
       const revision = job.tape.getTrackRevision(job.trackIndex);
       const rendered = await renderTeac144Color(job.tape, job, this.hardwareConfig, this.cassette);
@@ -20044,6 +20062,11 @@ export class AudioEngine {
         true
       );
       if (check.allowed && check.routing) {
+        this.beginTakeUndo(
+          this.session.recordingMode === 'four-channel' && this.hardwareConfig.recording.requireFourChannelPreErase
+            ? [0, 1, 2, 3]
+            : check.routing.armedTrackIndices
+        );
         if (
           curState === 'RECORD_READY' &&
           this.session.recordingMode === 'four-channel' &&
@@ -20231,6 +20254,12 @@ export class AudioEngine {
       };
     }
 
+    this.beginTakeUndo(
+      this.session.recordingMode === 'four-channel' && this.hardwareConfig.recording.requireFourChannelPreErase
+        ? [0, 1, 2, 3]
+        : check.routing.armedTrackIndices
+    );
+
     if (
       this.session.recordingMode === 'four-channel' &&
       this.hardwareConfig.recording.requireFourChannelPreErase
@@ -20329,6 +20358,159 @@ export class AudioEngine {
       return Promise.resolve({ ok: true });
     }
     return this.startOrPunchInRecord(destructiveEraseConfirmed);
+  }
+
+  // ---- Herramientas de estudio (metrónomo, afinador, marcas, respaldo de tomas) ----
+
+  /** Recibe cada toma cruda completa, antes del color de cinta. */
+  public onRawTake: ((trackIndex: number, startSample: number, data: Float32Array) => void) | null = null;
+  private studioInputListener: ((samples: Float32Array, sampleRate: number) => void) | null = null;
+
+  public isStudioAudioAvailable(): boolean {
+    return Boolean(this.nativeAudioEngaged && this.nativeBridge?.isConnected() && this.nativeBridge.sendDspMessage);
+  }
+
+  public setStudioMetronome(settings: Record<string, unknown>, countInBeats = 0): void {
+    this.postWorkletMessage({ type: 'studioMetronome', settings, countInBeats } as unknown as WorkletInboundMessage);
+  }
+
+  public setStudioTuner(
+    input: number | null,
+    listener: ((samples: Float32Array, sampleRate: number) => void) | null = null
+  ): void {
+    this.studioInputListener = listener;
+    this.postWorkletMessage({ type: 'studioTuner', input } as unknown as WorkletInboundMessage);
+  }
+
+  public getStudioTransport(): { state: string; meters: number; seconds: number; speedMps: number } {
+    const speedMps = this.transport.getSpeedMetersPerSec();
+    const meters = this.getAudioClockPositionMeters();
+    return { state: this.transport.getState(), meters, seconds: meters / speedMps, speedMps };
+  }
+
+  private tapeSampleAt(meters: number): number {
+    const speed =
+      this.cassette.recordedSpeedMetersPerSec ??
+      getPhysicalTapeGeometry(this.cassette.format).nominalSpeedCmPerSec / 100;
+    return Math.round((meters / speed) * this.session.sampleRate);
+  }
+
+  /** Zona de la toma en curso, en muestras de cinta. */
+  public getLiveTake(): { tracks: number[]; startSample: number; endSample: number; sampleRate: number } | null {
+    if (this.activeRecordStartMeters === null || this.transport.getState() !== 'RECORD') return null;
+    const comp = this.activeTakeLockedRecordCompSamples ?? 0;
+    return {
+      tracks: [...this.activeRecordTracks],
+      startSample: Math.max(0, this.tapeSampleAt(this.activeRecordStartMeters) - comp),
+      endSample: Math.max(0, this.tapeSampleAt(this.getAudioClockPositionMeters()) - comp),
+      sampleRate: this.session.sampleRate,
+    };
+  }
+
+  public readTapeRange(trackIndex: number, startSample: number, endSample: number): Float32Array {
+    const out = new Float32Array(Math.max(0, endSample - startSample));
+    if (out.length > 0) this.tape.readBlock(trackIndex, startSample, out, out.length);
+    return out;
+  }
+
+  /** Vuelve a poner en la cinta una toma recuperada del respaldo en disco. */
+  public async restoreRescuedTake(
+    trackIndex: number,
+    startSample: number,
+    data: Float32Array
+  ): Promise<{ ok: boolean; errorMessage?: string }> {
+    if (this.isPrimaryTapeWriteProtected()) {
+      return { ok: false, errorMessage: this.getPrimaryTapeWriteBlockError() };
+    }
+    if (!this.session.tracks[trackIndex]) return { ok: false, errorMessage: 'La pista ya no existe.' };
+    this.stop();
+    await this.whenTeacColorIdle();
+    const length = Math.min(data.length, this.tape.totalSamplesPerTrack - startSample);
+    if (startSample < 0 || length <= 0) {
+      return { ok: false, errorMessage: 'La toma no entra en el cassette montado.' };
+    }
+    const speed =
+      this.cassette.recordedSpeedMetersPerSec ??
+      getPhysicalTapeGeometry(this.cassette.format).nominalSpeedCmPerSec / 100;
+    const startMeters = (startSample / this.session.sampleRate) * speed;
+    const endMeters = ((startSample + length) / this.session.sampleRate) * speed;
+    this.beginTakeUndo([trackIndex]);
+    const audio = data.subarray(0, length);
+    this.tape.writeBlock(trackIndex, startSample, audio, length);
+    this.recordingEngine.commitRecordedRegion({
+      session: this.session,
+      cassette: this.cassette,
+      trackIndex: trackIndex as 0 | 1 | 2 | 3,
+      startMeters,
+      endMeters,
+      generation: 1,
+      recordingLevel: 0,
+      dbxEnabled: false,
+      nrMode: this.isDolbyBEnabled() ? 'dolby-b' : 'off',
+      operationType: 'punch-in',
+    });
+    if (this.takeUndo) this.takeUndo.after = [this.takeRegionIds(trackIndex)];
+    this.recomputeTrackSignalActivity();
+    this.sendTapeRegionToKernel(trackIndex, startSample, audio);
+    this.syncSessionToKernel(true, 'none');
+    this.queueTeacColor(trackIndex, startMeters, endMeters);
+    this.notifyAllListeners();
+    return { ok: true };
+  }
+
+  private takeUndo: {
+    tape: SparseTapeMedium;
+    tracks: number[];
+    before: string[];
+    after: string[] | null;
+  } | null = null;
+
+  private beginTakeUndo(trackIndices: readonly number[]): void {
+    if (this.activeRecordStartMeters !== null && this.transport.getState() === 'RECORD') return;
+    const tracks = [...trackIndices];
+    this.tape.beginJournal();
+    this.takeUndo = {
+      tape: this.tape,
+      tracks,
+      before: tracks.map((i) => JSON.stringify(this.session.tracks[i]?.recordings ?? [])),
+      after: null,
+    };
+  }
+
+  private takeRegionIds(trackIndex: number): string {
+    return (this.session.tracks[trackIndex]?.recordings ?? []).map((r) => r.id).join('|');
+  }
+
+  /** Solo se ofrece si desde la última toma nadie más cambió esas pistas. */
+  public canUndoLastTake(): boolean {
+    const undo = this.takeUndo;
+    if (!undo?.after || undo.tape !== this.tape || this.isActivelyRecordingNow()) return false;
+    return undo.tracks.every((t, i) => this.takeRegionIds(t) === undo.after![i]);
+  }
+
+  public async undoLastTake(): Promise<{ ok: boolean; errorMessage?: string }> {
+    const unavailable = { ok: false, errorMessage: 'No hay ninguna toma para deshacer.' };
+    if (!this.canUndoLastTake()) return unavailable;
+    if (this.isPrimaryTapeWriteProtected()) {
+      return { ok: false, errorMessage: this.getPrimaryTapeWriteBlockError() };
+    }
+    if (this.transport.getState() !== 'STOP') this.stop();
+    await this.whenTeacColorIdle();
+    await this.syncWorkletTapeToMain(false, 2000);
+    if (!this.canUndoLastTake()) return unavailable;
+    const undo = this.takeUndo!;
+    this.takeUndo = null;
+    const restored = this.tape.restoreJournal();
+    undo.tracks.forEach((t, i) => {
+      if (this.session.tracks[t]) this.session.tracks[t].recordings = JSON.parse(undo.before[i]);
+    });
+    this.recomputeTrackSignalActivity();
+    for (const block of restored) {
+      this.sendTapeRegionToKernel(block.trackIndex, block.startSample, block.data);
+    }
+    this.syncSessionToKernel(true, 'none');
+    this.notifyAllListeners();
+    return { ok: true };
   }
 
   private finalizeActiveRecordingRegion(endMeters: number): void {
@@ -20468,6 +20650,9 @@ export class AudioEngine {
         this.kernel?.setFostexTrackRecStates(states);
         this.postWorkletMessage({ type: 'fostexTrackRecStates', states: [...states] });
       }
+    }
+    if (this.takeUndo && !this.takeUndo.after) {
+      this.takeUndo.after = this.takeUndo.tracks.map((t) => this.takeRegionIds(t));
     }
     this.recomputeTrackSignalActivity();
     this.releaseActiveTakeCompensationIfIdle();

@@ -16,6 +16,7 @@ import {
   type AsioWorkerInitData,
   type AsioWorkerStats,
 } from './asioSharedLayout';
+import { createStudioAux } from './studioAux';
 import {
   createEmptyCommCounters,
   estimateMessageBytes,
@@ -138,6 +139,17 @@ let processedBlocks = 0;
 let lastStatsPostMs = 0;
 const STATS_POST_INTERVAL_MS = 150;
 let lastBlockDspUs = 0;
+
+const studioAux = createStudioAux(initData.deviceSampleRate, (message) =>
+  port!.postMessage({ type: 'outbound', message }, [message.samples.buffer as ArrayBuffer])
+);
+
+function studioTapeSeconds(): number | null {
+  const transport = core.getTransport();
+  const state = transport.getState();
+  if (state !== 'PLAY' && state !== 'RECORD') return null;
+  return transport.getPositionMeters() / transport.getSpeedMetersPerSec();
+}
 
 // Bounded auxiliary work scheduler (coalesced requestTapeSync + mixdown/tapeSync continuations)
 interface CoalescedSyncRequest {
@@ -573,6 +585,7 @@ function drainPendingCaptureBlocks(): number {
     }
     try {
       core.process(inSliceViews, outSliceL, outSliceR, activeBlockFrames);
+      studioAux.process(inSliceViews, outSliceL, outSliceR, activeBlockFrames, studioTapeSeconds);
     } catch (err) {
       outSliceL.fill(0);
       outSliceR.fill(0);
@@ -906,6 +919,7 @@ port.on('message', (cmd: AsioWorkerCommand) => {
           enqueueCoalescedSyncRequest(msg);
           break;
         }
+        if (studioAux.handle(msg)) break;
         core.handleMessage(msg);
         if (!running && !shuttingDown && hasAnyAuxiliaryWork()) {
           scheduleIdleAuxPump();

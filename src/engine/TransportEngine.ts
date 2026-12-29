@@ -150,6 +150,10 @@ export class TransportEngine {
     return current + Math.sign(diff) * maxDelta;
   }
 
+  public getSpeedMetersPerSec(): number {
+    return this.tapeSpeedIps * 0.0254;
+  }
+
   public getState(): TransportStateName {
     return this.state;
   }

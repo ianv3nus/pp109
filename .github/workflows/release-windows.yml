@@ -28,6 +28,16 @@ jobs:
       - name: Compilar el modulo ASIO (cwASIO, MIT)
         run: npm run build:asio:windows
       - run: npm run check:asio:native
+      - name: Preparar firma digital (solo si hay certificado cargado en los secretos)
+        shell: pwsh
+        env:
+          CERT: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if ($env:CERT) {
+            "CSC_LINK=$env:CERT" >> $env:GITHUB_ENV
+            "CSC_KEY_PASSWORD=$env:CERT_PASSWORD" >> $env:GITHUB_ENV
+          }
       - run: npx electron-builder --win nsis portable --x64 --config electron-builder.yml --publish never
       - name: Verificar ejecutables, modulo ASIO y arranque de la aplicacion
         shell: pwsh

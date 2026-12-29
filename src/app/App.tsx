@@ -1,5 +1,7 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EffectPacksDialog, type EffectPackFolderBridge } from '../ui/dialogs/EffectPacksDialog';
+import { StudioPanel, type StudioTab } from '../ui/studio/StudioPanel';
+import { useTakeRescue } from '../ui/studio/useTakeRescue';
 import { stereoToMono } from '../audio/stereoToMono';
 import {
   getSessionSampleRateInfo,
@@ -452,6 +454,7 @@ export const App: React.FC = () => {
   const [cassetteDialogInitialTab, setCassetteDialogInitialTab] =
     useState<CassetteSessionDialogTab>('cassettes');
   const [showEffectPacks, setShowEffectPacks] = useState(false);
+  const [studio, setStudio] = useState<{ open: boolean; tab: StudioTab }>({ open: false, tab: 'toma' });
   const desktopEffectPacks = (window as { teac144Desktop?: { effectPacks?: EffectPackFolderBridge } })
     .teac144Desktop?.effectPacks;
   const [importDialogState, setImportDialogState] =
@@ -506,6 +509,7 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const takeRescue = useTakeRescue(engine, activeProject.name);
   const refreshSnapshot = useCallback(() => {
     clearContinuousRefreshTimer();
     pendingContinuousRefreshRef.current = false;
@@ -665,6 +669,7 @@ export const App: React.FC = () => {
                 : prev.lastBackupStatusNote,
           }));
           await refreshLocalProjects();
+          if (!dirtyAfterWrite) takeRescue.markSaved();
         },
         options,
         () => engine.isTransportActiveOrRecording()
@@ -674,7 +679,7 @@ export const App: React.FC = () => {
         return prev.dirty === coordinatorDirty ? prev : { ...prev, dirty: coordinatorDirty };
       });
     },
-    [autosaveCoordinator, engine, refreshLocalProjects]
+    [autosaveCoordinator, engine, refreshLocalProjects, takeRescue.markSaved]
   );
 
   useEffect(() => {
@@ -3779,6 +3784,15 @@ export const App: React.FC = () => {
               Efectos extra
             </button>
           )}
+          <button
+            type="button"
+            data-testid="workspace-open-studio-btn"
+            onClick={() => setStudio((prev) => ({ ...prev, open: !prev.open }))}
+            title="Deshacer toma, metrónomo, afinador, marcas y ayuda (F1)"
+            className="case-drawn-btn px-1.5 py-0 text-[9.5px] font-mono font-bold cursor-pointer whitespace-nowrap leading-tight"
+          >
+            Estudio
+          </button>
         </div>
       </div>
 
@@ -4360,6 +4374,21 @@ export const App: React.FC = () => {
           />
         )}
 
+      <StudioPanel
+        engine={engine}
+        open={studio.open}
+        tab={studio.tab}
+        onTab={(tab) => setStudio((prev) => ({ ...prev, tab }))}
+        onOpen={() => setStudio((prev) => ({ ...prev, open: true }))}
+        onClose={() => setStudio((prev) => ({ ...prev, open: false }))}
+        onChanged={refreshSnapshot}
+        onDirty={() => {
+          autosaveCoordinator.markDirty();
+          setActiveProject((prev) => ({ ...prev, dirty: true }));
+        }}
+        onRecord={handleRecordOrPunchIn}
+        rescue={takeRescue}
+      />
         {showEffectPacks && (
           <EffectPacksDialog
             folderBridge={desktopEffectPacks!}
