@@ -89,8 +89,8 @@ const MONITOR_MODES: Array<{ value: MonitoringMode; label: string }> = [
 ];
 
 
-const MASTER_FX_ITEMS = slotMenuItems(MASTER_FX_EFFECTS);
-const MASTER_INSERT_ITEMS = slotMenuItems(MASTER_INSERT_EFFECTS);
+const MASTER_FX_ITEMS = slotMenuItems(MASTER_FX_EFFECTS, 'send');
+const MASTER_INSERT_ITEMS = slotMenuItems(MASTER_INSERT_EFFECTS, 'master-insert');
 
 export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
   monitoringMode,

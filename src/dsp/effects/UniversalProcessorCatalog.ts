@@ -2194,3 +2194,6 @@ export function ensureBuiltinUniversalProcessorsRegistered(): void {
 
 // Register all built-in universal catalog processors into the decoupled registry
 ensureBuiltinUniversalProcessorsRegistered();
+
+// Paquetes de efectos extra: se registran en cada hilo que cargue el catálogo (interfaz y audio).
+import '../../cartridges/effects/packRegistry';

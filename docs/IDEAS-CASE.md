@@ -10,8 +10,8 @@ Notas de diseño acordadas en conversación. Nada de esto está implementado tod
 - Apps móviles solo para modelos individuales. VST (channel strip por modelo y colección de previos/EQ) para el final.
 
 ## Orden propuesto
-1. Formato de efectos y migración de los existentes.
-2. TEAC 144 como primer cartucho.
+1. Formato de efectos: HECHO para efectos extra (ver src/cartridges). Los existentes siguen como estaban.
+2. TEAC 144 como primer cartucho: hecha la ficha; falta separar su código de sonido del motor compartido.
 3. Carga de cartuchos desde carpeta.
 En cada paso: mismo audio antes y después, y las sesiones guardadas siguen abriendo.
 

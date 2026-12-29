@@ -124,7 +124,7 @@ const FOSTEX_INPUT_OPTIONS: Array<{ value: ChannelMixerState['inputSelect']; lab
   { value: 'tape', label: 'TAPE' },
 ];
 
-const CHANNEL_SLOT_ITEMS = slotMenuItems(CHANNEL_SLOT_EFFECTS);
+const CHANNEL_SLOT_ITEMS = slotMenuItems(CHANNEL_SLOT_EFFECTS, 'channel');
 
 const AUX_MODES: Array<{ value: ChannelMixerState['auxMode']; label: string }> = [
   { value: 'pre', label: 'PRE' },

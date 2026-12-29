@@ -1,3 +1,6 @@
+import { listPackEffects } from '../../cartridges/effects/packRegistry';
+import type { EffectPackSlot } from '../../cartridges/effects/EffectPack';
+
 /** Efectos que se ofrecen en la interfaz. El catálogo tiene más; aquí se elige cuáles se ven. */
 
 /** Slot mono de cada canal: después del previo y antes del ecualizador. */
@@ -48,16 +51,20 @@ export const SLOT_EFFECT_NAMES: Record<string, string> = {
   'brickwall-limiter': 'Limitador estéreo',
 };
 
-export const slotMenuItems = (types: readonly string[]) =>
-  types.map((type) => ({ type, name: SLOT_EFFECT_NAMES[type] ?? type }));
+/** Efectos propios del menú seguidos de los que aporten los paquetes instalados. */
+export const slotMenuItems = (types: readonly string[], packSlot: EffectPackSlot) => [
+  ...types.map((type) => ({ type, name: SLOT_EFFECT_NAMES[type] ?? type })),
+  ...listPackEffects(packSlot).map((e) => ({ type: e.type, name: e.shortName })),
+];
 
 /** ¿Ese efecto se puede elegir en ese slot? (canal: `slot-chN-access`; máster: FX 1 y FX 2). */
 export function isEffectOfferedInSlot(slotId: string, type: string): boolean {
-  if (/^slot-ch\d+-access$/.test(slotId)) return (CHANNEL_SLOT_EFFECTS as readonly string[]).includes(type);
+  const offeredByPack = (slot: EffectPackSlot) => listPackEffects(slot).some((e) => e.type === type);
+  if (/^slot-ch\d+-access$/.test(slotId)) return (CHANNEL_SLOT_EFFECTS as readonly string[]).includes(type) || offeredByPack('channel');
   if (slotId === 'slot-fx1-reverb' || slotId === 'slot-fx2-delay') {
-    return (MASTER_FX_EFFECTS as readonly string[]).includes(type);
+    return (MASTER_FX_EFFECTS as readonly string[]).includes(type) || offeredByPack('send');
   }
-  if (/^slot-master-/.test(slotId)) return (MASTER_INSERT_EFFECTS as readonly string[]).includes(type);
+  if (/^slot-master-/.test(slotId)) return (MASTER_INSERT_EFFECTS as readonly string[]).includes(type) || offeredByPack('master-insert');
   return false;
 }
 
