@@ -757,7 +757,10 @@ export function normalizeLoadedSession(
   for (let i = 0; i < normalizedUniversalRouting.processorSlots.length; i++) {
     const slot = normalizedUniversalRouting.processorSlots[i];
     // Solo se conservan los efectos que la interfaz ofrece en cada slot.
-    if (slot.processorType !== 'bypass' && !isEffectOfferedInSlot(slot.id, slot.processorType)) {
+    if (slot.processorType.includes(':') && !isEffectOfferedInSlot(slot.id, slot.processorType)) {
+      // Paquete no instalado: se apaga el slot pero se guardan el efecto y sus ajustes.
+      slot.bypassed = true;
+    } else if (slot.processorType !== 'bypass' && !isEffectOfferedInSlot(slot.id, slot.processorType)) {
       slot.processorType = 'bypass';
       slot.label = 'Sin efecto (Bypass)';
       slot.bypassed = true;

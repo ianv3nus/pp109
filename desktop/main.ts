@@ -6,6 +6,7 @@ import { PerformanceObserver } from 'node:perf_hooks';
 import { randomUUID } from 'node:crypto';
 import { DesktopAsioManager } from './asioManager';
 import { AsioDiagnosticLogger } from './asioDiagnosticLogger';
+import { createPackFolder, getEffectPackSources, loadEffectPackFolder, readChosenPackFolder } from './effectPacks';
 import {
   createEmptyCommCounters,
   type ForensicProcessCpuSnapshot,
@@ -363,7 +364,30 @@ function rememberProjectFolder(rootPath: string): void {
   }
 }
 
+function effectPacksDir(): string | null {
+  return readChosenPackFolder(app.getPath('userData'));
+}
+
 function registerIpcHandlers(): void {
+  loadEffectPackFolder(effectPacksDir());
+  ipcMain.on('teac144:packs:sources', (event) => {
+    event.returnValue = getEffectPackSources();
+  });
+  ipcMain.handle('teac144:packs:folder', () => effectPacksDir());
+  ipcMain.handle('teac144:packs:open-folder', async () => {
+    const dir = effectPacksDir();
+    return dir ? shell.openPath(dir) : '';
+  });
+  ipcMain.handle('teac144:packs:choose-folder', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const options: Electron.OpenDialogOptions = {
+      title: 'Elegí dónde crear la carpeta de efectos',
+      defaultPath: effectPacksDir() ?? app.getPath('documents'),
+      properties: ['openDirectory', 'createDirectory'],
+    };
+    const res = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    return res.canceled || !res.filePaths[0] ? null : createPackFolder(app.getPath('userData'), res.filePaths[0]);
+  });
   ipcMain.removeHandler('teac144:get-runtime-info');
   ipcMain.removeHandler('teac144:project:choose-directory');
   ipcMain.removeHandler('teac144:project:create-project');

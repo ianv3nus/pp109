@@ -14,6 +14,12 @@ export interface Teac144DesktopBridge {
   readonly platform: NodeJS.Platform;
   readonly arch: string;
   readonly getRuntimeInfo: () => Promise<Teac144DesktopRuntimeInfo>;
+  readonly effectPacks: {
+    readonly sources: ReadonlyArray<{ file: string; source: string }>;
+    getFolder: () => Promise<string | null>;
+    chooseFolder: () => Promise<string | null>;
+    openFolder: () => Promise<string>;
+  };
   readonly projectFiles: {
     chooseDirectory: () => Promise<{ token: string; displayPath: string } | null>;
     createProject: () => Promise<{ token: string; displayPath: string; sessionFileName: string } | null>;
@@ -36,6 +42,13 @@ const desktopBridge: Teac144DesktopBridge = Object.freeze({
   arch: process.arch,
   getRuntimeInfo: (): Promise<Teac144DesktopRuntimeInfo> =>
     ipcRenderer.invoke('teac144:get-runtime-info') as Promise<Teac144DesktopRuntimeInfo>,
+  effectPacks: Object.freeze({
+    // Sincrónico: los paquetes tienen que estar antes de armar los menús y abrir la sesión.
+    sources: (ipcRenderer.sendSync('teac144:packs:sources') ?? []) as Array<{ file: string; source: string }>,
+    getFolder: () => ipcRenderer.invoke('teac144:packs:folder') as Promise<string | null>,
+    chooseFolder: () => ipcRenderer.invoke('teac144:packs:choose-folder') as Promise<string | null>,
+    openFolder: () => ipcRenderer.invoke('teac144:packs:open-folder') as Promise<string>,
+  }),
   projectFiles: Object.freeze({
     chooseDirectory: () => ipcRenderer.invoke('teac144:project:choose-directory') as Promise<{ token: string; displayPath: string } | null>,
     createProject: () => ipcRenderer.invoke('teac144:project:create-project') as Promise<{ token: string; displayPath: string; sessionFileName: string } | null>,

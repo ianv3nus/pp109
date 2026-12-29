@@ -4,8 +4,8 @@
 1. Copiar `effects/ejemplo.ts`, cambiar `id`, parámetros y DSP.
 2. Agregarlo a `effects/installed.ts`.
 
-Aparece solo en los menús que declare en `slots`, con sus controles. Hoy se incluyen al compilar;
-la carga desde una carpeta sin recompilar está pendiente.
+Aparece solo en los menús que declare en `slots`, con sus controles. Además de los incluidos al compilar,
+la aplicación de escritorio carga al abrirse los `.js` de la carpeta `TEAC 144 Efectos`, creada donde elija el usuario desde "Efectos extra" (uno o varios efectos por archivo).
 Si una sesión usa un paquete que no está instalado, ese slot se abre sin efecto.
 
 ## Modelos (`models/`)

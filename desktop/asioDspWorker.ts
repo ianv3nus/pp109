@@ -7,6 +7,7 @@ import {
   type WorkletOutboundMessage,
 } from '../src/engine/WorkletProcessorCore';
 import { collectTransferableBuffersFromMessage } from '../src/engine/workletTransfer';
+import { loadExternalPacks } from '../src/cartridges/effects/packRegistry';
 import {
   ASIO_MAX_BLOCK_FRAMES,
   SAB_CTRL,
@@ -26,6 +27,7 @@ import {
 } from '../src/engine/ForensicInstrumentation';
 
 const initData = workerData as AsioWorkerInitData;
+loadExternalPacks(initData.effectPackSources ?? []);
 const port = parentPort;
 if (!port) {
   throw new Error('asioDspWorker must be executed inside a Node.js worker_threads Worker.');

@@ -72,6 +72,8 @@ export interface AsioWorkerInitData {
   blockFrames: number;
   addonPath: string | null;
   requireNativeWait?: boolean;
+  /** Paquetes de efectos extra leídos de la carpeta del usuario. */
+  effectPackSources?: ReadonlyArray<{ file: string; source: string }>;
 }
 
 export type AsioWorkerCommand =

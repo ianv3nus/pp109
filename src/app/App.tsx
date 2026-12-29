@@ -1,4 +1,5 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EffectPacksDialog, type EffectPackFolderBridge } from '../ui/dialogs/EffectPacksDialog';
 import { stereoToMono } from '../audio/stereoToMono';
 import {
   getSessionSampleRateInfo,
@@ -450,6 +451,9 @@ export const App: React.FC = () => {
   );
   const [cassetteDialogInitialTab, setCassetteDialogInitialTab] =
     useState<CassetteSessionDialogTab>('cassettes');
+  const [showEffectPacks, setShowEffectPacks] = useState(false);
+  const desktopEffectPacks = (window as { teac144Desktop?: { effectPacks?: EffectPackFolderBridge } })
+    .teac144Desktop?.effectPacks;
   const [importDialogState, setImportDialogState] =
     useState<ChannelAudioImportDialogState | null>(null);
   const [diagnosticsTick, setDiagnosticsTick] = useState(0);
@@ -3765,6 +3769,16 @@ export const App: React.FC = () => {
           >
             Ver / borrar ({automationActiveCount})
           </button>
+          {desktopEffectPacks && (
+            <button
+              type="button"
+              data-testid="workspace-open-packs-btn"
+              onClick={() => setShowEffectPacks(true)}
+              className="case-drawn-btn px-1.5 py-0 text-[9.5px] font-mono font-bold cursor-pointer whitespace-nowrap leading-tight"
+            >
+              Efectos extra
+            </button>
+          )}
         </div>
       </div>
 
@@ -4343,6 +4357,13 @@ export const App: React.FC = () => {
               setConfirmEraseState((prev) => ({ ...prev, open: false }));
               void handleRecordAction(action, true);
             }}
+          />
+        )}
+
+        {showEffectPacks && (
+          <EffectPacksDialog
+            folderBridge={desktopEffectPacks!}
+            onClose={() => setShowEffectPacks(false)}
           />
         )}
 
