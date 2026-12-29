@@ -20366,6 +20366,20 @@ export class AudioEngine {
   public onRawTake: ((trackIndex: number, startSample: number, data: Float32Array) => void) | null = null;
   private studioInputListener: ((samples: Float32Array, sampleRate: number) => void) | null = null;
 
+  /** Para que se vea de dónde viene la demora al escucharse. */
+  public getMonitorLatencyNote(): { text: string; warning: boolean } {
+    const status = this.nativeAudioStatus;
+    if (!this.nativeAudioEngaged || status?.state !== 'running') {
+      return { text: 'Sin ASIO: la escucha va con demora', warning: true };
+    }
+    const queueMs = ((status.pipelineRenderQueueFrames ?? 0) * 1000) / (status.sampleRateHz || 48000);
+    const total = (status.reportedInputLatencyMs ?? 0) + (status.reportedOutputLatencyMs ?? 0) + queueMs;
+    return {
+      text: `ASIO · ${status.bufferFrames} · ≈ ${Math.round(total)} ms`,
+      warning: total > 25,
+    };
+  }
+
   public isStudioAudioAvailable(): boolean {
     return Boolean(this.nativeAudioEngaged && this.nativeBridge?.isConnected() && this.nativeBridge.sendDspMessage);
   }

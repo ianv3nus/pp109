@@ -155,8 +155,7 @@ export const StudioPanel: React.FC<Props> = (props) => {
   }, [engine, open, tab, tunerInput, native]);
 
   // ---- Marcas ----
-  const session = engine.getSnapshot().session;
-  const markers = session.markers ?? [];
+  const markers = open && tab === 'marcas' ? (engine.getSnapshot().session.markers ?? []) : [];
   const speed = engine.getStudioTransport().speedMps;
 
   const setMarkers = useCallback(

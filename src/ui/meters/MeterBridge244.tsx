@@ -66,6 +66,8 @@ interface MeterBridge244Props {
   onConnectMicrophone: () => void;
   /** Buffer ASIO elegido; solo en la app de escritorio. */
   bufferFrames?: 256 | 512;
+  latencyText?: string;
+  latencyWarning?: boolean;
   onChangeBufferFrames?: (frames: 256 | 512) => void;
   onDismissAudioInputError?: () => void;
   onTriggerSynthNote: (freqHz: number) => void;
@@ -1016,6 +1018,8 @@ export const MeterBridge244: React.FC<MeterBridge244Props> = React.memo(({
   onChangeRecordingMode,
   onConnectMicrophone,
   bufferFrames,
+  latencyText,
+  latencyWarning,
   onChangeBufferFrames,
   onDismissAudioInputError,
   onTriggerSynthNote,
@@ -1548,6 +1552,16 @@ export const MeterBridge244: React.FC<MeterBridge244Props> = React.memo(({
             {availablePhysicalInputs}{' '}
             {availablePhysicalInputs === 1 ? 'entrada física' : 'entradas físicas'}
           </span>
+          {latencyText && (
+            <span
+              data-testid="asio-latency-note"
+              style={{ color: latencyWarning ? 'var(--case-danger)' : 'var(--case-ink-muted)' }}
+              className="text-[8.5px] font-mono font-bold whitespace-nowrap leading-none"
+              title="Demora de ida y vuelta que informa la placa. Se ajusta con el buffer y en el panel de la AudioBox."
+            >
+              {latencyText}
+            </span>
+          )}
           <DspLoadMeter />
         </div>
 

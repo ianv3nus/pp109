@@ -3251,7 +3251,7 @@ export const App: React.FC = () => {
       data-ui-eco={lowPowerVisualMode ? 'true' : 'false'}
       className={`h-screen w-full overflow-hidden case-backdrop flex flex-col ${isTeac144 ? 'teac-layout' : ''} ${chassisThemeClass}`}
     >
-      {/* Unified Compact Header: C.A.S.E. v1.0 + Active Machine + Machine Switcher + Nav + CTA */}
+      {/* Unified Compact Header: Active Machine + Machine Switcher + Nav + CTA */}
       <header
         style={{
           backgroundColor: 'var(--case-header-bg)',
@@ -3261,20 +3261,6 @@ export const App: React.FC = () => {
         className="border-b px-2 py-[1px] flex flex-nowrap items-center justify-between gap-1.5 shrink-0 overflow-hidden"
       >
         <div className="flex items-center gap-1.5 min-w-0">
-          <div className="flex items-baseline gap-1.5 leading-none shrink-0">
-            <h1
-              style={{ color: 'var(--case-ink)' }}
-              className="font-display font-bold text-[12.5px] tracking-wider whitespace-nowrap"
-            >
-              C.A.S.E. v1.0
-            </h1>
-            <span
-              style={{ color: 'var(--case-ink-muted)' }}
-              className="hidden 2xl:inline text-[7.5px] font-mono tracking-tight whitespace-nowrap"
-            >
-              Classic Analog Studio Emulator
-            </span>
-          </div>
 
           {/* Active Session Portastudio + In-App Machine Switcher */}
           <div className="flex items-center gap-1 shrink-0">
@@ -3602,6 +3588,20 @@ export const App: React.FC = () => {
               ? ` · ×${snapshot.cassetteCompatibility.playbackRateMultiplier.toFixed(2)}`
               : ''}
           </span>
+          {/* En el escritorio no se ofrece: reemplaza las pistas del proyecto abierto. */}
+          {!('teac144Desktop' in window) && (
+          <button
+            type="button"
+            data-testid="workspace-recall-ref-btn"
+            onClick={() => {
+              engine.recallPermanentReferenceCassette();
+              refreshSnapshot();
+            }}
+            className="case-drawn-btn px-1.5 py-0 text-[9.5px] font-mono cursor-pointer whitespace-nowrap leading-tight"
+          >
+            Montar Ref. 20s
+          </button>
+          )}
           {cassette.isPermanentReference && (
             <span
               data-testid="workspace-permanent-ref-tag"
@@ -3681,17 +3681,6 @@ export const App: React.FC = () => {
             {(snapshot.universalModules?.runtimeStats.activeCount ?? 0) > 0
               ? ` (${snapshot.universalModules?.runtimeStats.activeCount})`
               : ''}
-          </button>
-          <button
-            type="button"
-            data-testid="workspace-recall-ref-btn"
-            onClick={() => {
-              engine.recallPermanentReferenceCassette();
-              refreshSnapshot();
-            }}
-            className="case-drawn-btn px-1.5 py-0 text-[9.5px] font-mono cursor-pointer whitespace-nowrap leading-tight"
-          >
-            Montar Ref. 20s
           </button>
           {cassette.isPermanentReference && (
             <button
@@ -4188,6 +4177,8 @@ export const App: React.FC = () => {
                     onChangeRecordingMode={handleChangeRecordingMode}
                     bufferFrames={"__CASE_NATIVE_AUDIO_BRIDGE__" in window ? asioBufferFrames : undefined}
                     onChangeBufferFrames={(frames) => void handleChangeAsioBuffer(frames)}
+                    latencyText={snapshot.micConnected && 'teac144Desktop' in window ? engine.getMonitorLatencyNote().text : undefined}
+                    latencyWarning={snapshot.micConnected && 'teac144Desktop' in window ? engine.getMonitorLatencyNote().warning : undefined}
                     onConnectMicrophone={handleToggleSoundCard}
                     onDismissAudioInputError={handleDismissAudioInputError}
                     onTriggerSynthNote={handleTriggerSynthNote}

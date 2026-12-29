@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { DesktopAsioManager } from './asioManager';
 import { AsioDiagnosticLogger } from './asioDiagnosticLogger';
 import { createPackFolder, getEffectPackSources, loadEffectPackFolder, readChosenPackFolder } from './effectPacks';
+import { keepPreviousVersion } from './projectVersions';
 import { createTakeRescue, type RescueMeta } from './takeRescue';
 import {
   createEmptyCommCounters,
@@ -334,6 +335,8 @@ function ensureAsioManager(): DesktopAsioManager {
 
 const projectDirectoryTokens = new Map<string, string>();
 
+const projectRoot = (token: string): string => path.resolve(projectDirectoryTokens.get(token) ?? '');
+
 function resolveProjectDirectoryPath(token: string, relativePath: string): string {
   const root = projectDirectoryTokens.get(token);
   if (!root) throw new Error('La carpeta del proyecto ya no está vinculada. Volvé a seleccionarla.');
@@ -499,12 +502,16 @@ function registerIpcHandlers(): void {
   ipcMain.handle('teac144:project:write-text', async (_event, args: { token: string; relativePath: string; content: string }) => {
     const target = resolveProjectDirectoryPath(args.token, args.relativePath);
     await fs.promises.mkdir(path.dirname(target), { recursive: true });
-    await fs.promises.writeFile(target, String(args.content ?? ''), 'utf8');
+    const content = Buffer.from(String(args.content ?? ''), 'utf8');
+    if (!(await keepPreviousVersion(projectRoot(args.token), target, content))) return;
+    await fs.promises.writeFile(target, content);
   });
   ipcMain.handle('teac144:project:write-binary', async (_event, args: { token: string; relativePath: string; data: Uint8Array | ArrayBuffer }) => {
     const target = resolveProjectDirectoryPath(args.token, args.relativePath);
     await fs.promises.mkdir(path.dirname(target), { recursive: true });
-    await fs.promises.writeFile(target, Buffer.from(args.data as Uint8Array));
+    const data = Buffer.from(args.data as Uint8Array);
+    if (!(await keepPreviousVersion(projectRoot(args.token), target, data))) return;
+    await fs.promises.writeFile(target, data);
   });
   ipcMain.handle('teac144:project:list-files', async (_event, args: { token: string; relativePath: string }) => {
     const target = resolveProjectDirectoryPath(args.token, args.relativePath);
@@ -518,7 +525,9 @@ function registerIpcHandlers(): void {
     catch { return false; }
   });
   ipcMain.handle('teac144:project:delete-file', async (_event, args: { token: string; relativePath: string }) => {
-    await fs.promises.rm(resolveProjectDirectoryPath(args.token, args.relativePath), { force: true });
+    const target = resolveProjectDirectoryPath(args.token, args.relativePath);
+    await keepPreviousVersion(projectRoot(args.token), target, null);
+    await fs.promises.rm(target, { force: true });
   });
 
   const channels = [
