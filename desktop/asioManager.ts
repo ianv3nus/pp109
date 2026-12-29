@@ -12,6 +12,7 @@ import {
   type AsioWorkerInitData,
   type AsioWorkerStats,
 } from './asioSharedLayout';
+import { getEffectPackSources } from './effectPacks';
 import { AsioDiagnosticLogger, type AsioDiagnosticLogInfo } from './asioDiagnosticLogger';
 import {
   estimateMessageBytes,
@@ -336,6 +337,7 @@ export class DesktopAsioManager {
     }
     const projectSampleRate: 44100 | 48000 = sampleRateHz === 44100 ? 44100 : 48000;
     const workerData: AsioWorkerInitData = {
+      effectPackSources: getEffectPackSources(),
       ctrlSab: this.ctrlSab,
       captureSab: this.captureSab,
       renderSab: this.renderSab,
