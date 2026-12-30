@@ -12,6 +12,7 @@ interface BounceDialogProps {
   history: readonly SessionOperation[];
   hardwareConfig?: PortastudioHardwareConfig;
   onClose: () => void;
+  onSwitchMode?: () => void;
   onExecuteBounce: (sourceIndices: number[], targetIndex: 0 | 1 | 2 | 3) => { ok: boolean; error?: string };
 }
 
@@ -23,6 +24,7 @@ export const BounceDialog: React.FC<BounceDialogProps> = ({
   hardwareConfig = TEAC_144_HARDWARE_CONFIG,
   onClose,
   onExecuteBounce,
+  onSwitchMode,
 }) => {
   const firstFree = tracks.findIndex((t) => t.recordings.length === 0);
   const [targetTrack, setTargetTrack] = useState<0 | 1 | 2 | 3>(
@@ -89,6 +91,12 @@ export const BounceDialog: React.FC<BounceDialogProps> = ({
             Usos en sesión: {bounceCount}
           </span>
         </div>
+
+        {onSwitchMode && (
+          <button type="button" className="case-drawn-btn mt-3 px-2 py-1 text-[11px] cursor-pointer" onClick={onSwitchMode}>
+            Bounce estéreo a 2 pistas
+          </button>
+        )}
 
         <p style={{ color: 'var(--case-ink-muted)' }} className="mt-3 text-xs leading-relaxed">
           {isCutecMr402

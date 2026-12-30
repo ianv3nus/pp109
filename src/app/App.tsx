@@ -138,6 +138,7 @@ import { CaseErrorBoundary } from '../ui/common/CaseErrorBoundary';
 import { ViewportFitFrame } from '../ui/common/ViewportFitFrame';
 import { getSafeLocalStorage } from '../utils/safeBrowserStorage';
 
+import { StereoBounceDialog } from '../ui/dialogs/StereoBounceDialog';
 const BounceDialog = React.lazy(() =>
   import('../ui/dialogs/BounceDialog').then((m) => ({ default: m.BounceDialog }))
 );
@@ -339,6 +340,7 @@ export const App: React.FC = () => {
   }>({ open: false, message: '', pendingAction: 'record' });
 
   const [fxEditor, setFxEditor] = useState<ProcessorEditModalTarget | null>(null);
+  const [bounceMode, setBounceMode] = useState<'stereo' | 'mono'>('stereo');
   const [openDialog, setOpenDialog] = useState<
     | null
     | 'cassettes'
@@ -4450,9 +4452,19 @@ export const App: React.FC = () => {
           />
         )}
 
-        {openDialog === 'bounce' && (
+        {openDialog === 'bounce' && bounceMode === 'stereo' && (
+          <StereoBounceDialog
+            engine={engine}
+            onClose={() => setOpenDialog(null)}
+            onChanged={refreshSnapshot}
+            onSwitchMode={() => setBounceMode('mono')}
+          />
+        )}
+
+        {openDialog === 'bounce' && bounceMode === 'mono' && (
           <BounceDialog
             open
+            onSwitchMode={() => setBounceMode('stereo')}
             tracks={session.tracks}
             recordingMode={session.recordingMode}
             history={session.history}

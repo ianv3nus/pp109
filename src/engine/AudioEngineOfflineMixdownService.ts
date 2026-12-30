@@ -300,7 +300,7 @@ export function analyzeOfflineMixdownReadiness(host: OfflineMixdownHost): Offlin
 
 export function prepareOfflineMixdownContext(
   host: OfflineMixdownHost,
-  options?: { includeEffectTails?: boolean }
+  options?: { includeEffectTails?: boolean; range?: { startMeters: number; endMeters: number; leadMeters: number; ignorePitch?: boolean } }
 ): PreparedOfflineMixdownContext {
   const startedAtIso = new Date().toISOString();
   const readiness = analyzeOfflineMixdownReadiness(host);
@@ -316,12 +316,15 @@ export function prepareOfflineMixdownContext(
   );
   const snap = host.transport.getSnapshot();
   const effectivePitch =
-    !host.hardwareConfig.controls.hasPitchEnableSwitch || snap.pitchEnabled !== false
+    !options?.range?.ignorePitch && !host.hardwareConfig.controls.hasPitchEnableSwitch || snap.pitchEnabled !== false
       ? snap.pitchFraction
       : 0;
   const rate = Math.max(0.25, 1 + effectivePitch);
   const activeSpeed = host.getActiveNominalSpeedMetersPerSec();
-  const durationSec = Math.max(2, metersToNominalSeconds(maxEndMeters, activeSpeed) / rate);
+  const range = options?.range;
+  const durationSec = range
+    ? metersToNominalSeconds(range.endMeters - range.startMeters + range.leadMeters, activeSpeed) / rate
+    : Math.max(2, metersToNominalSeconds(maxEndMeters, activeSpeed) / rate);
   const programSamples = Math.ceil(durationSec * host.session.sampleRate);
 
   const offTransport = new TransportEngine(
@@ -330,7 +333,7 @@ export function prepareOfflineMixdownContext(
     host.hardwareConfig.cassette.defaultFormatSpec,
     extractTransportControls(host.hardwareConfig.controls)
   );
-  offTransport.setPitch(snap.pitchFraction);
+  offTransport.setPitch(options?.range?.ignorePitch ? 0 : snap.pitchFraction);
   if (host.hardwareConfig.controls.hasPitchEnableSwitch && snap.pitchEnabled !== undefined) {
     offTransport.setPitchEnabled(snap.pitchEnabled);
   }
@@ -508,6 +511,7 @@ export function prepareOfflineMixdownContext(
     );
   }
 
+  if (range) offTransport.seekToMeters(range.startMeters - range.leadMeters);
   offTransport.pressPlay();
   const estimatedTailSec =
     options?.includeEffectTails === false ? 0 : readiness.activeTailSecondsEstimate;
@@ -974,6 +978,45 @@ export async function renderStereoMixdownAsync(
     });
     options?.onProgress?.({ phase: 'encode', fraction: 1 });
     return result;
+  } finally {
+    ctx.offKernel.dispose();
+  }
+}
+
+/**
+ * Mezcla estéreo de un tramo de la cinta, tal como suena con el pitch actual, para volver a grabarla en el mismo cassette.
+ * Devuelve el audio en tiempo real: grabado a velocidad nominal y reproducido con pitch 0 suena igual.
+ */
+export async function renderRangeMixAsync(
+  host: OfflineMixdownHost,
+  startMeters: number,
+  endMeters: number,
+  signal?: AbortSignal,
+  ignorePitch = false
+): Promise<{ left: Float32Array; right: Float32Array }> {
+  const speed = host.getActiveNominalSpeedMetersPerSec();
+  // Se arranca un poco antes para que filtros, efectos y motor lleguen asentados al punto de inicio.
+  const leadMeters = Math.min(startMeters, speed);
+  const ctx = prepareOfflineMixdownContext(host, { range: { startMeters, endMeters, leadMeters, ignorePitch } });
+  try {
+    const rate = ctx.programSamples / host.session.sampleRate / metersToNominalSeconds(endMeters - startMeters + leadMeters, speed);
+    const leadSamples = Math.round(metersToNominalSeconds(leadMeters, speed) * rate * host.session.sampleRate);
+    const program = await renderKernelOfflineAsync({
+      kernel: ctx.offKernel, totalSamples: ctx.programSamples, blockSize: 128, useLineOut: true, signal,
+    });
+    let left = program.left;
+    let right = program.right;
+    const maxTailSamples = Math.ceil(ctx.estimatedTailSec * host.session.sampleRate);
+    if (maxTailSamples > 0) {
+      muteOfflineTailSources(host, ctx.offKernel, ctx.ariaR504MixerBaySnapshot, ctx.yamahaMt44MixerBaySnapshot);
+      const tail = await renderKernelOfflineAsync({
+        kernel: ctx.offKernel, totalSamples: maxTailSamples, blockSize: 128, useLineOut: true, signal,
+      });
+      const merged = trimAndMergeOfflineTail(program, tail, ctx.programSamples, maxTailSamples);
+      left = merged.finalLeft;
+      right = merged.finalRight;
+    }
+    return { left: left.slice(leadSamples), right: right.slice(leadSamples) };
   } finally {
     ctx.offKernel.dispose();
   }

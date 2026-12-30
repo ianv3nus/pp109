@@ -275,6 +275,7 @@ import {
   ChannelMixerState,
   createInitialSessionForMachine,
   getNominalChannelFaderForMachine,
+  getNominalMasterFaderForMachine,
   inspectSessionComponentCompatibility,
   isExternalChannelInput,
   LoopRangeState,
@@ -309,6 +310,7 @@ import {
   type OfflineMixdownHost,
   renderStereoMixdown as renderStereoMixdownHelper,
   renderStereoMixdownAsync as renderStereoMixdownAsyncHelper,
+  renderRangeMixAsync,
 } from './AudioEngineOfflineMixdownService';
 import {
   clearPrintedDemoCache,
@@ -21464,6 +21466,131 @@ export class AudioEngine {
     } finally {
       this.offlineMixdownActiveCount = Math.max(0, this.offlineMixdownActiveCount - 1);
     }
+  }
+
+  /** Material grabado en la cinta, en metros: propuesta inicial para el bounce estéreo. */
+  public getRecordedExtentMeters(): { start: number; end: number } | null {
+    const regions = this.session.tracks.flatMap((t) => t.recordings);
+    if (regions.length === 0) return null;
+    return {
+      start: Math.min(...regions.map((r) => r.startPosition)),
+      end: Math.max(...regions.map((r) => r.endPosition)),
+    };
+  }
+
+  /**
+   * Mezcla el tramo [startMeters, endMeters] (EQ, efectos, envíos, faders y paneos) y lo graba en estéreo
+   * en dos pistas. Si destMeters es el inicio del tramo, la mezcla queda junto a las otras pistas y sigue el
+   * pitch como ellas; en otro lugar de la cinta se imprime la velocidad de pitch con la que se escucha.
+   */
+  public async bounceRangeToStereoPair(params: {
+    startMeters: number;
+    endMeters: number;
+    destMeters: number;
+    tracks: [number, number];
+  }): Promise<{ ok: boolean; error?: string; startMeters?: number; endMeters?: number; pitch?: number; samePlace?: boolean }> {
+    const { startMeters, endMeters } = params;
+    let { destMeters } = params;
+    const tracks = params.tracks;
+    if (this.isPrimaryTapeWriteProtected()) return { ok: false, error: this.getPrimaryTapeWriteBlockError() };
+    if (tracks[0] === tracks[1] || tracks.some((t) => !this.session.tracks[t])) {
+      return { ok: false, error: 'Elegí dos pistas distintas como destino.' };
+    }
+    if (!(startMeters >= 0 && endMeters - startMeters > 0.01 && destMeters >= 0)) {
+      return { ok: false, error: 'El final tiene que ser posterior al inicio.' };
+    }
+    this.stop();
+    await this.whenTeacColorIdle();
+    await this.syncWorkletTapeToMain(false, 2000);
+
+    // La ventana escribe los tiempos con décimas: esa diferencia sigue siendo «el mismo lugar».
+    const samePlace =
+      Math.abs(this.tapeSampleAt(destMeters) - this.tapeSampleAt(startMeters)) < this.session.sampleRate * 0.06;
+    if (samePlace) destMeters = startMeters;
+    const host = this.getOfflineMixdownHost();
+    const snap = this.transport.getSnapshot();
+    const pitch = samePlace || snap.pitchEnabled === false ? 0 : snap.pitchFraction;
+    const routing = cloneUniversalRoutingConfig(this.ensureUniversalRouting());
+    // Master (fader e inserts) queda afuera: al reproducir las pistas se vuelve a pasar por él.
+    routing.connections = routing.connections.map((c) =>
+      c.type === 'insert' && c.sourceNodeId === 'master:master-bus' ? { ...c, chainBypassed: true } : c
+    );
+    const session = {
+      ...this.session,
+      mixer: {
+        ...this.session.mixer,
+        masterFader: getNominalMasterFaderForMachine(this.hardwareConfig.identity.machineId),
+        channels: this.session.mixer.channels.map((ch, i) => ({
+          ...ch,
+          inputSelect: isExternalChannelInput(ch.inputSelect) ? ('tape' as const) : ch.inputSelect,
+          // En el mismo lugar, las pistas destino no pueden entrar en la mezcla que las reemplaza.
+          ...(samePlace && tracks.includes(i as 0 | 1) ? { mute: true, solo: false } : {}),
+        })),
+      },
+    };
+    let mix: { left: Float32Array; right: Float32Array };
+    this.offlineMixdownActiveCount++;
+    try {
+      mix = await renderRangeMixAsync(
+        { ...host, session, ensureUniversalRouting: () => routing },
+        startMeters,
+        endMeters,
+        undefined,
+        samePlace
+      );
+    } finally {
+      this.offlineMixdownActiveCount = Math.max(0, this.offlineMixdownActiveCount - 1);
+    }
+
+    const destSample = this.tapeSampleAt(destMeters);
+    const length = mix.left.length;
+    const metersPerSample =
+      (this.cassette.recordedSpeedMetersPerSec ??
+        getPhysicalTapeGeometry(this.cassette.format).nominalSpeedCmPerSec / 100) / this.session.sampleRate;
+    const destEnd = destMeters + length * metersPerSample;
+    if (destSample + length > this.tape.totalSamplesPerTrack || destEnd > this.cassette.totalLengthMeters) {
+      return { ok: false, error: 'La mezcla no entra entre el punto de destino y el final de la cinta.' };
+    }
+    if (!samePlace && destMeters < endMeters && destEnd > startMeters) {
+      return { ok: false, error: 'El destino se pisa con el tramo que estás mezclando. Usá el mismo inicio o un punto después del final.' };
+    }
+
+    this.beginTakeUndo(tracks);
+    tracks.forEach((t, side) => {
+      const source = side === 0 ? mix.left : mix.right;
+      const encoder = this.createActiveRecordNrEncoder(t as 0 | 1 | 2 | 3);
+      const print = createMachineTapePrintChannel(this.session.sampleRate, this.hardwareConfig, t as 0 | 1 | 2 | 3, {
+        formulationId: this.cassette.formulationId,
+        biasOffset: this.getEffectiveCassetteBiasOffset(),
+        coercivityRetention: NORMAL_COERCIVITY_RETENTION,
+        calibrationTrimDb: this.cassette.recordedCalibrationTrimDb ?? 0,
+      });
+      const out = new Float32Array(length);
+      for (let i = 0; i < length; i++) {
+        const x = source[i] / 2.5;
+        out[i] = print.processSample(encoder ? encoder.processSample(x) : x);
+      }
+      this.tape.writeBlock(t, destSample, out, length);
+      this.recordingEngine.commitRecordedRegion({
+        session: this.session,
+        cassette: this.cassette,
+        trackIndex: t,
+        startMeters: destMeters,
+        endMeters: destEnd,
+        generation: 2,
+        recordingLevel: 0,
+        dbxEnabled: false,
+        nrMode: this.isDolbyBEnabled() ? 'dolby-b' : 'off',
+        operationType: 'bounce',
+      });
+      this.sendTapeRegionToKernel(t, destSample, out);
+    });
+    if (this.takeUndo) this.takeUndo.after = tracks.map((t) => this.takeRegionIds(t));
+    this.recomputeTrackSignalActivity();
+    this.syncSessionToKernel(true, 'none');
+    for (const t of tracks) this.queueTeacColor(t, destMeters, destEnd);
+    this.notifyAllListeners();
+    return { ok: true, startMeters: destMeters, endMeters: destEnd, pitch, samePlace };
   }
 
   public importExternalMixdownToTrackPair(
