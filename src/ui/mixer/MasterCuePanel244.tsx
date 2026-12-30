@@ -393,6 +393,7 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
     return (
       <div
         style={{ borderColor: 'var(--case-border)' }}
+        data-mix-master
         className="case-master machine-bridge h-full rounded-[4px] border-[1.5px] px-1.5 py-[2px] flex flex-col justify-between gap-[2px]"
       >
         <div className="case-master-top grid grid-cols-1 sm:grid-cols-[1fr_136px] gap-1 items-stretch flex-1">
@@ -435,6 +436,7 @@ export const MasterCuePanel244: React.FC<MasterCuePanel244Props> = React.memo(({
   return (
     <div
       style={{ borderColor: 'var(--case-border)' }}
+      data-mix-master
       className="machine-bridge h-full rounded-[4px] border-[1.5px] px-1.5 py-[2px] flex flex-col justify-between gap-[2px]"
     >
       <div className="grid grid-cols-1 sm:grid-cols-[1fr_136px] gap-1 items-stretch flex-1">

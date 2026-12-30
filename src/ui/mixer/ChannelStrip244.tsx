@@ -587,6 +587,7 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
 
   return (
     <section
+      data-mix-channel={channelIndex}
       aria-label={`Canal ${state.id}`}
       style={{
         borderColor: 'var(--case-face-divider)',

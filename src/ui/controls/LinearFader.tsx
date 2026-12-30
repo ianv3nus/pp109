@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { openControlMenu } from './controlMenu';
 import {
   formatFaderScaleEditValue,
   InlineNumericValue,
@@ -563,6 +564,9 @@ export const LinearFader: React.FC<LinearFaderProps> = React.memo(({
               clearPendingClickTimer();
               if (!disabled) onChange(clampAndSnap(defaultValue));
             }}
+            onContextMenu={(e) => {
+              if (!disabled) openControlMenu(e, { label: label ?? 'Fader', value, defaultValue, apply: (v) => onChange(clampAndSnap(v)) });
+            }}
             title={`${label}: ${displayText} (Doble clic para restablecer)`}
             style={{ height: trackH, ...focusStyle }}
             className={`relative flex-1 min-w-[44px] flex items-center touch-none focus:outline-none ${
@@ -739,6 +743,9 @@ export const LinearFader: React.FC<LinearFaderProps> = React.memo(({
             onDoubleClick={() => {
               clearPendingClickTimer();
               if (!disabled) onChange(clampAndSnap(defaultValue));
+            }}
+            onContextMenu={(e) => {
+              if (!disabled) openControlMenu(e, { label: label ?? 'Fader', value, defaultValue, apply: (v) => onChange(clampAndSnap(v)) });
             }}
             title={
               isParameterized

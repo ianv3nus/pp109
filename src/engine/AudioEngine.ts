@@ -8814,6 +8814,11 @@ export class AudioEngine {
         channels: Math.max(2, this.availablePhysicalInputs),
       };
     }
+    // En la app de escritorio la placa se abre siempre por ASIO: la captura de Windows agrega mucha demora.
+    if (rawTargetId !== 'test-synth' && this.isDesktopApp() && !this.isTransportActiveOrRecording()) {
+      const native = await this.tryConnectNativeAsio();
+      if (native) return { ok: true, deviceId: rawTargetId || 'default', channels: native.channels };
+    }
     let targetId = rawTargetId;
     if (targetId !== 'default' && targetId !== 'test-synth') {
       const canonicalMatch = resolveDeviceInfoFromIdOrAlias(
@@ -9447,7 +9452,20 @@ export class AudioEngine {
     }
   }
 
-  private async tryConnectNativeAsio(): Promise<{ ok: boolean; channels: number } | null> {
+  private isDesktopApp(): boolean {
+    return typeof window !== 'undefined' && 'teac144Desktop' in window;
+  }
+
+  private nativeAsioAttempt: Promise<{ ok: boolean; channels: number } | null> | null = null;
+
+  private tryConnectNativeAsio(): Promise<{ ok: boolean; channels: number } | null> {
+    this.nativeAsioAttempt ??= this.tryConnectNativeAsioOnce().finally(() => {
+      this.nativeAsioAttempt = null;
+    });
+    return this.nativeAsioAttempt;
+  }
+
+  private async tryConnectNativeAsioOnce(): Promise<{ ok: boolean; channels: number } | null> {
     const bridge = this.bindNativeBridgeListenersIfAvailable();
     if (!bridge || typeof bridge.configureAndStart !== 'function') return null;
     if (!this.nativeAudioEngaged) {
@@ -9472,6 +9490,7 @@ export class AudioEngine {
             preferredBufferFrames: this.preferredNativeBufferFrames,
           });
           if (this.nativeAudioEngaged) {
+            if (this.deviceStreams.size > 0) this.disconnectAudioInputDevice(undefined, { force: true });
             this.applyAvailablePhysicalInputsCount(
               Math.max(2, Math.min(NATIVE_ASIO_CAPTURE_CHANNELS, device.maxInputChannels))
             );
@@ -20370,7 +20389,8 @@ export class AudioEngine {
   public getMonitorLatencyNote(): { text: string; warning: boolean } {
     const status = this.nativeAudioStatus;
     if (!this.nativeAudioEngaged || status?.state !== 'running') {
-      return { text: 'Sin ASIO: la escucha va con demora', warning: true };
+      const reason = this.audioEngineError ?? status?.lastError ?? '';
+      return { text: `Sin ASIO: la escucha va con demora${reason ? ` · ${reason}` : ''}`, warning: true };
     }
     const queueMs = ((status.pipelineRenderQueueFrames ?? 0) * 1000) / (status.sampleRateHz || 48000);
     const total = (status.reportedInputLatencyMs ?? 0) + (status.reportedOutputLatencyMs ?? 0) + queueMs;

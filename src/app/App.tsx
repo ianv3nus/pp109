@@ -1,5 +1,9 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EffectPacksDialog, type EffectPackFolderBridge } from '../ui/dialogs/EffectPacksDialog';
+import { MenuGroup } from '../ui/studio/MenuGroup';
+import { MixerContextMenu } from '../ui/studio/MixerContextMenu';
+import { PunchBar } from '../ui/studio/PunchBar';
+import { usePreRollPunch } from '../ui/studio/usePreRollPunch';
 import { StudioPanel, type StudioTab } from '../ui/studio/StudioPanel';
 import { useTakeRescue } from '../ui/studio/useTakeRescue';
 import { stereoToMono } from '../audio/stereoToMono';
@@ -517,6 +521,7 @@ export const App: React.FC = () => {
     autosaveCoordinator.markDirty();
     setActiveProject((prev) => (prev.dirty ? prev : { ...prev, dirty: true }));
   }, [autosaveCoordinator, clearContinuousRefreshTimer, engine]);
+  const preRoll = usePreRollPunch(engine, refreshSnapshot);
   refreshSnapshotRef.current = refreshSnapshot;
 
   const flushContinuousRefresh = useCallback(() => {
@@ -3258,9 +3263,9 @@ export const App: React.FC = () => {
           borderColor: 'var(--case-border)',
           color: 'var(--case-ink)',
         }}
-        className="border-b px-2 py-[1px] flex flex-nowrap items-center justify-between gap-1.5 shrink-0 overflow-hidden"
+        className="border-b px-2 py-[1px] flex flex-nowrap items-center justify-between gap-1.5 shrink-0"
       >
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
 
           {/* Active Session Portastudio + In-App Machine Switcher */}
           <div className="flex items-center gap-1 shrink-0">
@@ -3276,6 +3281,7 @@ export const App: React.FC = () => {
             >
               {activeMachineMenuLabel}
             </span>
+            {!('teac144Desktop' in window) && (
             <select
               aria-label="Cambiar portaestudio"
               data-testid="machine-switcher-select"
@@ -3298,11 +3304,12 @@ export const App: React.FC = () => {
                 </option>
               ))}
             </select>
+            )}
           </div>
 
           <div
             style={{ color: 'var(--case-ink-muted)' }}
-            className="hidden xl:flex items-center gap-1 text-[9px] font-mono tabular-nums min-w-0 truncate"
+            className={`${'teac144Desktop' in window ? 'hidden' : 'hidden xl:flex'} items-center gap-1 text-[9px] font-mono tabular-nums min-w-0 truncate`}
           >
             <span className="truncate max-w-[92px]">
               {session.productionMetadata?.title || cassette.shellState.label}
@@ -3338,8 +3345,9 @@ export const App: React.FC = () => {
         <nav
           aria-label="Navegación principal"
           style={{ color: 'var(--case-ink)' }}
-          className="hidden md:flex items-center gap-2 xl:gap-2.5 text-[10.5px] font-semibold"
+          className="hidden md:flex items-center gap-1.5 text-[10.5px] font-semibold"
         >
+          <MenuGroup label="Proyecto" testId="menu-project">
           <button
             type="button"
             data-testid="open-new-project-btn"
@@ -3347,7 +3355,7 @@ export const App: React.FC = () => {
               setProjectDialogMode('new');
               setOpenDialog('projects');
             }}
-            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
+            className="cursor-pointer whitespace-nowrap hover:underline"
           >
             Nuevo
           </button>
@@ -3355,10 +3363,19 @@ export const App: React.FC = () => {
             type="button"
             data-testid="open-existing-project-btn"
             onClick={() => void handleOpenProjectFromDirectory().catch(reportProjectError)}
-            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
+            className="cursor-pointer whitespace-nowrap hover:underline"
           >
             Abrir
           </button>
+          <button
+            type="button"
+            data-testid="save-project-as-btn"
+            onClick={() => void handleSaveProjectAs().catch(reportProjectError)}
+            className="cursor-pointer whitespace-nowrap hover:underline"
+          >
+            Guardar como
+          </button>
+          </MenuGroup>
           <button
             type="button"
             data-testid="quick-save-project-btn"
@@ -3372,54 +3389,105 @@ export const App: React.FC = () => {
                 ? 'Hay cambios sin guardar en el proyecto actual'
                 : 'Proyecto guardado'
             }
-            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
+            className="cursor-pointer whitespace-nowrap hover:underline"
           >
             Guardar{activeProject.dirty ? ' *' : ''}
           </button>
-          <button
-            type="button"
-            data-testid="save-project-as-btn"
-            onClick={() => void handleSaveProjectAs().catch(reportProjectError)}
-            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Guardar como
-          </button>
+          <MenuGroup label="Cinta" testId="menu-tape">
           <button
             type="button"
             onClick={() => {
               setCassetteDialogInitialTab('cassettes');
               setOpenDialog('cassettes');
             }}
-            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
+            className="cursor-pointer whitespace-nowrap hover:underline"
           >
             Cassettes y Sesiones
           </button>
           <button
             type="button"
             onClick={() => setOpenDialog('bounce')}
-            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
+            className="cursor-pointer whitespace-nowrap hover:underline"
           >
             Bounce
           </button>
           <button
             type="button"
-            onClick={() => setOpenDialog('routing')}
-            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Ruteo Avanzado
-          </button>
-          <button
-            type="button"
             onClick={() => setOpenDialog('audit')}
-            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
+            className="cursor-pointer whitespace-nowrap hover:underline"
           >
             Auditoría Cinta
           </button>
           <button
             type="button"
+            data-testid="workspace-open-compat-lab-btn"
+            onClick={() => {
+              setCassetteDialogInitialTab('compat-lab');
+              setOpenDialog('cassettes');
+            }}
+            className="cursor-pointer whitespace-nowrap hover:underline"
+          >
+            Compatibilidad y Lab{snapshot.experimentalLabConfig.enabled ? ' (ON)' : ''}
+          </button>
+          </MenuGroup>
+          <MenuGroup label="Mezclador" testId="menu-mixer">
+          <button
+            type="button"
+            data-testid="workspace-open-components-btn"
+            onClick={() => {
+              setComponentManagerChannel(0);
+              setOpenDialog('components');
+            }}
+            className="cursor-pointer whitespace-nowrap hover:underline"
+          >
+            PRE / EQ{hasCustomPreOrEq ? ' (MOD)' : ''}
+          </button>
+          <button
+            type="button"
+            data-testid="workspace-open-mixer-bay-btn"
+            onClick={() => {
+              setMixerBayInitialView('bay');
+              setOpenDialog('mixerBay');
+            }}
+            className="cursor-pointer whitespace-nowrap hover:underline"
+          >
+            MIXER BAY
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpenDialog('routing')}
+            className="cursor-pointer whitespace-nowrap hover:underline"
+          >
+            Ruteo Avanzado
+          </button>
+          <button
+            type="button"
+            data-testid="workspace-open-universal-modules-btn"
+            onClick={() => setOpenDialog('universalModules')}
+            className="cursor-pointer whitespace-nowrap hover:underline"
+          >
+            Módulos Universales
+            {(snapshot.universalModules?.runtimeStats.activeCount ?? 0) > 0
+              ? ` (${snapshot.universalModules?.runtimeStats.activeCount})`
+              : ''}
+          </button>
+          {desktopEffectPacks && (
+            <button
+              type="button"
+              data-testid="workspace-open-packs-btn"
+              onClick={() => setShowEffectPacks(true)}
+              className="cursor-pointer whitespace-nowrap hover:underline"
+            >
+              Efectos extra
+            </button>
+          )}
+          </MenuGroup>
+          <MenuGroup label="Ajustes" testId="menu-settings">
+          <button
+            type="button"
             onClick={() => setOpenDialog('diagnostics')}
             title="Configuración de Audio, Dispositivos y Latencia"
-            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
+            className="cursor-pointer whitespace-nowrap hover:underline"
           >
             Diagnóstico
           </button>
@@ -3427,13 +3495,10 @@ export const App: React.FC = () => {
             type="button"
             data-testid="open-midi-nav-btn"
             onClick={() => setOpenDialog('midi')}
-            className="hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
+            className="cursor-pointer whitespace-nowrap hover:underline"
           >
             MIDI
           </button>
-        </nav>
-
-        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             data-testid="toggle-ui-eco-btn"
@@ -3444,21 +3509,23 @@ export const App: React.FC = () => {
                 ? 'Modo visual ECO activo: carretes estáticos, medidores 10 FPS y timeline 6.7 FPS (audio sin cambios). Clic para desactivar en esta sesión.'
                 : 'Modo visual ECO desactivado: carretes animados y tasa visual normal (audio sin cambios). Clic para activar ECO.'
             }
-            style={
-              lowPowerVisualMode
-                ? {
-                    backgroundColor: 'var(--case-ok)',
-                    color: 'var(--case-ok-ink)',
-                    borderColor: 'var(--case-border)',
-                  }
-                : undefined
-            }
-            className={`${
-              lowPowerVisualMode ? 'border rounded-[4px]' : 'case-drawn-btn'
-            } px-1.5 py-[1px] text-[9.5px] font-mono font-bold whitespace-nowrap shrink-0 cursor-pointer leading-tight`}
+            className="cursor-pointer whitespace-nowrap hover:underline"
           >
             {lowPowerVisualMode ? 'ECO ON' : 'ECO OFF'}
           </button>
+          </MenuGroup>
+          <button
+            type="button"
+            data-testid="workspace-open-studio-btn"
+            onClick={() => setStudio((prev) => ({ ...prev, open: !prev.open }))}
+            title="Deshacer toma, metrónomo, afinador, marcas y ayuda (F1)"
+            className="case-drawn-btn px-1.5 py-0 text-[9.5px] font-mono font-bold cursor-pointer whitespace-nowrap leading-tight"
+          >
+            Estudio
+          </button>
+        </nav>
+
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => setOpenDialog('mixdown')}
@@ -3614,74 +3681,6 @@ export const App: React.FC = () => {
               REF. PERMANENTE (~20s)
             </span>
           )}
-          <button
-            type="button"
-            data-testid="workspace-open-compat-lab-btn"
-            onClick={() => {
-              setCassetteDialogInitialTab('compat-lab');
-              setOpenDialog('cassettes');
-            }}
-            className="case-drawn-btn px-1.5 py-0 text-[9.5px] font-mono font-semibold cursor-pointer whitespace-nowrap leading-tight"
-          >
-            Compatibilidad y Lab{snapshot.experimentalLabConfig.enabled ? ' (ON)' : ''}
-          </button>
-          <button
-            type="button"
-            data-testid="workspace-open-components-btn"
-            onClick={() => {
-              setComponentManagerChannel(0);
-              setOpenDialog('components');
-            }}
-            style={
-              hasCustomPreOrEq
-                ? {
-                    backgroundColor: 'var(--case-accent)',
-                    color: 'var(--case-accent-ink)',
-                    borderColor: 'var(--case-border)',
-                  }
-                : undefined
-            }
-            className={`${
-              hasCustomPreOrEq ? 'border rounded-[2px]' : 'case-drawn-btn'
-            } px-1.5 py-0 text-[9.5px] font-mono font-semibold cursor-pointer whitespace-nowrap leading-tight`}
-          >
-            PRE / EQ{hasCustomPreOrEq ? ' (MOD)' : ''}
-          </button>
-          <button
-            type="button"
-            data-testid="workspace-open-mixer-bay-btn"
-            onClick={() => {
-              setMixerBayInitialView('bay');
-              setOpenDialog('mixerBay');
-            }}
-            className="case-drawn-btn px-1.5 py-0 text-[9.5px] font-mono font-semibold cursor-pointer whitespace-nowrap leading-tight"
-          >
-            MIXER BAY
-          </button>
-          <button
-            type="button"
-            data-testid="workspace-open-universal-modules-btn"
-            onClick={() => setOpenDialog('universalModules')}
-            style={
-              (snapshot.universalModules?.runtimeStats.activeCount ?? 0) > 0
-                ? {
-                    backgroundColor: 'var(--case-accent)',
-                    color: 'var(--case-accent-ink)',
-                    borderColor: 'var(--case-border)',
-                  }
-                : undefined
-            }
-            className={`${
-              (snapshot.universalModules?.runtimeStats.activeCount ?? 0) > 0
-                ? 'border rounded-[2px]'
-                : 'case-drawn-btn'
-            } px-1.5 py-0 text-[9.5px] font-mono font-semibold cursor-pointer whitespace-nowrap leading-tight`}
-          >
-            Módulos Universales
-            {(snapshot.universalModules?.runtimeStats.activeCount ?? 0) > 0
-              ? ` (${snapshot.universalModules?.runtimeStats.activeCount})`
-              : ''}
-          </button>
           {cassette.isPermanentReference && (
             <button
               type="button"
@@ -3762,25 +3761,6 @@ export const App: React.FC = () => {
             className="case-drawn-btn px-1.5 py-0 text-[9.5px] font-mono font-bold cursor-pointer whitespace-nowrap leading-tight"
           >
             Ver / borrar ({automationActiveCount})
-          </button>
-          {desktopEffectPacks && (
-            <button
-              type="button"
-              data-testid="workspace-open-packs-btn"
-              onClick={() => setShowEffectPacks(true)}
-              className="case-drawn-btn px-1.5 py-0 text-[9.5px] font-mono font-bold cursor-pointer whitespace-nowrap leading-tight"
-            >
-              Efectos extra
-            </button>
-          )}
-          <button
-            type="button"
-            data-testid="workspace-open-studio-btn"
-            onClick={() => setStudio((prev) => ({ ...prev, open: !prev.open }))}
-            title="Deshacer toma, metrónomo, afinador, marcas y ayuda (F1)"
-            className="case-drawn-btn px-1.5 py-0 text-[9.5px] font-mono font-bold cursor-pointer whitespace-nowrap leading-tight"
-          >
-            Estudio
           </button>
         </div>
       </div>
@@ -4248,6 +4228,18 @@ export const App: React.FC = () => {
                       onChangeZeroReturnMode={handleChangeZeroReturnMode}
                       onToggleRehearsal={handleToggleRehearsal}
                     />
+                    <PunchBar
+                      channels={session.mixer.channels}
+                      transportState={session.transport.state}
+                      status={preRoll.status}
+                      onPunch={() => {
+                        preRoll.cancel();
+                        preRoll.setStatus(null);
+                        handleRecordOrPunchIn();
+                      }}
+                      onPreRoll={(seconds) => void preRoll.start(seconds)}
+                      onHelp={() => setStudio({ open: true, tab: 'ayuda' })}
+                    />
                   </div>
                   )}
 
@@ -4365,6 +4357,7 @@ export const App: React.FC = () => {
           />
         )}
 
+      <MixerContextMenu engine={engine} onChanged={refreshSnapshot} />
       <StudioPanel
         engine={engine}
         open={studio.open}

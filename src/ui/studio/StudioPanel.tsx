@@ -55,7 +55,6 @@ export const StudioPanel: React.FC<Props> = (props) => {
     stored('teac144-metronomo', { bpm: 100, beatsPerBar: 4, level: 0.5, countIn: 4 })
   );
   const [metroOn, setMetroOn] = useState(false);
-  const [preRoll, setPreRoll] = useState(3);
   const [tunerInput, setTunerInput] = useState(0);
   const [pitch, setPitch] = useState<ReturnType<typeof noteFromHz> & { hz: number } | null>(null);
   const [loopFrom, setLoopFrom] = useState(0);
@@ -110,30 +109,6 @@ export const StudioPanel: React.FC<Props> = (props) => {
     if (result.ok) onDirty();
     onChanged();
   }, [engine, cancelTimers, onChanged, onDirty]);
-
-  // ---- Punch con pre-roll ----
-  const punchWithPreRoll = async () => {
-    cancelTimers();
-    const { meters, speedMps } = engine.getStudioTransport();
-    engine.stop();
-    engine.seekToMeters(Math.max(0, meters - preRoll * speedMps));
-    await engine.play();
-    onChanged();
-    setMessage('Tocá: entra a grabar en el punto marcado. [P] para salir.');
-    const timer = window.setInterval(() => {
-      const now = engine.getStudioTransport();
-      if (now.state !== 'PLAY') {
-        cancelTimers();
-      } else if (now.meters >= meters) {
-        cancelTimers();
-        void engine.togglePunchInOut().then((result) => {
-          setMessage(result.ok ? 'Grabando.' : (result.errorMessage ?? 'No se pudo entrar a grabar.'));
-          onChanged();
-        });
-      }
-    }, 4);
-    timers.current.push(timer);
-  };
 
   // ---- Afinador ----
   useEffect(() => {
@@ -308,16 +283,7 @@ export const StudioPanel: React.FC<Props> = (props) => {
             <button type="button" data-testid="studio-record-countin" className={btn} disabled={!native} onClick={recordWithCountIn}>
               ● Grabar con cuenta previa
             </button>
-            <div className="flex items-center gap-2">
-              <button type="button" data-testid="studio-preroll" className={btn} onClick={() => void punchWithPreRoll()}>
-                ● Punch con pre-roll
-              </button>
-              <label>
-                <input type="number" min={1} max={20} value={preRoll} className={field}
-                  onChange={(e) => setPreRoll(Math.min(20, Math.max(1, Number(e.target.value) || 1)))} /> segundos
-              </label>
-            </div>
-            <p>Ubicá la cinta donde querés empezar a grabar y apretá el botón.</p>
+            <p>El punch y el pre-roll están debajo del transporte.</p>
           </div>
         )}
 

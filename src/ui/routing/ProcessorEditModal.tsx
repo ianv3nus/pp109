@@ -6,6 +6,7 @@ import {
 import { ProcessorRackSlotConfig } from '../../routing/UniversalRoutingTypes';
 import { FxBypassFootswitch, FxLedIndicator } from '../effects/FxHardwareControls';
 import { FxParameterPanel } from '../effects/FxParameterPanel';
+import { TapTempoButton, tempoParam } from '../effects/TapTempo';
 import { getFxVisualIdentity } from '../effects/fxVisualRegistry';
 
 export interface ProcessorEditModalTarget {
@@ -174,6 +175,17 @@ export const ProcessorEditModal: React.FC<ProcessorEditModalProps> = React.memo(
             onUpdateParam={(key, val) => onUpdateSlotParams(slot.id, { [key]: val })}
             onAutomationTouch={onAutomationTouch}
           />
+
+          {tempoParam(desc.params) && (
+            <div>
+              <TapTempoButton
+                key={slot.id}
+                param={tempoParam(desc.params)!}
+                style={{ backgroundColor: chassis.wellBg, color: chassis.ink, borderColor: chassis.borderMuted }}
+                onValue={(value) => onUpdateSlotParams(slot.id, { [tempoParam(desc.params)!.key]: value })}
+              />
+            </div>
+          )}
 
           {/* Footer actions */}
           <div className="flex items-center justify-between gap-2 pt-0.5">

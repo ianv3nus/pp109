@@ -11,7 +11,12 @@ export const SHORTCUTS: Array<[string, string]> = [
 
 export const MANUAL: Array<[string, string]> = [
   ['Empezar', 'Conectá la placa (botón de conexión), creá o abrí un proyecto, elegí la entrada de cada canal y armá las pistas que vas a grabar.'],
-  ['Grabar', 'REC graba las pistas armadas sobre lo que haya: como en un cassette, lo anterior se borra. Desde Estudio › Toma podés grabar con cuenta previa o entrar con pre-roll.'],
+  ['Grabar', 'REC graba las pistas armadas sobre lo que haya: como en un cassette, lo anterior se borra. Desde Estudio › Toma podés grabar con cuenta previa.'],
+  ['Punch in y punch out (regrabar un pedazo)', 'El punch reemplaza solo una parte de una pista, sin tocar el resto. 1) Armá la pista con L → P1 (o la que corresponda) y dejá ese canal en MIC/LINE. 2) Reproducí; en el momento de entrar apretá P o «Entrar / salir». 3) Apretá P otra vez para salir: la cinta sigue andando.'],
+  ['Pre-roll (entrar tocando)', 'El pre-roll retrocede unos segundos para que escuches lo anterior y entres a tiempo. 1) Armá la pista y dejá el canal en MIC/LINE. 2) Dejá la cinta parada justo donde querés empezar a grabar (con REW y F.FWD, clic en la línea de tiempo o una marca). 3) Elegí los segundos y apretá «Con pre-roll». 4) Se escucha la cinta; al llegar al punto la app vuelve sola a tu entrada y empieza a grabar. 5) Apretá P para salir. Si algo salió mal: STOP y Ctrl + Z.'],
+  ['Copiar y guardar ajustes', 'Clic derecho sobre un canal, sobre el master o en una zona vacía del mixer: copiar, pegar, guardar con nombre y cargar. Clic derecho sobre un knob o fader: copiar, pegar o volver al valor por defecto. No se copian la entrada ni la asignación de pistas.'],
+  ['Tap tempo', 'En los efectos con tiempo o velocidad (delays, chorus, trémolo…), abrí sus controles y tocá TAP al pulso de la canción.'],
+  ['Versiones anteriores', 'Antes de reemplazar o borrar el audio de una pista, la app guarda una copia en la carpeta «Versiones anteriores» del proyecto. Se conservan las 12 últimas y la primera desde que abriste el programa. Para recuperar una, importala en un canal.'],
   ['Deshacer', 'Solo se deshace la última toma. Deja de estar disponible si después importás audio o hacés un bounce sobre esas pistas, cambiás de cassette o cerrás el programa.'],
   ['Guardar y recuperar', 'Guardá el proyecto en una carpeta. Mientras grabás se va copiando un respaldo aparte: si el programa o la placa se cortan, al volver a abrir te ofrece recuperar la toma. Se pueden perder los últimos segundos.'],
   ['Metrónomo y afinador', 'Necesitan la placa conectada por ASIO. El clic va solo a la salida; si usás parlantes, el micrófono lo puede tomar.'],

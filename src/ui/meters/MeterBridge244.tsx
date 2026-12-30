@@ -1556,8 +1556,12 @@ export const MeterBridge244: React.FC<MeterBridge244Props> = React.memo(({
             <span
               data-testid="asio-latency-note"
               style={{ color: latencyWarning ? 'var(--case-danger)' : 'var(--case-ink-muted)' }}
-              className="text-[8.5px] font-mono font-bold whitespace-nowrap leading-none"
-              title="Demora de ida y vuelta que informa la placa. Se ajusta con el buffer y en el panel de la AudioBox."
+              className="text-[8.5px] font-mono font-bold whitespace-nowrap truncate max-w-[260px] leading-none"
+              title={
+                latencyWarning
+                  ? latencyText
+                  : 'Demora de ida y vuelta que informa la placa. Se ajusta con el buffer y en el panel de la AudioBox.'
+              }
             >
               {latencyText}
             </span>

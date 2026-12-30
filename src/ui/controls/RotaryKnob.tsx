@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { openControlMenu } from './controlMenu';
 import {
   InlineNumericValue,
   parseBasicNumericInput,
@@ -505,6 +506,9 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = React.memo(({
           onDoubleClick={() => {
             clearPendingClickTimer();
             if (!disabled) onChange(clampAndStep(defaultValue));
+          }}
+          onContextMenu={(e) => {
+            if (!disabled) openControlMenu(e, { label, value, defaultValue, apply: (v) => onChange(clampAndStep(v)) });
           }}
           title={`${label}: ${displayVal} (Clic para escribir · Doble clic para restablecer)`}
           style={outerStyle}
