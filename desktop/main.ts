@@ -971,7 +971,7 @@ function createMainWindow(): BrowserWindow {
       defaultId: 0,
       cancelId: 0,
       message: 'Estás grabando.',
-      detail: 'Si cerrás ahora, la toma se corta. Lo grabado queda en el respaldo para recuperarlo al volver a abrir.',
+      detail: 'Si cerrás ahora, la toma en curso se pierde. Frená la grabación antes de cerrar.',
     });
     if (choice === 0) event.preventDefault();
     else recordingWindows.delete(contentsId);
@@ -1036,6 +1036,12 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
+    try {
+      // Que otros programas no le quiten la CPU al motor de audio.
+      os.setPriority(process.pid, os.constants.priority.PRIORITY_HIGH);
+    } catch {
+      // Sin permiso se sigue con la prioridad normal.
+    }
     const devServerUrl = getDevServerUrl();
     if (!devServerUrl) {
       registerDistProtocol(resolveDistDir());

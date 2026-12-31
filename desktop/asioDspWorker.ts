@@ -450,8 +450,9 @@ function readCaptureBlock(frames: number): boolean {
   let avail = (w - r) >>> 0;
   if (avail < frames) return false;
 
-  // Guard against runaway latency buildup: if capture queue exceeds 3 blocks, drop oldest stale blocks.
-  const maxQueue = frames * 3;
+  // La entrada atrasada se procesa toda: descartarla dejaba cortes grabados en la toma. El retardo no
+  // se acumula porque la cola de salida se recorta aparte. Solo se descarta ante un atasco enorme.
+  const maxQueue = cap >> 1;
   if (avail > maxQueue) {
     const dropBlocks = Math.floor((avail - frames) / frames);
     const dropFrames = dropBlocks * frames;

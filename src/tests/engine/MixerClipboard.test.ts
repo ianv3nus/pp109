@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AudioEngine } from '../../engine/AudioEngine';
-import { applyMixer, captureMixer } from '../../session/mixerClipboard';
+import { applyMixer, captureMixer, parseMixerFile, serializeMixerFile } from '../../session/mixerClipboard';
 
 const make = () => new AudioEngine(undefined, { machineId: 'teac-144', sampleRate: 44100 });
 const mixer = (engine: AudioEngine) => engine.getSnapshot().session.mixer;
@@ -30,5 +30,23 @@ describe('Copiar y pegar ajustes del mezclador', () => {
     expect(applyMixer(target, copy, { kind: 'master' })).toBe(true);
     expect(mixer(target).masterFader).toBeCloseTo(0.2);
     expect(mixer(target).channels.map((c) => c.fader)).toEqual(before);
+  });
+
+  it('canal guardado en archivo: se abre en otro canal con su efecto y sus perillas', () => {
+    const source = make();
+    source.updateChannel(0, { ...mixer(source).channels[0], fader: 0.27, pan: 0.6, trimDb: 0.8 });
+    source.setChannelAccessInsert(0, 'studio-compressor');
+    const file = serializeMixerFile(captureMixer(source, { kind: 'channel', index: 0 }));
+
+    const target = make();
+    const parsed = parseMixerFile(file)!;
+    expect(applyMixer(target, parsed, { kind: 'channel', index: 2 })).toBe(true);
+    expect(mixer(target).channels[2].fader).toBeCloseTo(0.27);
+    expect(mixer(target).channels[2].pan).toBeCloseTo(0.6);
+    expect(mixer(target).channels[2].trimDb).toBeCloseTo(0.8);
+    const routing = target.getSnapshot().universalRouting;
+    expect(routing.processorSlots.find((s) => s.id === 'slot-ch3-access')?.processorType).toBe('studio-compressor');
+    expect(routing.connections.some((c) => c.sourceNodeId.startsWith('ch-3:'))).toBe(true);
+    expect(parseMixerFile('{"otra":1}')).toBeNull();
   });
 });

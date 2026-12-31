@@ -35,7 +35,7 @@ export const SAB_MAGIC = 0x54313434; // "T144"
 export const SAB_VERSION = 1;
 export const ASIO_MAX_INPUT_CHANNELS = 6;
 export const ASIO_STEREO_OUTPUT_CHANNELS = 2;
-export const ASIO_RING_CAPACITY_FRAMES = 4096; // Power of two; supports blocks up to 1024 with headroom
+export const ASIO_RING_CAPACITY_FRAMES = 16384; // Potencia de dos: ~370 ms de margen ante un atasco, sin sumar retardo
 export const ASIO_MAX_BLOCK_FRAMES = 2048;
 
 export const ASIO_CANDIDATE_BUFFER_SIZES = [32, 64, 128, 256, 512, 1024] as const;

@@ -485,9 +485,10 @@ const NATIVE_ASIO_CAPTURE_CHANNELS = 6;
 const CONTINUOUS_POST_INTERVAL_MS = 50;
 const NATIVE_BUFFER_STORAGE_KEY = 'teac144.asioBufferFrames';
 
-function loadPreferredNativeBufferFrames(): 256 | 512 {
+function loadPreferredNativeBufferFrames(): 128 | 256 | 512 {
   try {
-    return globalThis.localStorage?.getItem(NATIVE_BUFFER_STORAGE_KEY) === '512' ? 512 : 256;
+    const stored = globalThis.localStorage?.getItem(NATIVE_BUFFER_STORAGE_KEY);
+    return stored === '128' ? 128 : stored === '512' ? 512 : 256;
   } catch {
     return 256;
   }
@@ -1948,7 +1949,7 @@ export class AudioEngine {
     }, 0);
   }
 
-  private preferredNativeBufferFrames: 256 | 512 = loadPreferredNativeBufferFrames();
+  private preferredNativeBufferFrames: 128 | 256 | 512 = loadPreferredNativeBufferFrames();
   private readonly pendingContinuousPosts = new Map<string, WorkletInboundMessage>();
   private continuousPostTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -9439,13 +9440,13 @@ export class AudioEngine {
    * Escritorio: intenta arrancar ASIO (menor latencia). Devuelve null si no hay puente,
    * no hay driver o no arranca, y entonces se usa la captura Web Audio de siempre.
    */
-  /** Tamaño de buffer ASIO elegido: 256 responde antes, 512 tolera mejor una máquina exigida. */
-  public getPreferredNativeBufferFrames(): 256 | 512 {
+  /** Tamaño de buffer ASIO elegido: 128 tiene la mitad del retardo, 512 tolera mejor una máquina exigida. */
+  public getPreferredNativeBufferFrames(): 128 | 256 | 512 {
     return this.preferredNativeBufferFrames;
   }
 
   /** Vale a partir de la próxima conexión de la placa. */
-  public setPreferredNativeBufferFrames(frames: 256 | 512): void {
+  public setPreferredNativeBufferFrames(frames: 128 | 256 | 512): void {
     this.preferredNativeBufferFrames = frames;
     try {
       globalThis.localStorage?.setItem(NATIVE_BUFFER_STORAGE_KEY, String(frames));
@@ -20387,6 +20388,17 @@ export class AudioEngine {
   public onRawTake: ((trackIndex: number, startSample: number, data: Float32Array) => void) | null = null;
   private studioInputListener: ((samples: Float32Array, sampleRate: number) => void) | null = null;
 
+  /** Contadores de la última grabación: así un corte se ve en pantalla y no solo se oye. */
+  private dropBaseline = { lost: 0, heard: 0 };
+
+  private getAudioDropCounts(): { lost: number; heard: number } {
+    const status = this.nativeAudioStatus;
+    return {
+      lost: (status?.overruns ?? 0) + (status?.captureSabStaleDrops ?? 0),
+      heard: status?.underruns ?? 0,
+    };
+  }
+
   /** Para que se vea de dónde viene la demora al escucharse. */
   public getMonitorLatencyNote(): { text: string; warning: boolean } {
     const status = this.nativeAudioStatus;
@@ -20396,9 +20408,15 @@ export class AudioEngine {
     }
     const queueMs = ((status.pipelineRenderQueueFrames ?? 0) * 1000) / (status.sampleRateHz || 48000);
     const total = (status.reportedInputLatencyMs ?? 0) + (status.reportedOutputLatencyMs ?? 0) + queueMs;
+    const drops = this.getAudioDropCounts();
+    const lost = drops.lost - this.dropBaseline.lost;
+    const heard = drops.heard - this.dropBaseline.heard;
     return {
-      text: `ASIO · ${status.bufferFrames} · ≈ ${Math.round(total)} ms`,
-      warning: total > 25,
+      text:
+        `ASIO · ${status.bufferFrames} · ≈ ${Math.round(total)} ms` +
+        (lost > 0 ? ` · cortes grabados ${lost}` : '') +
+        (heard > 0 ? ` · cortes al escuchar ${heard}` : ''),
+      warning: total > 25 || lost > 0 || heard > 0,
     };
   }
 
@@ -20504,6 +20522,7 @@ export class AudioEngine {
   private beginTakeUndo(trackIndices: readonly number[]): void {
     if (this.activeRecordStartMeters !== null && this.transport.getState() === 'RECORD') return;
     const tracks = [...trackIndices];
+    this.dropBaseline = this.getAudioDropCounts();
     this.tape.beginJournal();
     this.takeUndo = {
       tape: this.tape,

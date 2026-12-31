@@ -1,6 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import type { AudioEngine } from '../../engine/AudioEngine';
-import { applyMixer, captureMixer, type MixerScope, type MixerSettings } from '../../session/mixerClipboard';
+import {
+  applyMixer,
+  captureMixer,
+  parseMixerFile,
+  serializeMixerFile,
+  type MixerScope,
+  type MixerSettings,
+} from '../../session/mixerClipboard';
 import { CONTROL_MENU_EVENT, type ControlMenuDetail } from '../controls/controlMenu';
 
 const PRESETS_KEY = 'teac144-ajustes-guardados';
@@ -73,6 +80,39 @@ export const MixerContextMenu: React.FC<{ engine: AudioEngine; onChanged: () => 
 
   if (!menu) return null;
 
+  const saveFile = (scope: MixerScope) => {
+    const url = URL.createObjectURL(new Blob([serializeMixerFile(captureMixer(engine, scope))], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Ajustes ${titleOf(scope)}.teac144.json`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setMenu(null);
+  };
+
+  /** El archivo manda: el de un canal va al canal elegido; el de master o mixer completo, a su lugar. */
+  const openFile = (scope: MixerScope) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const settings = parseMixerFile(await file.text());
+      if (!settings) {
+        window.alert('Ese archivo no tiene ajustes del mezclador.');
+        return;
+      }
+      if (settings.kind === 'channel' && scope.kind !== 'channel') {
+        window.alert('Son ajustes de un canal: hacé clic derecho sobre el canal donde los querés abrir.');
+        return;
+      }
+      apply(settings, settings.kind === 'channel' ? scope : { kind: settings.kind });
+    };
+    input.click();
+    setMenu(null);
+  };
+
   const done = () => {
     setMenu(null);
     onChanged();
@@ -84,13 +124,13 @@ export const MixerContextMenu: React.FC<{ engine: AudioEngine; onChanged: () => 
   };
   const style: React.CSSProperties = {
     left: Math.min(menu.x, window.innerWidth - 250),
-    top: Math.min(menu.y, window.innerHeight - 280),
+    top: Math.min(menu.y, window.innerHeight - 330),
     background: 'var(--case-btn-bg)',
     color: 'var(--case-ink)',
   };
 
   return (
-    <div data-mix-menu data-testid="mix-menu" className="case-drawn-box fixed z-[90] w-[240px] max-h-[270px] overflow-auto p-1 text-[11px] flex flex-col" style={style}>
+    <div data-mix-menu data-testid="mix-menu" className="case-drawn-box fixed z-[90] w-[240px] max-h-[320px] overflow-auto p-1 text-[11px] flex flex-col" style={style}>
       {menu.type === 'control' ? (
         <>
           <p className="px-2 font-bold">{menu.label}</p>
@@ -109,6 +149,12 @@ export const MixerContextMenu: React.FC<{ engine: AudioEngine; onChanged: () => 
           </button>
           <button type="button" data-testid="mix-undo" className={item} disabled={!previous} onClick={() => { applyMixer(engine, previous!.settings, previous!.scope); setPrevious(null); done(); }}>
             Deshacer el último pegado
+          </button>
+          <button type="button" data-testid="mix-file-save" className={item} onClick={() => saveFile(menu.scope)}>
+            Guardar en archivo…
+          </button>
+          <button type="button" data-testid="mix-file-open" className={item} onClick={() => openFile(menu.scope)}>
+            Abrir archivo…
           </button>
           <div className="flex gap-1 px-2 py-1">
             <input data-testid="mix-preset-name" value={name} placeholder="Nombre" onChange={(e) => setName(e.target.value)} className="border rounded-sm px-1 bg-transparent flex-1 min-w-0" />

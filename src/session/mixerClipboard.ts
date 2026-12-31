@@ -99,3 +99,23 @@ export function applyMixer(engine: AudioEngine, settings: MixerSettings, scope: 
   if (settings.masterFader !== undefined) engine.setMasterFader(settings.masterFader);
   return true;
 }
+
+const FILE_APP = 'teac144-ajustes';
+
+export function serializeMixerFile(settings: MixerSettings): string {
+  return JSON.stringify({ app: FILE_APP, version: 1, settings }, null, 2);
+}
+
+/** Devuelve null si el archivo no es de ajustes del mezclador. */
+export function parseMixerFile(text: string): MixerSettings | null {
+  try {
+    const file = JSON.parse(text) as { app?: string; settings?: MixerSettings };
+    const s = file?.settings;
+    if (file?.app !== FILE_APP || !s) return null;
+    if (!['channel', 'master', 'mixer'].includes(s.kind)) return null;
+    if (!Array.isArray(s.slots) || !Array.isArray(s.connections)) return null;
+    return s;
+  } catch {
+    return null;
+  }
+}

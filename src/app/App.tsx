@@ -2636,7 +2636,7 @@ export const App: React.FC = () => {
   );
 
   const handleChangeAsioBuffer = useCallback(
-    async (frames: 256 | 512) => {
+    async (frames: 128 | 256 | 512) => {
       engine.setPreferredNativeBufferFrames(frames);
       setAsioBufferFrames(frames);
       // Con la placa en línea se reconecta para que el driver tome el nuevo tamaño.
