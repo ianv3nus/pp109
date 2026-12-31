@@ -96,6 +96,9 @@ function postEvent(ev: AsioWorkerEvent): void {
   }
 }
 
+// La pantalla dibuja los medidores 10 veces por segundo: con 20 envíos sobra, y son menos copias en el hilo de audio.
+const ASIO_TELEMETRY_HZ = 20;
+
 // Single authoritative TEAC 144 DSP engine — zero duplicate or simplified DSP implementation.
 let core = new WorkletProcessorCore(
   initData.deviceSampleRate,
@@ -107,6 +110,7 @@ let core = new WorkletProcessorCore(
   {
     projectSampleRate: initData.projectSampleRate,
     performanceProfile: 'balanced',
+    telemetryRateHz: ASIO_TELEMETRY_HZ,
     deferAuxToHost: true,
   }
 );
@@ -948,6 +952,7 @@ port.on('message', (cmd: AsioWorkerCommand) => {
           {
             projectSampleRate: projSr,
             performanceProfile: 'balanced',
+            telemetryRateHz: ASIO_TELEMETRY_HZ,
             deferAuxToHost: true,
           }
         );

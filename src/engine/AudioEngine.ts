@@ -4533,6 +4533,7 @@ export class AudioEngine {
       this.nativeBridgeCleanups.push(unsubDsp);
     }
     if (typeof bridge.onStatusChange === 'function') {
+      let lastStatusKey = '';
       const unsubStatus = bridge.onStatusChange((status) => {
         this.nativeAudioStatus = status;
         const streamRunning = Boolean(
@@ -4562,6 +4563,22 @@ export class AudioEngine {
             void this.ctx.suspend().catch(() => undefined);
           }
         }
+        // El estado llega varias veces por segundo solo con contadores: avisar a la pantalla en cada
+        // uno gastaba CPU y marcaba el proyecto como modificado, forzando guardados sin cambios.
+        const statusKey = [
+          status.state,
+          status.connected,
+          status.activeBackend,
+          status.deviceName,
+          status.sampleRateHz,
+          status.bufferFrames,
+          status.reportedInputLatencyMs,
+          status.reportedOutputLatencyMs,
+          status.dspSynced,
+          status.lastError,
+        ].join('|');
+        if (statusKey === lastStatusKey) return;
+        lastStatusKey = statusKey;
         this.onUpdate?.();
       });
       this.nativeBridgeCleanups.push(unsubStatus);
@@ -20388,17 +20405,6 @@ export class AudioEngine {
   public onRawTake: ((trackIndex: number, startSample: number, data: Float32Array) => void) | null = null;
   private studioInputListener: ((samples: Float32Array, sampleRate: number) => void) | null = null;
 
-  /** Contadores de la última grabación: así un corte se ve en pantalla y no solo se oye. */
-  private dropBaseline = { lost: 0, heard: 0 };
-
-  private getAudioDropCounts(): { lost: number; heard: number } {
-    const status = this.nativeAudioStatus;
-    return {
-      lost: (status?.overruns ?? 0) + (status?.captureSabStaleDrops ?? 0),
-      heard: status?.underruns ?? 0,
-    };
-  }
-
   /** Para que se vea de dónde viene la demora al escucharse. */
   public getMonitorLatencyNote(): { text: string; warning: boolean } {
     const status = this.nativeAudioStatus;
@@ -20408,15 +20414,9 @@ export class AudioEngine {
     }
     const queueMs = ((status.pipelineRenderQueueFrames ?? 0) * 1000) / (status.sampleRateHz || 48000);
     const total = (status.reportedInputLatencyMs ?? 0) + (status.reportedOutputLatencyMs ?? 0) + queueMs;
-    const drops = this.getAudioDropCounts();
-    const lost = drops.lost - this.dropBaseline.lost;
-    const heard = drops.heard - this.dropBaseline.heard;
     return {
-      text:
-        `ASIO · ${status.bufferFrames} · ≈ ${Math.round(total)} ms` +
-        (lost > 0 ? ` · cortes grabados ${lost}` : '') +
-        (heard > 0 ? ` · cortes al escuchar ${heard}` : ''),
-      warning: total > 25 || lost > 0 || heard > 0,
+      text: `ASIO · ${status.bufferFrames} · ≈ ${Math.round(total)} ms`,
+      warning: total > 25,
     };
   }
 
@@ -20522,7 +20522,6 @@ export class AudioEngine {
   private beginTakeUndo(trackIndices: readonly number[]): void {
     if (this.activeRecordStartMeters !== null && this.transport.getState() === 'RECORD') return;
     const tracks = [...trackIndices];
-    this.dropBaseline = this.getAudioDropCounts();
     this.tape.beginJournal();
     this.takeUndo = {
       tape: this.tape,

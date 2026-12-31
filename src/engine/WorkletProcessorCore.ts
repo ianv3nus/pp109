@@ -95,6 +95,8 @@ export interface WorkletProcessorCoreOptions {
   realtimeMixdownBatchFrames?: number;
   /** Fixed capacity in frames per channel of the realtime mixdown staging ring (default: 32768). */
   realtimeMixdownRingCapacity?: number;
+  /** Fija cuántas veces por segundo se envían medidores, sin importar el perfil. */
+  telemetryRateHz?: number;
 }
 
 export type WorkletInboundMessage =
@@ -513,6 +515,7 @@ export class WorkletProcessorCore {
   private errorCount = 0;
   private totalDeviceSamplesProcessed = 0;
   private samplesSinceLastTelemetry = 0;
+  private readonly telemetryRateOverrideHz: number | undefined;
   private telemetryIntervalSamples: number;
   private performanceProfile: PerformanceProfileId = DEFAULT_PERFORMANCE_PROFILE;
   private readonly perfTracker: PerformanceInstrumentationTracker;
@@ -706,9 +709,10 @@ export class WorkletProcessorCore {
     this.isIdentityRate = Math.abs(this.deviceSampleRate - this.projectSampleRate) < 0.5;
     const initProfileSpec = resolvePerformanceProfile(options?.performanceProfile);
     this.performanceProfile = initProfileSpec.id;
+    this.telemetryRateOverrideHz = options?.telemetryRateHz;
     this.telemetryIntervalSamples = Math.max(
       512,
-      Math.floor(this.deviceSampleRate / initProfileSpec.telemetryRateHz)
+      Math.floor(this.deviceSampleRate / (this.telemetryRateOverrideHz ?? initProfileSpec.telemetryRateHz))
     );
     const perfInitEnabled = Boolean(options?.performanceInstrumentationEnabled);
     this.perfTracker = new PerformanceInstrumentationTracker(
@@ -1001,7 +1005,7 @@ export class WorkletProcessorCore {
     this.performanceProfile = spec.id;
     this.telemetryIntervalSamples = Math.max(
       512,
-      Math.floor(this.deviceSampleRate / spec.telemetryRateHz)
+      Math.floor(this.deviceSampleRate / (this.telemetryRateOverrideHz ?? spec.telemetryRateHz))
     );
     this.perfTracker.setProfile(spec.id);
     this.kernel.setPerformanceProfile(spec.id);

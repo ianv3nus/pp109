@@ -30,7 +30,7 @@ export const DspLoadMeter: React.FC = React.memo(() => {
         return;
       }
       const num = (key: string) => Number(status[key]) || 0;
-      const total = num('underruns') + num('captureSabStaleDrops') + num('renderSabOverflowDrops');
+      const total = num('underruns') + num('overruns') + num('captureSabStaleDrops') + num('renderSabOverflowDrops');
       const now = Date.now();
       if (!startedAt.current) startedAt.current = now;
       // Los primeros segundos tras conectar no cuentan: la placa todavía se está estabilizando.

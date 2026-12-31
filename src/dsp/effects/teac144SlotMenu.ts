@@ -11,6 +11,7 @@ export const CHANNEL_SLOT_EFFECTS = [
   'boss-sd1',
   'zvex-woolly-mammoth',
   'mxr-micro-amp',
+  'line-transformer',
 ] as const;
 
 /** Envíos FX 1 y FX 2 del máster: solo efectos estéreo. */
@@ -28,7 +29,7 @@ export const MASTER_FX_EFFECTS = [
 ] as const;
 
 /** Inserts estéreo del master (L/R): los mismos efectos estéreo más el limitador. */
-export const MASTER_INSERT_EFFECTS = [...MASTER_FX_EFFECTS, 'brickwall-limiter'] as const;
+export const MASTER_INSERT_EFFECTS = [...MASTER_FX_EFFECTS, 'line-transformer', 'brickwall-limiter'] as const;
 
 /** Nombres cortos para que entren en las columnas del mezclador. */
 export const SLOT_EFFECT_NAMES: Record<string, string> = {
@@ -38,6 +39,7 @@ export const SLOT_EFFECT_NAMES: Record<string, string> = {
   'boss-sd1': 'BOSS SD-1 Drive',
   'zvex-woolly-mammoth': 'Woolly Mammoth',
   'mxr-micro-amp': 'MXR Micro Amp',
+  'line-transformer': 'True Iron',
   'boss-rv3': 'BOSS RV-3 Reverb',
   'ehx-holy-grail': 'Holy Grail Reverb',
   'yamaha-spx90': 'Yamaha SPX90',
