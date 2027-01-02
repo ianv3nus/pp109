@@ -1063,7 +1063,7 @@ export const UNIVERSAL_PROCESSOR_CATALOG: readonly UniversalProcessorDescriptor[
       { key: 'mode', label: 'Modo', min: 0, max: 1, step: 1, defaultValue: 0, unit: '', valueLabels: ['Limit', 'Expand'] },
       { key: 'detector', label: 'Detector', min: 0, max: 2, step: 1, defaultValue: 1, unit: '', valueLabels: ['Average', 'Peak', 'Gate'] },
       { key: 'source', label: 'Fuente', min: 0, max: 1, step: 1, defaultValue: 0, unit: '', valueLabels: ['Interna', 'De-ess / FM'] },
-      { key: 'thresholdDb', label: 'Threshold', min: -40, max: 12, step: 0.5, defaultValue: -12, unit: 'dB' },
+      { key: 'thresholdDb', label: 'Threshold', min: -40, max: 20, step: 0.5, defaultValue: -12, unit: 'dB' },
       { key: 'releaseSec', label: 'Release', min: 0.05, max: 5, step: 0.05, defaultValue: 0.25, unit: 's' },
       { key: 'rangeDb', label: 'Range', min: 0, max: 60, step: 1, defaultValue: 60, unit: 'dB' },
       { key: 'outputDb', label: 'Output', min: -15, max: 15, step: 0.5, defaultValue: -6, unit: 'dB' },

@@ -198,7 +198,7 @@ export interface DynaMiteParams {
 /**
  * Valley People Dyna-mite (modelo 430, hacia 1981). Modos, detectores, relaciones y rangos según el
  * manual: Limit ∞:1 (en Gate, limitación negativa 1:-20), Expand 1:2 (en Gate, 1:20), ataque de
- * unos 50 µs en Peak y Gate y más lento en Average. La curva de de-ess es una aproximación y no
+ * unos 50 µs en Peak y Gate y de 1 a 15 ms según la señal en Average. La curva de de-ess es una aproximación y no
  * se ofrece la entrada externa, que acá no existe.
  */
 export class DynaMiteDsp {
@@ -212,7 +212,7 @@ export class DynaMiteDsp {
 
   constructor(private readonly sampleRate: number) {
     this.fast = coeff(0.00005, sampleRate);
-    this.slow = coeff(0.008, sampleRate);
+    this.slow = coeff(0.005, sampleRate);
     this.low = 1 - Math.exp((-2 * Math.PI * 5000) / sampleRate);
   }
 
@@ -248,7 +248,9 @@ export class DynaMiteDsp {
     target = Math.min(target, p.rangeDb);
 
     const step = 20 / (Math.max(0.05, p.releaseSec) * this.sampleRate);
-    const attack = detector === 0 ? this.slow : this.fast;
+    // En Average el ataque depende del programa: cuanto más grande el salto, más corto.
+    const jump = clamp(Math.abs(target - this.reduction) / 20, 0, 1);
+    const attack = detector === 0 ? coeff(0.008 - 0.0075 * jump, this.sampleRate) : this.fast;
     // En Limit ataca al aumentar la reducción; en Expand, al abrirse.
     const attacking = expand ? target < this.reduction : target > this.reduction;
     if (attacking) this.reduction += (target - this.reduction) * attack;

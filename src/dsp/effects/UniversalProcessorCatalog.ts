@@ -998,7 +998,7 @@ export class UniversalDspProcessorInstance implements DspProcessorInstance {
         this.dynaMiteParams.mode = this.clampParam('mode', 0, 1, 0);
         this.dynaMiteParams.detector = this.clampParam('detector', 0, 2, 1);
         this.dynaMiteParams.source = this.clampParam('source', 0, 1, 0);
-        this.dynaMiteParams.thresholdDb = this.clampParam('thresholdDb', -40, 12, -12);
+        this.dynaMiteParams.thresholdDb = this.clampParam('thresholdDb', -40, 20, -12);
         this.dynaMiteParams.releaseSec = this.clampParam('releaseSec', 0.05, 5, 0.25);
         this.dynaMiteParams.rangeDb = this.clampParam('rangeDb', 0, 60, 60);
         this.dynaMiteParams.outputDb = this.clampParam('outputDb', -15, 15, -6);
