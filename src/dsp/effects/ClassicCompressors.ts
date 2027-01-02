@@ -60,7 +60,9 @@ export interface LevelLocParams {
  * de Black Lion (la mezcla en paralelo la aplica el efecto).
  *  - Control por realimentación: el rectificador mira la señal ya atenuada y carga un capacitor.
  *  - Atenuador a FET: agrega segundo armónico, más cuanto más está atenuando.
- *  - Etapas a transistor: recorte suave y asimétrico; acoples y transformadores: pasa-altos.
+ *  - Etapas a transistor: recorte suave y asimétrico.
+ *  - Transformadores de entrada y salida: saturan primero los graves (el de entrada va antes del
+ *    control de nivel) y, junto con los acoples, recortan los subgraves.
  * De la hoja de Shure: salida casi constante hasta 40 dB, ataque de 500 µs y recuperación de
  * 700 ms (hasta 2 dB del valor final, para 20 dB), tres distancias a 6 dB y hasta 3 % de distorsión.
  * El umbral absoluto y la forma de la distorsión son aproximaciones: no se midió contra un equipo.
@@ -71,6 +73,8 @@ export class LevelLocDsp {
   private hpOutL = 0;
   private hpInR = 0;
   private hpOutR = 0;
+  private readonly inputIron: Transformer[];
+  private readonly outputIron: Transformer[];
   private readonly attack: number;
   private readonly release: number;
   private readonly highPass: number;
@@ -82,6 +86,9 @@ export class LevelLocDsp {
     this.attack = coeff(0.00025 / settle, sampleRate);
     this.release = coeff(0.7 / settle, sampleRate);
     this.highPass = Math.exp((-2 * Math.PI * 30) / sampleRate);
+    const iron = 1 - Math.exp((-2 * Math.PI * 120) / sampleRate);
+    this.inputIron = [new Transformer(4, iron), new Transformer(4, iron)];
+    this.outputIron = [new Transformer(3.5, iron), new Transformer(3.5, iron)];
   }
 
   public reset(): void {
@@ -90,14 +97,15 @@ export class LevelLocDsp {
     this.hpOutL = 0;
     this.hpInR = 0;
     this.hpOutR = 0;
+    for (const iron of [...this.inputIron, ...this.outputIron]) iron.reset();
   }
 
   public process(inL: number, inR: number, p: LevelLocParams, out: StereoSamplePair): void {
     const drive = dbToLin(p.inputDb);
     const attenuation = dbToLin(-this.reduction);
     // Señal después del FET, que es la que miran el rectificador y las etapas siguientes.
-    const l = inL * drive * attenuation;
-    const r = inR * drive * attenuation;
+    const l = this.inputIron[0].process(inL) * drive * attenuation;
+    const r = this.inputIron[1].process(inR) * drive * attenuation;
 
     const threshold = -12 - 6 * Math.round(clamp(p.distance, 0, 2));
     const excess = peakDb(Math.max(Math.abs(l), Math.abs(r))) - threshold;
@@ -115,8 +123,33 @@ export class LevelLocDsp {
     this.hpInR = yr;
 
     const trim = dbToLin(p.outputDb);
-    out.left = this.hpOutL * trim;
-    out.right = this.hpOutR * trim;
+    out.left = this.outputIron[0].process(this.hpOutL) * trim;
+    out.right = this.outputIron[1].process(this.hpOutR) * trim;
+  }
+}
+
+/**
+ * El núcleo se satura según el flujo, que crece cuando baja la frecuencia: solo se satura la
+ * parte grave (bajo 120 Hz) y el resto pasa limpio. No hay datos del transformador original.
+ */
+class Transformer {
+  private low = 0;
+  private readonly ceiling: number;
+
+  constructor(
+    ceiling: number,
+    private readonly k: number
+  ) {
+    this.ceiling = NOMINAL_0VU_INTERNAL * ceiling;
+  }
+
+  public reset(): void {
+    this.low = 0;
+  }
+
+  public process(x: number): number {
+    this.low += (x - this.low) * this.k;
+    return x - this.low + this.ceiling * Math.tanh(this.low / this.ceiling);
   }
 }
 
