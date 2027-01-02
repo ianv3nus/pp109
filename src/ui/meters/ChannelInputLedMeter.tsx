@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   formatMeterDb,
+  METER_CALIBRATION,
   StageMeterTelemetry,
   zeroVuRelativePeakToDbfs,
 } from '../../dsp/metering/ChannelMeter';
@@ -23,7 +24,8 @@ export interface InputLedSegmentDef {
 }
 
 /**
- * Escala LED vertical calibrada para nivel INPUT (pre-fader / pre-EQ / pre-grabación):
+ * Escala LED vertical con las etiquetas y zonas de color del VU (ámbar a -6 VU, rojo desde 0 VU;
+ * los umbrales están en dBFS). Nivel INPUT (pre-fader / pre-EQ / pre-grabación):
  *  - 0 VU nominal (-20.0 dBFS pico interno) corresponde al LED verde `-20`
  *  - +20 dB de headroom hasta 0 dBFS / saturación (`CLIP`)
  */
@@ -44,35 +46,35 @@ export const INPUT_LED_SEGMENTS: ReadonlyArray<InputLedSegmentDef> = [
   },
   {
     id: '-6',
-    scaleLabel: '-6',
+    scaleLabel: '+14',
     thresholdDb: -6.05,
-    litColor: 'var(--case-accent)',
-    dimColor: 'rgba(224, 122, 31, 0.20)',
+    litColor: 'var(--case-vu-red)',
+    dimColor: 'rgba(191, 38, 27, 0.20)',
   },
   {
     id: '-10',
     thresholdDb: -10,
-    litColor: 'var(--case-accent)',
-    dimColor: 'rgba(224, 122, 31, 0.18)',
+    litColor: 'var(--case-vu-red)',
+    dimColor: 'rgba(191, 38, 27, 0.20)',
   },
   {
     id: '-14',
     thresholdDb: -14,
-    litColor: 'var(--case-accent-2)',
-    dimColor: 'rgba(217, 155, 38, 0.18)',
+    litColor: 'var(--case-vu-red)',
+    dimColor: 'rgba(191, 38, 27, 0.20)',
   },
   {
     id: '-20',
     scaleLabel: '0VU',
     thresholdDb: -20,
-    litColor: 'var(--case-ok)',
-    dimColor: 'rgba(37, 133, 75, 0.22)',
+    litColor: 'var(--case-vu-red)',
+    dimColor: 'rgba(191, 38, 27, 0.20)',
   },
   {
     id: '-26',
     thresholdDb: -26,
-    litColor: 'var(--case-ok)',
-    dimColor: 'rgba(37, 133, 75, 0.18)',
+    litColor: 'var(--case-accent-2)',
+    dimColor: 'rgba(217, 155, 38, 0.18)',
   },
   {
     id: '-32',
@@ -82,7 +84,7 @@ export const INPUT_LED_SEGMENTS: ReadonlyArray<InputLedSegmentDef> = [
   },
   {
     id: '-40',
-    scaleLabel: '-40',
+    scaleLabel: '-20',
     thresholdDb: -40,
     litColor: 'var(--case-ok)',
     dimColor: 'rgba(37, 133, 75, 0.15)',
@@ -94,6 +96,12 @@ export const INPUT_LED_SEGMENTS: ReadonlyArray<InputLedSegmentDef> = [
     dimColor: 'rgba(37, 133, 75, 0.14)',
   },
 ];
+
+/** Colores del modo de bajo consumo, con las mismas zonas que los normales. */
+export function ecoLedColor(segment: { id: string; isClip?: boolean }): string {
+  if (segment.isClip || ['-3', '-6', '-10', '-14', '-20'].includes(segment.id)) return '#ef4444';
+  return segment.id === '-26' ? '#eab308' : '#22c55e';
+}
 
 export interface ComputedLedMeterState {
   instantDb: number;
@@ -386,7 +394,7 @@ export const ChannelInputLedMeter: React.FC<ChannelInputLedMeterProps> = React.m
   const readoutText = computed.clipLit
     ? 'CLIP'
     : Number.isFinite(computed.instantDb) && computed.instantDb > -59.5
-      ? formatMeterDb(computed.instantDb)
+      ? formatMeterDb(computed.instantDb - METER_CALIBRATION.zeroVuDbfsPeakReference)
       : '-∞';
 
   return (
@@ -421,11 +429,7 @@ export const ChannelInputLedMeter: React.FC<ChannelInputLedMeterProps> = React.m
         <div className="w-[10px] flex flex-col justify-between gap-[1.5px] py-[1px]">
           {computed.segments.map((seg) => {
             const active = seg.lit || seg.peakHold;
-            const ecoLitColor = seg.isClip || seg.id === '-3'
-              ? '#ef4444'
-              : seg.id === '-6' || seg.id === '-10' || seg.id === '-14'
-                ? '#eab308'
-                : '#22c55e';
+            const ecoLitColor = ecoLedColor(seg);
             return (
               <span
                 key={seg.id}

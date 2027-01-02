@@ -16029,8 +16029,10 @@ export class AudioEngine {
         `Dispositivo ausente en CH ${md.channelNumber}: "${md.deviceLabel}" (Entrada física ${md.physicalChannel}).`
     );
 
+    // Un dispositivo apagado o desenchufado no impide abrir: el proyecto ya está cargado
+    // y la asignación de entradas queda guardada para cuando vuelva.
     return {
-      ok: missingDevices.length === 0,
+      ok: true,
       missingDevices,
       warnings,
     };
@@ -21244,6 +21246,7 @@ export class AudioEngine {
           }
         }
 
+        bounceTransport.setWowFlutterEnabled(false);
         bounceTransport.pressPlay();
 
         rendered = renderKernelOffline({

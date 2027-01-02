@@ -25,14 +25,13 @@ export function parsePercentToUnit(raw: string): number | null {
 }
 
 export function formatPanEditValue(val: number): string {
-  if (Math.abs(val) < 0.04) return 'C';
+  if (Math.abs(val) < 0.005) return 'C';
   const scaled = Number((Math.abs(val) * 10).toFixed(1));
   return val < 0 ? `L${scaled}` : `R${scaled}`;
 }
 
 export function formatPanDisplayText(val: number): string {
-  if (Math.abs(val) < 0.04) return 'C';
-  return val < 0 ? `L${Math.round(-val * 10)}` : `R${Math.round(val * 10)}`;
+  return formatPanEditValue(val);
 }
 
 export function parsePanInput(raw: string): number | null {

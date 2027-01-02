@@ -1434,12 +1434,13 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
                   min={-1}
                   max={1}
                   defaultValue={0}
-                  step={0.05}
+                  step={0.01}
+                  detentWidth={0.015}
                   capColor={hostMachineId === 'tascam-246' ? 'dark' : 'dark-blue'}
                   size="xs"
                   centerDetent
                   disabled={state.auxMode === 'off'}
-                  formatValue={(v) => (Math.abs(v) < 0.04 ? 'C' : v < 0 ? `L${Math.round(-v * 10)}` : `R${Math.round(v * 10)}`)}
+                  formatValue={formatPanEditValue}
                   formatEditValue={formatPanEditValue}
                   parseValue={parsePanInput}
                   onChange={(v) => patch({ auxPan: v })}
@@ -1469,12 +1470,13 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
                   min={-1}
                   max={1}
                   defaultValue={0}
-                  step={0.05}
+                  step={0.01}
+                  detentWidth={0.015}
                   capColor={hostMachineId === 'tascam-246' ? 'dark' : 'dark-blue'}
                   size="xs"
                   centerDetent
                   disabled={(state.aux2Mode ?? 'off') === 'off'}
-                  formatValue={(v) => (Math.abs(v) < 0.04 ? 'C' : v < 0 ? `L${Math.round(-v * 10)}` : `R${Math.round(v * 10)}`)}
+                  formatValue={formatPanEditValue}
                   formatEditValue={formatPanEditValue}
                   parseValue={parsePanInput}
                   onChange={(v) => patch({ aux2Pan: v })}
@@ -1540,12 +1542,13 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
                   min={-1}
                   max={1}
                   defaultValue={0}
-                  step={0.05}
+                  step={0.01}
+                  detentWidth={0.015}
                   capColor={hostMachineId === 'teac-144' ? 'green' : 'dark-blue'}
                   size="xs"
                   centerDetent
                   disabled={state.auxMode === 'off'}
-                  formatValue={(v) => (Math.abs(v) < 0.04 ? 'C' : v < 0 ? `L${Math.round(-v * 10)}` : `R${Math.round(v * 10)}`)}
+                  formatValue={formatPanEditValue}
                   formatEditValue={formatPanEditValue}
                   parseValue={parsePanInput}
                   onChange={(v) => patch({ auxPan: v })}
@@ -1711,11 +1714,12 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
               min={-1}
               max={1}
               defaultValue={0}
-              step={0.04}
+              step={0.01}
+              detentWidth={0.015}
               capColor="amber"
               size="xs"
               centerDetent
-              formatValue={(v) => (Math.abs(v) < 0.04 ? 'C' : v < 0 ? `L${Math.round(-v * 10)}` : `R${Math.round(v * 10)}`)}
+              formatValue={formatPanEditValue}
               formatEditValue={formatPanEditValue}
               parseValue={parsePanInput}
               onChange={(v) => patch({ pan: v })}
@@ -1873,11 +1877,12 @@ export const ChannelStrip244: React.FC<ChannelStrip244Props> = React.memo(({
               min={-1}
               max={1}
               defaultValue={0}
-              step={0.04}
+              step={0.01}
+              detentWidth={0.015}
               capColor={hostMachineId === 'teac-144' ? 'green' : hostMachineId === 'tascam-246' ? 'dark' : 'dark-blue'}
               size="xs"
               centerDetent
-              formatValue={(v) => (Math.abs(v) < 0.04 ? 'C' : v < 0 ? `L${Math.round(-v * 10)}` : `R${Math.round(v * 10)}`)}
+              formatValue={formatPanEditValue}
               formatEditValue={formatPanEditValue}
               parseValue={parsePanInput}
               onChange={(v) => patch({ pan: v })}

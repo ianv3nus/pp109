@@ -109,6 +109,7 @@ export class TransportEngine {
   private loopOutMeters: number | null = null;
   private lastLoopWrapOutMeters: number | null = null;
   private mediumAdditionalWowFlutterPercent = 0;
+  private wowFlutterEnabled = true;
 
   constructor(
     totalLengthMeters: number,
@@ -342,6 +343,15 @@ export class TransportEngine {
   public setPitch(pitchFraction: number): void {
     const limit = this.transportConfig.pitchRangeFraction.value;
     this.pitchFraction = Math.max(-limit, Math.min(limit, pitchFraction));
+  }
+
+  /**
+   * Los renders que vuelven a grabar en la misma cinta (bounce) leen sin wow & flutter:
+   * cabezal de reproducción y de grabación ven la misma cinta, así que la copia no puede
+   * correrse respecto de las pistas de origen. La oscilación se escucha después, al reproducir.
+   */
+  public setWowFlutterEnabled(enabled: boolean): void {
+    this.wowFlutterEnabled = enabled;
   }
 
   public setMediumWowFlutterPercent(additionalPercent: number): void {
@@ -602,8 +612,9 @@ export class TransportEngine {
       this.state === 'SETTLING';
     let instantWowFlutterFactor = 1;
     if (needsWowSin) {
-      const effectiveWfPercent =
-        cfg.wowFlutterPeakDinPercent.value + this.mediumAdditionalWowFlutterPercent;
+      const effectiveWfPercent = this.wowFlutterEnabled
+        ? cfg.wowFlutterPeakDinPercent.value + this.mediumAdditionalWowFlutterPercent
+        : 0;
       const wowAmplitude = (effectiveWfPercent / 100) * 0.72;
       const flutterAmplitude = (effectiveWfPercent / 100) * 0.28;
       instantWowFlutterFactor =
@@ -841,8 +852,9 @@ export class TransportEngine {
     const nominalV = this.getActiveNominalSpeedMetersPerSec();
     const effectivePitch = !this.hasPitchEnableSwitch || this.pitchEnabled ? this.pitchFraction : 0;
     const targetPlayV = nominalV * (1 + effectivePitch);
-    const effectiveWfPercent =
-      this.transportConfig.wowFlutterPeakDinPercent.value + this.mediumAdditionalWowFlutterPercent;
+    const effectiveWfPercent = this.wowFlutterEnabled
+      ? this.transportConfig.wowFlutterPeakDinPercent.value + this.mediumAdditionalWowFlutterPercent
+      : 0;
     const wowAmplitude = (effectiveWfPercent / 100) * 0.72;
     const flutterAmplitude = (effectiveWfPercent / 100) * 0.28;
     const dPhaseA = dt * 2 * Math.PI * 0.65;

@@ -1460,7 +1460,11 @@ export function findMissingHardwareDevices(
       missing.push({
         channelNumber: entry.channelNumber,
         deviceId: id,
-        deviceLabel: entry.audioInputDeviceLabel || id,
+        // Sin nombre guardado, el identificador interno no le dice nada a quien lo lee.
+        deviceLabel:
+          entry.audioInputDeviceLabel && entry.audioInputDeviceLabel !== id
+            ? entry.audioInputDeviceLabel
+            : 'placa sin conectar',
         physicalChannel: entry.audioInputChannel,
       });
     }

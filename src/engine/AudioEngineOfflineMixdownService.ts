@@ -341,6 +341,8 @@ export function prepareOfflineMixdownContext(
     offTransport.setTapeSpeedIps(host.transport.getTapeSpeedIps());
   }
   offTransport.setMediumWowFlutterPercent(getActiveMediumAdditionalWowFlutterPercent());
+  // Bounce en el mismo tramo: la copia tiene que quedar alineada con las pistas de origen.
+  if (options?.range?.ignorePitch) offTransport.setWowFlutterEnabled(false);
   // El mixdown no agrega color: las tomas ya lo tienen impreso, y el resto lo pondría el medio donde se grabe la mezcla.
   const offKernel = new Tascam244DspKernel(
     host.session.sampleRate,

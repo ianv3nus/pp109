@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   createIdleStageMeterTelemetry,
   formatMeterDb,
+  METER_CALIBRATION,
   StageMeterTelemetry,
 } from '../../dsp/metering/ChannelMeter';
 import type { EngineLiveTelemetry } from '../../engine/AudioEngine';
@@ -11,7 +12,7 @@ import {
   useLowPowerVisualMode,
 } from '../../app/useUiLiveTelemetry';
 import { useClipLatch } from './useClipLatch';
-import { computeLedMeterSignature, computeLedMeterState } from './ChannelInputLedMeter';
+import { computeLedMeterSignature, computeLedMeterState, ecoLedColor } from './ChannelInputLedMeter';
 
 export type MasterLedMeterMode = 'pre' | 'post';
 
@@ -279,7 +280,7 @@ export const MasterOutputLedMeter: React.FC<MasterOutputLedMeterProps> = React.m
   const readoutText = clipLit
     ? 'CLIP'
     : Number.isFinite(maxInstantDb) && maxInstantDb > -59.5
-      ? formatMeterDb(maxInstantDb)
+      ? formatMeterDb(maxInstantDb - METER_CALIBRATION.zeroVuDbfsPeakReference)
       : '-∞';
 
   const modeStageLabel = activeMode === 'pre' ? 'PRE-FADER' : 'POST-FADER';
@@ -325,7 +326,7 @@ export const MasterOutputLedMeter: React.FC<MasterOutputLedMeterProps> = React.m
         >
           <span className="w-[8px] text-center">L</span>
           <span className="w-[8px] text-center">R</span>
-          <span className="flex-1 text-right text-[5px]">dB</span>
+          <span className="flex-1 text-right text-[5px]">VU</span>
         </div>
 
         {/* Columnas LED L, R y escala calibrada */}
@@ -336,11 +337,7 @@ export const MasterOutputLedMeter: React.FC<MasterOutputLedMeterProps> = React.m
           >
             {shownLeft.segments.map((seg) => {
               const active = seg.lit || seg.peakHold;
-              const ecoLitColor = seg.isClip || seg.id === '-3'
-                ? '#ef4444'
-                : seg.id === '-6' || seg.id === '-10' || seg.id === '-14'
-                  ? '#eab308'
-                  : '#22c55e';
+              const ecoLitColor = ecoLedColor(seg);
               return (
                 <span
                   key={seg.id}
@@ -368,11 +365,7 @@ export const MasterOutputLedMeter: React.FC<MasterOutputLedMeterProps> = React.m
           >
             {shownRight.segments.map((seg) => {
               const active = seg.lit || seg.peakHold;
-              const ecoLitColor = seg.isClip || seg.id === '-3'
-                ? '#ef4444'
-                : seg.id === '-6' || seg.id === '-10' || seg.id === '-14'
-                  ? '#eab308'
-                  : '#22c55e';
+              const ecoLitColor = ecoLedColor(seg);
               return (
                 <span
                   key={seg.id}

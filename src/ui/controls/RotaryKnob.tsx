@@ -50,6 +50,8 @@ interface RotaryKnobProps {
   tickColor?: string;
   size?: 'xs' | 'sm' | 'md' | 'xl';
   centerDetent?: boolean;
+  /** Distancia al centro que se pega al centro; por defecto 2,5 % del recorrido. */
+  detentWidth?: number;
   darkPanel?: boolean;
   disabled?: boolean;
   formatValue?: (val: number) => string;
@@ -180,6 +182,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = React.memo(({
   tickColor,
   size = 'md',
   centerDetent = false,
+  detentWidth,
   darkPanel = false,
   disabled = false,
   formatValue,
@@ -254,7 +257,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = React.memo(({
       let next = Math.max(min, Math.min(max, raw));
       if (centerDetent && !stepped) {
         const mid = (min + max) / 2;
-        if (Math.abs(next - mid) < (max - min) * 0.025) {
+        if (Math.abs(next - mid) < (detentWidth ?? (max - min) * 0.025)) {
           next = mid;
         }
       }
@@ -265,7 +268,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = React.memo(({
       }
       return Number(next.toFixed(4));
     },
-    [min, max, step, centerDetent, stepped]
+    [min, max, step, centerDetent, detentWidth, stepped]
   );
 
   const clearPendingClickTimer = () => {
