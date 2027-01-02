@@ -56,42 +56,74 @@ export interface LevelLocParams {
 }
 
 /**
- * Shure Level-Loc M62 (1968). De la hoja del M62V: sobre el umbral la salida queda casi constante
- * hasta 40 dB, ataque de 500 µs y recuperación de 700 ms (ambos hasta 2 dB del valor final, para un
- * salto de 20 dB), y tres distancias separadas 6 dB ("18 o más" es la de umbral más bajo), con un
- * máximo de 3 % de distorsión. El nivel absoluto del umbral y la saturación
- * suave de la etapa de salida son una aproximación: no se midieron contra un equipo.
+ * Shure Level-Loc, modelo basado en el circuito del M62V, con el margen de entrada de la versión
+ * de Black Lion (la mezcla en paralelo la aplica el efecto).
+ *  - Control por realimentación: el rectificador mira la señal ya atenuada y carga un capacitor.
+ *  - Atenuador a FET: agrega segundo armónico, más cuanto más está atenuando.
+ *  - Etapas a transistor: recorte suave y asimétrico; acoples y transformadores: pasa-altos.
+ * De la hoja de Shure: salida casi constante hasta 40 dB, ataque de 500 µs y recuperación de
+ * 700 ms (hasta 2 dB del valor final, para 20 dB), tres distancias a 6 dB y hasta 3 % de distorsión.
+ * El umbral absoluto y la forma de la distorsión son aproximaciones: no se midió contra un equipo.
  */
 export class LevelLocDsp {
   private reduction = 0;
+  private hpInL = 0;
+  private hpOutL = 0;
+  private hpInR = 0;
+  private hpOutR = 0;
   private readonly attack: number;
   private readonly release: number;
+  private readonly highPass: number;
 
   constructor(sampleRate: number) {
     const settle = Math.log(20 / 2);
-    this.attack = coeff(0.0005 / settle, sampleRate);
+    // El rectificador solo carga cerca de los picos: con un tono, la constante tiene que ser
+    // la mitad para cumplir los 500 µs.
+    this.attack = coeff(0.00025 / settle, sampleRate);
     this.release = coeff(0.7 / settle, sampleRate);
+    this.highPass = Math.exp((-2 * Math.PI * 30) / sampleRate);
   }
 
   public reset(): void {
     this.reduction = 0;
+    this.hpInL = 0;
+    this.hpOutL = 0;
+    this.hpInR = 0;
+    this.hpOutR = 0;
   }
 
   public process(inL: number, inR: number, p: LevelLocParams, out: StereoSamplePair): void {
     const drive = dbToLin(p.inputDb);
-    const l = inL * drive;
-    const r = inR * drive;
+    const attenuation = dbToLin(-this.reduction);
+    // Señal después del FET, que es la que miran el rectificador y las etapas siguientes.
+    const l = inL * drive * attenuation;
+    const r = inR * drive * attenuation;
+
     const threshold = -12 - 6 * Math.round(clamp(p.distance, 0, 2));
-    const target = clamp(peakDb(Math.max(Math.abs(l), Math.abs(r))) - threshold, 0, 40);
-    this.reduction += (target - this.reduction) * (target > this.reduction ? this.attack : this.release);
-    // Bajo el umbral la ganancia es la misma en las tres distancias; por eso el nivel fijado sube
-    // 6 dB por paso (con salida en 0 dB: 18" = -12 VU, 12" = -6 VU, 6" = 0 VU).
-    const gain = dbToLin(12 - this.reduction);
-    const ceiling = NOMINAL_0VU_INTERNAL * 3;
+    const excess = peakDb(Math.max(Math.abs(l), Math.abs(r))) - threshold;
+    if (excess > 0) this.reduction = Math.min(40, this.reduction + excess * this.attack);
+    this.reduction -= this.reduction * this.release;
+
+    const bend = (0.04 * (this.reduction / 40)) / NOMINAL_0VU_INTERNAL;
+    const gain = dbToLin(12);
+    const yl = transistorStage((l + bend * l * l) * gain);
+    const yr = transistorStage((r + bend * r * r) * gain);
+    // El pasa-altos además quita la continua que deja la asimetría.
+    this.hpOutL = this.highPass * (this.hpOutL + yl - this.hpInL);
+    this.hpOutR = this.highPass * (this.hpOutR + yr - this.hpInR);
+    this.hpInL = yl;
+    this.hpInR = yr;
+
     const trim = dbToLin(p.outputDb);
-    out.left = ceiling * Math.tanh((l * gain) / ceiling) * trim;
-    out.right = ceiling * Math.tanh((r * gain) / ceiling) * trim;
+    out.left = this.hpOutL * trim;
+    out.right = this.hpOutR * trim;
   }
+}
+
+/** Recorte suave con un techo distinto para cada semiciclo. */
+function transistorStage(x: number): number {
+  const ceiling = NOMINAL_0VU_INTERNAL * (x >= 0 ? 3.2 : 2.6);
+  return ceiling * Math.tanh(x / ceiling);
 }
 
 export interface DynaMiteParams {

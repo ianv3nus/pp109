@@ -44,6 +44,46 @@ describe('Compresores clásicos', () => {
     expect(at(0, -40)).toBeCloseTo(at(2, -40), 1);
   });
 
+  it('Level-Loc: tiempos de la hoja y distorsión dentro del 3 %', () => {
+    const p = { inputDb: 0, distance: 1, outputDb: 0 };
+    const fx = new LevelLocDsp(SR);
+    const out = { left: 0, right: 0 };
+    const cycle: number[] = [];
+    const run = (inDb: number, seconds: number) => {
+      const n = Math.round(SR * seconds);
+      for (let i = 0; i < n; i++) {
+        const x = 0.1 * Math.pow(10, inDb / 20) * Math.sin((2 * Math.PI * 1000 * i) / SR);
+        fx.process(x, x, p, out);
+        if (i >= n - SR / 10) cycle.push(out.left);
+      }
+    };
+    const thd = (y: number[]) => {
+      let s = 0;
+      let c = 0;
+      let power = 0;
+      y.forEach((v, i) => {
+        s += v * Math.sin((2 * Math.PI * 1000 * i) / SR);
+        c += v * Math.cos((2 * Math.PI * 1000 * i) / SR);
+        power += v * v;
+      });
+      const fundamental = (2 * (s * s + c * c)) / (y.length * y.length);
+      return Math.sqrt(Math.max(0, power / y.length - fundamental) / fundamental);
+    };
+    const peak = (y: number[]) => Math.max(...y.map(Math.abs));
+    for (const inDb of [-6, 6, 18]) {
+      cycle.length = 0;
+      run(inDb, 1);
+      expect(thd(cycle)).toBeLessThan(0.03);
+    }
+    // Recuperación: 700 ms después de bajar 20 dB ya está a menos de 2 dB del valor final.
+    cycle.length = 0;
+    run(-2, 0.8);
+    const recovered = peak(cycle);
+    cycle.length = 0;
+    run(-2, 1);
+    expect(20 * Math.log10(peak(cycle) / recovered)).toBeLessThan(2);
+  });
+
   it('Dyna-mite: limita en Limit y atenúa lo bajo en Expand', () => {
     expect(level(new DynaMiteDsp(SR), mite, 6) - level(new DynaMiteDsp(SR), mite, -6)).toBeLessThan(1);
     const expand = { ...mite, mode: 1, detector: 2, outputDb: 0 };
