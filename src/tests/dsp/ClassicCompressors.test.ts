@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Dbx160Dsp, DynaMiteDsp, LevelLocDsp, type DynaMiteParams } from '../../dsp/effects/ClassicCompressors';
+import { Dbx160Dsp, DynaMiteDsp, LevelLocDsp, MxrDualLimiterDsp, type DynaMiteParams } from '../../dsp/effects/ClassicCompressors';
 import { isEffectOfferedInSlot } from '../../dsp/effects/teac144SlotMenu';
 import { getDefaultParamsForProcessor, UniversalDspProcessorInstance } from '../../dsp/effects/UniversalProcessorCatalog';
 
@@ -128,5 +128,20 @@ describe('Compresores clásicos', () => {
       }
       expect(energy).toBeGreaterThan(10);
     }
+  });
+
+  it('MXR 136: reproduce las curvas de la figura 3 del manual', () => {
+    // Figura 3: Output en +10, umbral en -5 (marcas), entrada en dB del panel (0 VU = +4).
+    const out = (inMark: number, ratio: number) =>
+      level(
+        new MxrDualLimiterDsp(SR),
+        { inputMarkDb: -5, outputMarkDb: 10, attackMs: 5, releaseMs: 500, ratio, link: 0 },
+        inMark - 4
+      ) + 4;
+    expect(out(-20, 1)).toBeCloseTo(-5, 0);
+    expect(out(5, 1)).toBeCloseTo(10, 0);
+    expect(out(15, 1)).toBeCloseTo(10, 0);
+    expect(out(0, 0)).toBeCloseTo(10, 0);
+    expect(out(20, 0)).toBeCloseTo(15, 0);
   });
 });

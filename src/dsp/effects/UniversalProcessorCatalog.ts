@@ -204,7 +204,7 @@ export class UniversalDspProcessorInstance implements DspProcessorInstance {
     thresholdDb: -8, ratio: 3, outputDb: 2, overEasy: 1, gateDb: -60, gateRate: 0, peakStopDb: 22,
   };
   private readonly mxrParams: MxrDualLimiterParams = {
-    inputDb: 6, outputDb: 0, attackMs: 2, releaseMs: 300, ratio: 0, link: 0,
+    inputMarkDb: 0, outputMarkDb: 4, attackMs: 5, releaseMs: 500, ratio: 0, link: 0,
   };
   private readonly cle500Params: Cle500Params = { inputDb: 6, tightness: 0.5, outputDb: 0 };
   private readonly dbx160Params: Dbx160Params = { thresholdDb: -10, ratio: 4, outputDb: 3 };
@@ -967,10 +967,10 @@ export class UniversalDspProcessorInstance implements DspProcessorInstance {
         break;
       case 'mxr-dual-limiter':
         if (!this.mxrLimiter) this.mxrLimiter = new MxrDualLimiterDsp(this.sampleRate);
-        this.mxrParams.inputDb = this.clampParam('inputDb', -12, 30, 6);
-        this.mxrParams.outputDb = this.clampParam('outputDb', -24, 12, 0);
-        this.mxrParams.attackMs = this.clampParam('attackMs', 0.1, 30, 2);
-        this.mxrParams.releaseMs = this.clampParam('releaseMs', 50, 2000, 300);
+        this.mxrParams.inputMarkDb = this.clampParam('inputMarkDb', -30, 10, 0);
+        this.mxrParams.outputMarkDb = this.clampParam('outputMarkDb', -30, 10, 4);
+        this.mxrParams.attackMs = this.clampParam('attackMs', 0.5, 50, 5);
+        this.mxrParams.releaseMs = this.clampParam('releaseMs', 100, 5000, 500);
         this.mxrParams.ratio = this.clampParam('ratio', 0, 1, 0);
         this.mxrParams.link = this.clampParam('link', 0, 1, 0);
         break;

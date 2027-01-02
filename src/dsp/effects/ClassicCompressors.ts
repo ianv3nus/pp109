@@ -331,8 +331,10 @@ function peakStop(x: number, ceiling: number): number {
 }
 
 export interface MxrDualLimiterParams {
-  inputDb: number;
-  outputDb: number;
+  /** Marca del panel, +10..-30 dB: nivel desde el que limita (en infinito). */
+  inputMarkDb: number;
+  /** Marca del panel, -30..+10 dB: nivel de salida máximo continuo (en infinito). */
+  outputMarkDb: number;
   attackMs: number;
   releaseMs: number;
   /** 0 = 4:1, 1 = infinito:1. */
@@ -341,37 +343,95 @@ export interface MxrDualLimiterParams {
   link: number;
 }
 
+/** Las marcas son dB sobre 0,775 V; se toma 0 VU = +4. */
+const MXR_0VU_MARK = 4;
+
+/** Detector de onda completa que retiene el pico: así no ondula con los graves. */
+class PeakHold {
+  private current = 0;
+  private previous = 0;
+  private count = 0;
+
+  constructor(private readonly window: number) {}
+
+  public reset(): void {
+    this.current = 0;
+    this.previous = 0;
+    this.count = 0;
+  }
+
+  public process(rectified: number): number {
+    if (++this.count >= this.window) {
+      this.previous = this.current;
+      this.current = 0;
+      this.count = 0;
+    }
+    this.current = Math.max(this.current, rectified);
+    return Math.max(this.current, this.previous);
+  }
+}
+
+/** Reducción (dB) para un nivel sobre el umbral, según las curvas de la figura 3 del manual. */
+function mxrReduction(overDb: number, infinite: boolean): number {
+  // En 4:1 la curva arranca un poco antes: el manual la hace cruzar la de infinito 5 dB arriba.
+  const over = infinite ? overDb : overDb + 5 / 3;
+  const knee = infinite ? 10 : 14;
+  const slope = infinite ? 1 : 0.75;
+  if (over <= -knee / 2) return 0;
+  const reduction =
+    over >= knee / 2 ? over * slope : (slope * (over + knee / 2) ** 2) / (2 * knee);
+  return Math.min(24, reduction);
+}
+
 /**
- * MXR Dual Limiter 136: Input, Output, Attack y Release por canal, botón 4:1 / ∞:1 y enlace
- * estéreo o dual mono. Reduce por PWM, sin color propio. Los rangos de ataque y release y el
- * umbral fijo en 0 VU son aproximaciones.
+ * MXR Dual Limiter 136, según su manual: detector de onda completa tomado antes del VCA, pendiente
+ * 4:1 o infinita con codo suave, hasta 24 dB de limitación, ataque de 0,5 a 50 ms y recuperación de
+ * 0,1 a 5 s. El ataque se alarga solo cuando el cambio pedido es de menos de 3 dB. El VCA por PWM a
+ * 250 kHz queda fuera de la banda de audio (menos de 0,1 % de distorsión), así que no agrega color.
  */
 export class MxrDualLimiterDsp {
   private reductionL = 0;
   private reductionR = 0;
+  private readonly holdL: PeakHold;
+  private readonly holdR: PeakHold;
 
-  constructor(private readonly sampleRate: number) {}
+  constructor(private readonly sampleRate: number) {
+    const window = Math.round(sampleRate * 0.025);
+    this.holdL = new PeakHold(window);
+    this.holdR = new PeakHold(window);
+  }
 
   public reset(): void {
     this.reductionL = 0;
     this.reductionR = 0;
+    this.holdL.reset();
+    this.holdR.reset();
   }
 
   public process(inL: number, inR: number, p: MxrDualLimiterParams, out: StereoSamplePair): void {
-    const drive = dbToLin(p.inputDb);
-    const l = inL * drive;
-    const r = inR * drive;
-    const slope = Math.round(p.ratio) === 1 ? 1 : 0.75;
+    const peakL = this.holdL.process(Math.abs(inL));
+    const peakR = this.holdR.process(Math.abs(inR));
     const linked = Math.round(p.link) === 0;
-    const both = Math.max(Math.abs(l), Math.abs(r));
-    const targetL = Math.max(0, peakDb(linked ? both : Math.abs(l))) * slope;
-    const targetR = Math.max(0, peakDb(linked ? both : Math.abs(r))) * slope;
-    const attack = coeff(p.attackMs / 1000, this.sampleRate);
-    const release = coeff(p.releaseMs / 1000, this.sampleRate);
-    this.reductionL += (targetL - this.reductionL) * (targetL > this.reductionL ? attack : release);
-    this.reductionR += (targetR - this.reductionR) * (targetR > this.reductionR ? attack : release);
-    out.left = l * dbToLin(p.outputDb - this.reductionL);
-    out.right = r * dbToLin(p.outputDb - this.reductionR);
+    const both = Math.max(peakL, peakR);
+    const infinite = Math.round(p.ratio) === 1;
+    const threshold = p.inputMarkDb - MXR_0VU_MARK;
+    const targetL = mxrReduction(peakDb(linked ? both : peakL) - threshold, infinite);
+    const targetR = mxrReduction(peakDb(linked ? both : peakR) - threshold, infinite);
+    this.reductionL = this.follow(this.reductionL, targetL, p);
+    this.reductionR = this.follow(this.reductionR, targetR, p);
+    // Ganancia total bajo el umbral = marca de salida menos marca de entrada.
+    const gain = p.outputMarkDb - p.inputMarkDb;
+    out.left = inL * dbToLin(gain - this.reductionL);
+    out.right = inR * dbToLin(gain - this.reductionR);
+  }
+
+  private follow(reduction: number, target: number, p: MxrDualLimiterParams): number {
+    const delta = target - reduction;
+    // Cambios chicos: de 10 ms (perilla en el mínimo) a 50 ms (en el máximo).
+    const small = 10 + ((p.attackMs - 0.5) * 40) / 49.5;
+    const ms = delta <= 0 ? p.releaseMs : delta > 3 ? p.attackMs : Math.max(p.attackMs, small);
+    // Los tiempos del panel se toman como el 90 % del recorrido.
+    return reduction + delta * coeff(ms / 1000 / Math.LN10, this.sampleRate);
   }
 }
 
