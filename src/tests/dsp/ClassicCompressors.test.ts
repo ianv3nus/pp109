@@ -36,6 +36,14 @@ describe('Compresores clásicos', () => {
     expect(Math.abs(b - a)).toBeLessThan(2);
   });
 
+  it('Level-Loc: cada distancia mueve 6 dB el nivel fijado y no la ganancia bajo el umbral', () => {
+    const at = (distance: number, inDb: number) =>
+      level(new LevelLocDsp(SR), { inputDb: 0, distance, outputDb: 0 }, inDb);
+    expect(at(0, 10) - at(1, 10)).toBeCloseTo(6, 0);
+    expect(at(1, 10) - at(2, 10)).toBeCloseTo(6, 0);
+    expect(at(0, -40)).toBeCloseTo(at(2, -40), 1);
+  });
+
   it('Dyna-mite: limita en Limit y atenúa lo bajo en Expand', () => {
     expect(level(new DynaMiteDsp(SR), mite, 6) - level(new DynaMiteDsp(SR), mite, -6)).toBeLessThan(1);
     const expand = { ...mite, mode: 1, detector: 2, outputDb: 0 };

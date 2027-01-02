@@ -56,9 +56,10 @@ export interface LevelLocParams {
 }
 
 /**
- * Shure Level-Loc M62 (1968). De la hoja de Shure: sobre el umbral la salida queda casi constante
+ * Shure Level-Loc M62 (1968). De la hoja del M62V: sobre el umbral la salida queda casi constante
  * hasta 40 dB, ataque de 500 µs y recuperación de 700 ms (ambos hasta 2 dB del valor final, para un
- * salto de 20 dB), y tres distancias separadas 6 dB. El nivel absoluto del umbral y la saturación
+ * salto de 20 dB), y tres distancias separadas 6 dB ("18 o más" es la de umbral más bajo), con un
+ * máximo de 3 % de distorsión. El nivel absoluto del umbral y la saturación
  * suave de la etapa de salida son una aproximación: no se midieron contra un equipo.
  */
 export class LevelLocDsp {
@@ -83,8 +84,9 @@ export class LevelLocDsp {
     const threshold = -12 - 6 * Math.round(clamp(p.distance, 0, 2));
     const target = clamp(peakDb(Math.max(Math.abs(l), Math.abs(r))) - threshold, 0, 40);
     this.reduction += (target - this.reduction) * (target > this.reduction ? this.attack : this.release);
-    // Con salida en 0 dB, lo que está en el umbral sale a -6 VU en las tres distancias.
-    const gain = dbToLin(-6 - threshold - this.reduction);
+    // Bajo el umbral la ganancia es la misma en las tres distancias; por eso el nivel fijado sube
+    // 6 dB por paso (con salida en 0 dB: 18" = -12 VU, 12" = -6 VU, 6" = 0 VU).
+    const gain = dbToLin(12 - this.reduction);
     const ceiling = NOMINAL_0VU_INTERNAL * 3;
     const trim = dbToLin(p.outputDb);
     out.left = ceiling * Math.tanh((l * gain) / ceiling) * trim;

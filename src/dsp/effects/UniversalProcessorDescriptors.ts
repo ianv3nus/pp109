@@ -1045,7 +1045,7 @@ export const UNIVERSAL_PROCESSOR_CATALOG: readonly UniversalProcessorDescriptor[
     defaultLatencySamples: 0,
     params: [
       { key: 'inputDb', label: 'Input Level', min: -12, max: 42, step: 0.5, defaultValue: 6, unit: 'dB' },
-      { key: 'distance', label: 'Distancia', min: 0, max: 2, step: 1, defaultValue: 1, unit: '', valueLabels: ['6 pulgadas', '12 pulgadas', '18 pulgadas'] },
+      { key: 'distance', label: 'Distancia', min: 0, max: 2, step: 1, defaultValue: 1, unit: '', valueLabels: ['6" o menos', '12"', '18" o más'] },
       { key: 'outputDb', label: 'Salida', min: -24, max: 12, step: 0.5, defaultValue: 0, unit: 'dB' },
       { key: 'mix', label: 'Mezcla', min: 0, max: 1, step: 0.02, defaultValue: 1, unit: '%' },
     ],
