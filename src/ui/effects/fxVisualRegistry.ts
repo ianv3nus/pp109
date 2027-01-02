@@ -1475,6 +1475,130 @@ const RAW_IDENTITIES: FxVisualIdentity[] = [
     }
   ),
   makeIdentity(
+    'dbx-160',
+    'dbx 160',
+    false,
+    {
+      chassisBg: '#25272b',
+      headerBg: '#141518',
+      accent: '#e8c24a',
+      accentInk: '#111317',
+      ledOn: '#5ee08a',
+      ledOff: '#152e1e',
+      finish: 'brushed',
+      bypassStyle: 'rack',
+      badgeText: 'dbx 160',
+    },
+    { capBg: '#1c1f24', pointerColor: '#f4f2ec', capShape: 'fluted' },
+    {
+      knobSize: 'sm',
+    }
+  ),
+  makeIdentity(
+    'shure-level-loc',
+    'Shure Level-Loc',
+    false,
+    {
+      chassisBg: '#4a4c45',
+      headerBg: '#303229',
+      accent: '#d9d4c0',
+      accentInk: '#111317',
+      ledOn: '#5ee08a',
+      ledOff: '#152e1e',
+      finish: 'brushed',
+      bypassStyle: 'rack',
+      badgeText: 'LEVEL-LOC',
+    },
+    { capBg: '#1c1f24', pointerColor: '#f4f2ec', capShape: 'fluted' },
+    {
+      knobSize: 'sm',
+      paramControls: { distance: 'button-bank' },
+    }
+  ),
+  makeIdentity(
+    'valley-dynamite',
+    'Valley People Dyna-mite',
+    false,
+    {
+      chassisBg: '#22262f',
+      headerBg: '#12151c',
+      accent: '#e06a3a',
+      accentInk: '#111317',
+      ledOn: '#5ee08a',
+      ledOff: '#152e1e',
+      finish: 'brushed',
+      bypassStyle: 'rack',
+      badgeText: 'DYNA-MITE',
+    },
+    { capBg: '#1c1f24', pointerColor: '#f4f2ec', capShape: 'fluted' },
+    {
+      knobSize: 'sm',
+      paramControls: { mode: 'button-bank', detector: 'button-bank', source: 'button-bank' },
+    }
+  ),
+  makeIdentity(
+    'dbx-166',
+    'dbx 166',
+    false,
+    {
+      chassisBg: '#25272b',
+      headerBg: '#141518',
+      accent: '#7fc4e8',
+      accentInk: '#111317',
+      ledOn: '#5ee08a',
+      ledOff: '#152e1e',
+      finish: 'brushed',
+      bypassStyle: 'rack',
+      badgeText: 'dbx 166',
+    },
+    { capBg: '#1c1f24', pointerColor: '#f4f2ec', capShape: 'fluted' },
+    {
+      knobSize: 'sm',
+      paramControls: { overEasy: 'button-bank', gateRate: 'button-bank' },
+    }
+  ),
+  makeIdentity(
+    'mxr-dual-limiter',
+    'MXR Dual Limiter',
+    false,
+    {
+      chassisBg: '#1c1d1f',
+      headerBg: '#0e0f10',
+      accent: '#e8e4d8',
+      accentInk: '#111317',
+      ledOn: '#5ee08a',
+      ledOff: '#152e1e',
+      finish: 'brushed',
+      bypassStyle: 'rack',
+      badgeText: 'MXR 136',
+    },
+    { capBg: '#1c1f24', pointerColor: '#f4f2ec', capShape: 'fluted' },
+    {
+      knobSize: 'sm',
+      paramControls: { ratio: 'button-bank', link: 'button-bank' },
+    }
+  ),
+  makeIdentity(
+    'be-cle-500',
+    'Broadcast Electronics CLE-500',
+    false,
+    {
+      chassisBg: '#5a5f66',
+      headerBg: '#383c42',
+      accent: '#e6b04a',
+      accentInk: '#111317',
+      ledOn: '#5ee08a',
+      ledOff: '#152e1e',
+      finish: 'brushed',
+      bypassStyle: 'rack',
+      badgeText: 'CLE-500',
+    },
+    { capBg: '#1c1f24', pointerColor: '#f4f2ec', capShape: 'fluted' },
+    {
+      knobSize: 'sm',
+    }
+  ),
+  makeIdentity(
     'boss-cs3',
     'BOSS CS-3 Compression Sustainer',
     true,

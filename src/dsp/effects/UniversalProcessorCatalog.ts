@@ -29,6 +29,20 @@ import {
   StudioCompressorDsp,
 } from './DynamicsProcessors';
 import {
+  Cle500Dsp,
+  Dbx160Dsp,
+  Dbx166Dsp,
+  MxrDualLimiterDsp,
+  type Cle500Params,
+  type Dbx166Params,
+  type MxrDualLimiterParams,
+  DynaMiteDsp,
+  LevelLocDsp,
+  type Dbx160Params,
+  type DynaMiteParams,
+  type LevelLocParams,
+} from './ClassicCompressors';
+import {
   BossFt2Dsp,
   DodFx13GonkulatorDsp,
   DodFx25Dsp,
@@ -180,6 +194,24 @@ export class UniversalDspProcessorInstance implements DspProcessorInstance {
   private lookaheadGain = 1;
   private simpleComp: SimpleCompressorDsp | null = null;
   private studioComp: StudioCompressorDsp | null = null;
+  private dbx160: Dbx160Dsp | null = null;
+  private levelLoc: LevelLocDsp | null = null;
+  private dynaMite: DynaMiteDsp | null = null;
+  private dbx166: Dbx166Dsp | null = null;
+  private mxrLimiter: MxrDualLimiterDsp | null = null;
+  private cle500: Cle500Dsp | null = null;
+  private readonly dbx166Params: Dbx166Params = {
+    thresholdDb: -8, ratio: 3, outputDb: 2, overEasy: 1, gateDb: -60, gateRate: 0, peakStopDb: 22,
+  };
+  private readonly mxrParams: MxrDualLimiterParams = {
+    inputDb: 6, outputDb: 0, attackMs: 2, releaseMs: 300, ratio: 0, link: 0,
+  };
+  private readonly cle500Params: Cle500Params = { inputDb: 6, tightness: 0.5, outputDb: 0 };
+  private readonly dbx160Params: Dbx160Params = { thresholdDb: -10, ratio: 4, outputDb: 3 };
+  private readonly levelLocParams: LevelLocParams = { inputDb: 6, distance: 1, outputDb: 0 };
+  private readonly dynaMiteParams: DynaMiteParams = {
+    mode: 0, detector: 1, source: 0, thresholdDb: -12, releaseSec: 0.25, rangeDb: 60, outputDb: -6,
+  };
   private brickwallLim: BrickwallLimiterDsp | null = null;
   private noiseGate: NoiseGateDsp | null = null;
   private dynamicExp: DynamicExpanderDsp | null = null;
@@ -923,6 +955,53 @@ export class UniversalDspProcessorInstance implements DspProcessorInstance {
         this.studioCompParams.makeupDb = this.clampParam('makeupDb', -6, 18, 3);
         this.studioCompParams.sidechainHpfHz = this.clampParam('sidechainHpfHz', 20, 250, 40);
         break;
+      case 'dbx-166':
+        if (!this.dbx166) this.dbx166 = new Dbx166Dsp(this.sampleRate);
+        this.dbx166Params.thresholdDb = this.clampParam('thresholdDb', -40, 20, -8);
+        this.dbx166Params.ratio = this.clampParam('ratio', 1, 40, 3);
+        this.dbx166Params.outputDb = this.clampParam('outputDb', -20, 20, 2);
+        this.dbx166Params.overEasy = this.clampParam('overEasy', 0, 1, 1);
+        this.dbx166Params.gateDb = this.clampParam('gateDb', -60, -10, -60);
+        this.dbx166Params.gateRate = this.clampParam('gateRate', 0, 1, 0);
+        this.dbx166Params.peakStopDb = this.clampParam('peakStopDb', 0, 22, 22);
+        break;
+      case 'mxr-dual-limiter':
+        if (!this.mxrLimiter) this.mxrLimiter = new MxrDualLimiterDsp(this.sampleRate);
+        this.mxrParams.inputDb = this.clampParam('inputDb', -12, 30, 6);
+        this.mxrParams.outputDb = this.clampParam('outputDb', -24, 12, 0);
+        this.mxrParams.attackMs = this.clampParam('attackMs', 0.1, 30, 2);
+        this.mxrParams.releaseMs = this.clampParam('releaseMs', 50, 2000, 300);
+        this.mxrParams.ratio = this.clampParam('ratio', 0, 1, 0);
+        this.mxrParams.link = this.clampParam('link', 0, 1, 0);
+        break;
+      case 'be-cle-500':
+        if (!this.cle500) this.cle500 = new Cle500Dsp(this.sampleRate);
+        this.cle500Params.inputDb = this.clampParam('inputDb', -20, 30, 6);
+        this.cle500Params.tightness = this.clampParam('tightness', 0, 1, 0.5);
+        this.cle500Params.outputDb = this.clampParam('outputDb', -18, 12, 0);
+        break;
+      case 'dbx-160':
+        if (!this.dbx160) this.dbx160 = new Dbx160Dsp(this.sampleRate);
+        this.dbx160Params.thresholdDb = this.clampParam('thresholdDb', -30, 20, -10);
+        this.dbx160Params.ratio = this.clampParam('ratio', 1, 40, 4);
+        this.dbx160Params.outputDb = this.clampParam('outputDb', -20, 20, 3);
+        break;
+      case 'shure-level-loc':
+        if (!this.levelLoc) this.levelLoc = new LevelLocDsp(this.sampleRate);
+        this.levelLocParams.inputDb = this.clampParam('inputDb', -12, 42, 6);
+        this.levelLocParams.distance = this.clampParam('distance', 0, 2, 1);
+        this.levelLocParams.outputDb = this.clampParam('outputDb', -24, 12, 0);
+        break;
+      case 'valley-dynamite':
+        if (!this.dynaMite) this.dynaMite = new DynaMiteDsp(this.sampleRate);
+        this.dynaMiteParams.mode = this.clampParam('mode', 0, 1, 0);
+        this.dynaMiteParams.detector = this.clampParam('detector', 0, 2, 1);
+        this.dynaMiteParams.source = this.clampParam('source', 0, 1, 0);
+        this.dynaMiteParams.thresholdDb = this.clampParam('thresholdDb', -40, 12, -12);
+        this.dynaMiteParams.releaseSec = this.clampParam('releaseSec', 0.05, 5, 0.25);
+        this.dynaMiteParams.rangeDb = this.clampParam('rangeDb', 0, 60, 60);
+        this.dynaMiteParams.outputDb = this.clampParam('outputDb', -15, 15, -6);
+        break;
       case 'boss-cs3':
         if (!this.bossCs3) this.bossCs3 = new BossCs3CompressorDsp(this.sampleRate);
         this.bossCs3.configure(
@@ -1267,6 +1346,12 @@ export class UniversalDspProcessorInstance implements DspProcessorInstance {
 
     this.simpleComp?.reset();
     this.studioComp?.reset();
+    this.dbx160?.reset();
+    this.dbx166?.reset();
+    this.mxrLimiter?.reset();
+    this.cle500?.reset();
+    this.levelLoc?.reset();
+    this.dynaMite?.reset();
     this.brickwallLim?.reset();
     this.noiseGate?.reset();
     this.dynamicExp?.reset();
@@ -1578,6 +1663,24 @@ export class UniversalDspProcessorInstance implements DspProcessorInstance {
         break;
       case 'studio-compressor':
         this.studioComp?.process(inL, inR, this.studioCompParams, wet);
+        break;
+      case 'dbx-166':
+        this.dbx166?.process(inL, inR, this.dbx166Params, wet);
+        break;
+      case 'mxr-dual-limiter':
+        this.mxrLimiter?.process(inL, inR, this.mxrParams, wet);
+        break;
+      case 'be-cle-500':
+        this.cle500?.process(inL, inR, this.cle500Params, wet);
+        break;
+      case 'dbx-160':
+        this.dbx160?.process(inL, inR, this.dbx160Params, wet);
+        break;
+      case 'shure-level-loc':
+        this.levelLoc?.process(inL, inR, this.levelLocParams, wet);
+        break;
+      case 'valley-dynamite':
+        this.dynaMite?.process(inL, inR, this.dynaMiteParams, wet);
         break;
       case 'boss-cs3':
         this.bossCs3?.process(inL, inR, this.cP0, wet);

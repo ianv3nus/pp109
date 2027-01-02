@@ -63,6 +63,12 @@ export type BuiltinUniversalProcessorType =
   | 'moog-mf102'
   | 'simple-compressor'
   | 'studio-compressor'
+  | 'dbx-160'
+  | 'dbx-166'
+  | 'mxr-dual-limiter'
+  | 'be-cle-500'
+  | 'shure-level-loc'
+  | 'valley-dynamite'
   | 'boss-cs3'
   | 'dod-fx84-milk-box'
   | 'opto-compressor'
@@ -1011,6 +1017,107 @@ export const UNIVERSAL_PROCESSOR_CATALOG: readonly UniversalProcessorDescriptor[
       { key: 'kneeDb', label: 'Knee', min: 0, max: 18, step: 0.5, defaultValue: 4, unit: 'dB' },
       { key: 'makeupDb', label: 'Makeup Gain', min: -6, max: 18, step: 0.5, defaultValue: 3, unit: 'dB' },
       { key: 'sidechainHpfHz', label: 'SC HPF', min: 20, max: 250, step: 5, defaultValue: 40, unit: 'Hz' },
+      { key: 'mix', label: 'Mezcla', min: 0, max: 1, step: 0.02, defaultValue: 1, unit: '%' },
+    ],
+  },
+  {
+    type: 'dbx-160',
+    name: 'dbx 160 (1976)',
+    category: 'dynamics',
+    description: 'Compresor VCA con detección RMS y codo duro. Threshold, relación (40 = infinito) y salida, como el original.',
+    stereoCapable: true,
+    channelCompatibility: 'mono-and-stereo',
+    defaultLatencySamples: 0,
+    params: [
+      { key: 'thresholdDb', label: 'Threshold', min: -30, max: 20, step: 0.5, defaultValue: -10, unit: 'dB' },
+      { key: 'ratio', label: 'Compression', min: 1, max: 40, step: 0.5, defaultValue: 4, unit: ':1' },
+      { key: 'outputDb', label: 'Output Gain', min: -20, max: 20, step: 0.5, defaultValue: 3, unit: 'dB' },
+      { key: 'mix', label: 'Mezcla', min: 0, max: 1, step: 0.02, defaultValue: 1, unit: '%' },
+    ],
+  },
+  {
+    type: 'shure-level-loc',
+    name: 'Shure Level-Loc M62 (1968)',
+    category: 'dynamics',
+    description: 'Nivelador de relación muy alta con tres distancias. Como en la versión de Black Lion, admite empujar la entrada hasta saturar y mezclar en paralelo.',
+    stereoCapable: true,
+    channelCompatibility: 'mono-and-stereo',
+    defaultLatencySamples: 0,
+    params: [
+      { key: 'inputDb', label: 'Input Level', min: -12, max: 42, step: 0.5, defaultValue: 6, unit: 'dB' },
+      { key: 'distance', label: 'Distancia', min: 0, max: 2, step: 1, defaultValue: 1, unit: '', valueLabels: ['6 pulgadas', '12 pulgadas', '18 pulgadas'] },
+      { key: 'outputDb', label: 'Salida', min: -24, max: 12, step: 0.5, defaultValue: 0, unit: 'dB' },
+      { key: 'mix', label: 'Mezcla', min: 0, max: 1, step: 0.02, defaultValue: 1, unit: '%' },
+    ],
+  },
+  {
+    type: 'valley-dynamite',
+    name: 'Valley People Dyna-mite (1981)',
+    category: 'dynamics',
+    description: 'Limitador, de-esser, expansor y compuerta con detector Average, Peak o Gate.',
+    stereoCapable: true,
+    channelCompatibility: 'mono-and-stereo',
+    defaultLatencySamples: 0,
+    params: [
+      { key: 'mode', label: 'Modo', min: 0, max: 1, step: 1, defaultValue: 0, unit: '', valueLabels: ['Limit', 'Expand'] },
+      { key: 'detector', label: 'Detector', min: 0, max: 2, step: 1, defaultValue: 1, unit: '', valueLabels: ['Average', 'Peak', 'Gate'] },
+      { key: 'source', label: 'Fuente', min: 0, max: 1, step: 1, defaultValue: 0, unit: '', valueLabels: ['Interna', 'De-ess / FM'] },
+      { key: 'thresholdDb', label: 'Threshold', min: -40, max: 12, step: 0.5, defaultValue: -12, unit: 'dB' },
+      { key: 'releaseSec', label: 'Release', min: 0.05, max: 5, step: 0.05, defaultValue: 0.25, unit: 's' },
+      { key: 'rangeDb', label: 'Range', min: 0, max: 60, step: 1, defaultValue: 60, unit: 'dB' },
+      { key: 'outputDb', label: 'Output', min: -15, max: 15, step: 0.5, defaultValue: -6, unit: 'dB' },
+      { key: 'mix', label: 'Mezcla', min: 0, max: 1, step: 0.02, defaultValue: 1, unit: '%' },
+    ],
+  },
+  {
+    type: 'dbx-166',
+    name: 'dbx 166',
+    category: 'dynamics',
+    description: 'Compresor/limitador estéreo con detección RMS, OverEasy, compuerta de 40 dB y PeakStop.',
+    stereoCapable: true,
+    channelCompatibility: 'mono-and-stereo',
+    defaultLatencySamples: 0,
+    params: [
+      { key: 'thresholdDb', label: 'Threshold', min: -40, max: 20, step: 0.5, defaultValue: -8, unit: 'dB' },
+      { key: 'ratio', label: 'Compression', min: 1, max: 40, step: 0.5, defaultValue: 3, unit: ':1' },
+      { key: 'outputDb', label: 'Output Gain', min: -20, max: 20, step: 0.5, defaultValue: 2, unit: 'dB' },
+      { key: 'overEasy', label: 'Codo', min: 0, max: 1, step: 1, defaultValue: 1, unit: '', valueLabels: ['Duro', 'OverEasy'] },
+      { key: 'gateDb', label: 'Gate (-60 = off)', min: -60, max: -10, step: 1, defaultValue: -60, unit: 'dB' },
+      { key: 'gateRate', label: 'Gate Rate', min: 0, max: 1, step: 1, defaultValue: 0, unit: '', valueLabels: ['Rápida', 'Lenta'] },
+      { key: 'peakStopDb', label: 'PeakStop', min: 0, max: 22, step: 0.5, defaultValue: 22, unit: 'dB' },
+      { key: 'mix', label: 'Mezcla', min: 0, max: 1, step: 0.02, defaultValue: 1, unit: '%' },
+    ],
+  },
+  {
+    type: 'mxr-dual-limiter',
+    name: 'MXR Dual Limiter 136',
+    category: 'dynamics',
+    description: 'Limitador de dos canales por PWM con relación 4:1 o infinita y enlace estéreo.',
+    stereoCapable: true,
+    channelCompatibility: 'mono-and-stereo',
+    defaultLatencySamples: 0,
+    params: [
+      { key: 'inputDb', label: 'Input', min: -12, max: 30, step: 0.5, defaultValue: 6, unit: 'dB' },
+      { key: 'outputDb', label: 'Output', min: -24, max: 12, step: 0.5, defaultValue: 0, unit: 'dB' },
+      { key: 'attackMs', label: 'Attack', min: 0.1, max: 30, step: 0.1, defaultValue: 2, unit: 'ms' },
+      { key: 'releaseMs', label: 'Release', min: 50, max: 2000, step: 10, defaultValue: 300, unit: 'ms' },
+      { key: 'ratio', label: 'Relación', min: 0, max: 1, step: 1, defaultValue: 0, unit: '', valueLabels: ['4:1', 'Infinito:1'] },
+      { key: 'link', label: 'Canales', min: 0, max: 1, step: 1, defaultValue: 0, unit: '', valueLabels: ['Stereo Link', 'Dual Mono'] },
+      { key: 'mix', label: 'Mezcla', min: 0, max: 1, step: 0.02, defaultValue: 1, unit: '%' },
+    ],
+  },
+  {
+    type: 'be-cle-500',
+    name: 'Broadcast Electronics CLE-500',
+    category: 'dynamics',
+    description: 'Compresor, limitador y expansor de radio de tres controles.',
+    stereoCapable: true,
+    channelCompatibility: 'mono-and-stereo',
+    defaultLatencySamples: 0,
+    params: [
+      { key: 'inputDb', label: 'Input Level', min: -20, max: 30, step: 0.5, defaultValue: 6, unit: 'dB' },
+      { key: 'tightness', label: 'Promedio / Picos', min: 0, max: 1, step: 0.02, defaultValue: 0.5, unit: '%' },
+      { key: 'outputDb', label: 'Output Level', min: -18, max: 12, step: 0.5, defaultValue: 0, unit: 'dB' },
       { key: 'mix', label: 'Mezcla', min: 0, max: 1, step: 0.02, defaultValue: 1, unit: '%' },
     ],
   },

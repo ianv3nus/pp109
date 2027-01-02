@@ -7,6 +7,10 @@ import type { EffectPackSlot } from '../../cartridges/effects/EffectPack';
 export const CHANNEL_SLOT_EFFECTS = [
   'geloso-g257-tube-amp',
   'studio-compressor',
+  'dbx-160',
+  'shure-level-loc',
+  'valley-dynamite',
+  'be-cle-500',
   'boss-dm2',
   'boss-sd1',
   'proco-rat',
@@ -30,12 +34,26 @@ export const MASTER_FX_EFFECTS = [
 ] as const;
 
 /** Inserts estéreo del master (L/R): los mismos efectos estéreo más el limitador. */
-export const MASTER_INSERT_EFFECTS = [...MASTER_FX_EFFECTS, 'line-transformer', 'brickwall-limiter'] as const;
+export const MASTER_INSERT_EFFECTS = [
+  ...MASTER_FX_EFFECTS,
+  'line-transformer',
+  'dbx-166',
+  'mxr-dual-limiter',
+  'shure-level-loc',
+  'valley-dynamite',
+  'brickwall-limiter',
+] as const;
 
 /** Nombres cortos para que entren en las columnas del mezclador. */
 export const SLOT_EFFECT_NAMES: Record<string, string> = {
   'geloso-g257-tube-amp': 'Geloso Amp Mod',
   'studio-compressor': 'Compresor VCA',
+  'dbx-160': 'dbx 160',
+  'dbx-166': 'dbx 166',
+  'mxr-dual-limiter': 'MXR Dual Limiter',
+  'be-cle-500': 'BE CLE-500',
+  'shure-level-loc': 'Shure Level-Loc',
+  'valley-dynamite': 'Dyna-mite',
   'boss-dm2': 'BOSS DM-2 Delay',
   'boss-sd1': 'BOSS SD-1 Drive',
   'proco-rat': 'D.I.Y. PorCo Cat',
