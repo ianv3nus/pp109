@@ -24,13 +24,13 @@ const mite: DynaMiteParams = {
 
 describe('Compresores clásicos', () => {
   it('dbx 160: 4:1 sobre el umbral y sin cambios por debajo', () => {
-    const p = { thresholdDb: -10, ratio: 4, outputDb: 0 };
+    const p = { thresholdDb: -10, ratio: 4, outputDb: 0, voicing: 0 };
     expect(level(new Dbx160Dsp(SR), p, -20)).toBeCloseTo(-20, 0);
     expect(level(new Dbx160Dsp(SR), p, 10)).toBeCloseTo(-5, 0);
   });
 
   it('Level-Loc: la salida queda casi constante sobre el umbral', () => {
-    const p = { inputDb: 0, distance: 1, outputDb: 0 };
+    const p = { inputDb: 0, distance: 1, outputDb: 0, voicing: 0 };
     const a = level(new LevelLocDsp(SR), p, -8);
     const b = level(new LevelLocDsp(SR), p, 12);
     expect(Math.abs(b - a)).toBeLessThan(2);
@@ -38,14 +38,32 @@ describe('Compresores clásicos', () => {
 
   it('Level-Loc: cada distancia mueve 6 dB el nivel fijado y no la ganancia bajo el umbral', () => {
     const at = (distance: number, inDb: number) =>
-      level(new LevelLocDsp(SR), { inputDb: 0, distance, outputDb: 0 }, inDb);
+      level(new LevelLocDsp(SR), { inputDb: 0, distance, outputDb: 0, voicing: 0 }, inDb);
     expect(at(0, 10) - at(1, 10)).toBeCloseTo(6, 0);
     expect(at(1, 10) - at(2, 10)).toBeCloseTo(6, 0);
     expect(at(0, -40)).toBeCloseTo(at(2, -40), 1);
   });
 
+  it('Level-Loc Vintage: más cuerpo en 100 Hz y agudos más suaves que Fábrica', () => {
+    const gain = (hz: number, voicing: number) => {
+      const fx = new LevelLocDsp(SR);
+      const out = { left: 0, right: 0 };
+      let peak = 0;
+      for (let i = 0; i < SR * 2; i++) {
+        const x = 0.002 * Math.sin((2 * Math.PI * hz * i) / SR);
+        fx.process(x, x, { inputDb: 0, distance: 1, outputDb: 0, voicing }, out);
+        if (i > SR) peak = Math.max(peak, Math.abs(out.left));
+      }
+      return 20 * Math.log10(peak / 0.002);
+    };
+    const diff = (hz: number) => gain(hz, 1) - gain(hz, 0);
+    expect(diff(100)).toBeCloseTo(1.5, 0);
+    expect(diff(1000)).toBeCloseTo(0, 0);
+    expect(diff(10000)).toBeCloseTo(-2, 0);
+  });
+
   it('Level-Loc: tiempos de la hoja y distorsión dentro del 3 %', () => {
-    const p = { inputDb: 0, distance: 1, outputDb: 0 };
+    const p = { inputDb: 0, distance: 1, outputDb: 0, voicing: 0 };
     const fx = new LevelLocDsp(SR);
     const out = { left: 0, right: 0 };
     const cycle: number[] = [];
@@ -86,7 +104,7 @@ describe('Compresores clásicos', () => {
 
   it('Dyna-mite: limita en Limit y atenúa lo bajo en Expand', () => {
     expect(level(new DynaMiteDsp(SR), mite, 6) - level(new DynaMiteDsp(SR), mite, -6)).toBeLessThan(1);
-    const expand = { ...mite, mode: 1, detector: 2, outputDb: 0 };
+    const expand = { ...mite, mode: 1, detector: 2, outputDb: 0, voicing: 0 };
     expect(level(new DynaMiteDsp(SR), expand, 0)).toBeCloseTo(0, 0);
     expect(level(new DynaMiteDsp(SR), expand, -30)).toBeLessThan(-80);
   });

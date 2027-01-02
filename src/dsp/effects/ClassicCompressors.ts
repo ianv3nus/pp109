@@ -1,3 +1,4 @@
+import { BiquadFilter } from '../filters/BiquadFilter';
 import { NOMINAL_0VU_INTERNAL } from '../preamps/ChannelPreamp';
 import type { StereoSamplePair } from './ProcessorRegistry';
 
@@ -53,6 +54,8 @@ export interface LevelLocParams {
   /** 0 = 6", 1 = 12", 2 = 18": cada paso baja el umbral 6 dB. */
   distance: number;
   outputDb: number;
+  /** 0 = Fábrica (respuesta de la hoja de Shure), 1 = Vintage. */
+  voicing: number;
 }
 
 /**
@@ -66,6 +69,8 @@ export interface LevelLocParams {
  * De la hoja de Shure: salida casi constante hasta 40 dB, ataque de 500 µs y recuperación de
  * 700 ms (hasta 2 dB del valor final, para 20 dB), tres distancias a 6 dB y hasta 3 % de distorsión.
  * El umbral absoluto y la forma de la distorsión son aproximaciones: no se midió contra un equipo.
+ * "Vintage" es una ecualización elegida por sonido (realce en 100 Hz y agudos más suaves),
+ * que se aparta de la hoja y tampoco sale de una medición.
  */
 export class LevelLocDsp {
   private reduction = 0;
@@ -75,6 +80,8 @@ export class LevelLocDsp {
   private hpOutR = 0;
   private readonly inputIron: Transformer[];
   private readonly outputIron: Transformer[];
+  private readonly bass: BiquadFilter[];
+  private readonly treble: BiquadFilter[];
   private readonly attack: number;
   private readonly release: number;
   private readonly highPass: number;
@@ -89,6 +96,11 @@ export class LevelLocDsp {
     const iron = 1 - Math.exp((-2 * Math.PI * 120) / sampleRate);
     this.inputIron = [new Transformer(4, iron), new Transformer(4, iron)];
     this.outputIron = [new Transformer(3.5, iron), new Transformer(3.5, iron)];
+    this.bass = [new BiquadFilter(sampleRate), new BiquadFilter(sampleRate)];
+    this.treble = [new BiquadFilter(sampleRate), new BiquadFilter(sampleRate)];
+    for (const f of this.bass) f.setParameters('peaking', 100, 0.9, 1.5, true);
+    // Una repisa de -4 dB centrada en 10 kHz deja -2 dB ahí.
+    for (const f of this.treble) f.setParameters('highshelf', 10000, 0.707, -4, true);
   }
 
   public reset(): void {
@@ -98,6 +110,7 @@ export class LevelLocDsp {
     this.hpInR = 0;
     this.hpOutR = 0;
     for (const iron of [...this.inputIron, ...this.outputIron]) iron.reset();
+    for (const f of [...this.bass, ...this.treble]) f.resetState();
   }
 
   public process(inL: number, inR: number, p: LevelLocParams, out: StereoSamplePair): void {
@@ -123,8 +136,17 @@ export class LevelLocDsp {
     this.hpInR = yr;
 
     const trim = dbToLin(p.outputDb);
-    out.left = this.outputIron[0].process(this.hpOutL) * trim;
-    out.right = this.outputIron[1].process(this.hpOutR) * trim;
+    let outL = this.outputIron[0].process(this.hpOutL);
+    let outR = this.outputIron[1].process(this.hpOutR);
+    // Los filtros corren siempre para que cambiar de opción no haga clic.
+    const vintageL = this.treble[0].processSample(this.bass[0].processSample(outL));
+    const vintageR = this.treble[1].processSample(this.bass[1].processSample(outR));
+    if (Math.round(p.voicing) === 1) {
+      outL = vintageL;
+      outR = vintageR;
+    }
+    out.left = outL * trim;
+    out.right = outR * trim;
   }
 }
 

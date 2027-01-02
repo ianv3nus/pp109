@@ -1512,7 +1512,7 @@ const RAW_IDENTITIES: FxVisualIdentity[] = [
     { capBg: '#1c1f24', pointerColor: '#f4f2ec', capShape: 'fluted' },
     {
       knobSize: 'sm',
-      paramControls: { distance: 'button-bank' },
+      paramControls: { distance: 'button-bank', voicing: 'button-bank' },
     }
   ),
   makeIdentity(

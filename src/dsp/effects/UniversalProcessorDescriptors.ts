@@ -1046,6 +1046,7 @@ export const UNIVERSAL_PROCESSOR_CATALOG: readonly UniversalProcessorDescriptor[
     params: [
       { key: 'inputDb', label: 'Input Level', min: -12, max: 42, step: 0.5, defaultValue: 6, unit: 'dB' },
       { key: 'distance', label: 'Distancia', min: 0, max: 2, step: 1, defaultValue: 1, unit: '', valueLabels: ['6" o menos', '12"', '18" o más'] },
+      { key: 'voicing', label: 'Voz', min: 0, max: 1, step: 1, defaultValue: 0, unit: '', valueLabels: ['Fábrica', 'Vintage'] },
       { key: 'outputDb', label: 'Salida', min: -24, max: 12, step: 0.5, defaultValue: 0, unit: 'dB' },
       { key: 'mix', label: 'Mezcla', min: 0, max: 1, step: 0.02, defaultValue: 1, unit: '%' },
     ],

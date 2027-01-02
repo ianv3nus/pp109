@@ -208,7 +208,7 @@ export class UniversalDspProcessorInstance implements DspProcessorInstance {
   };
   private readonly cle500Params: Cle500Params = { inputDb: 6, tightness: 0.5, outputDb: 0 };
   private readonly dbx160Params: Dbx160Params = { thresholdDb: -10, ratio: 4, outputDb: 3 };
-  private readonly levelLocParams: LevelLocParams = { inputDb: 6, distance: 1, outputDb: 0 };
+  private readonly levelLocParams: LevelLocParams = { inputDb: 6, distance: 1, outputDb: 0, voicing: 0 };
   private readonly dynaMiteParams: DynaMiteParams = {
     mode: 0, detector: 1, source: 0, thresholdDb: -12, releaseSec: 0.25, rangeDb: 60, outputDb: -6,
   };
@@ -991,6 +991,7 @@ export class UniversalDspProcessorInstance implements DspProcessorInstance {
         this.levelLocParams.inputDb = this.clampParam('inputDb', -12, 42, 6);
         this.levelLocParams.distance = this.clampParam('distance', 0, 2, 1);
         this.levelLocParams.outputDb = this.clampParam('outputDb', -24, 12, 0);
+        this.levelLocParams.voicing = this.clampParam('voicing', 0, 1, 0);
         break;
       case 'valley-dynamite':
         if (!this.dynaMite) this.dynaMite = new DynaMiteDsp(this.sampleRate);
